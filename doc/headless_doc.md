@@ -2,8 +2,10 @@
 
 Headless 在桌面应用内运行，用于脚本、定时任务和 AI 工具适配。漫画源支持密码/Cookie 登录、验证、退出和换号重试，见 [Headless 登录流程](headless_auth.md)。已有 GUI 账号和 NAS 连接也可以复用。
 
+Linux 示例从发布包的 `bundle/` 目录运行，程序文件名为 `venera_netmatic`。也可以在任意目录用该文件的绝对路径运行。
+
 ```bash
-venera --headless --json <command> [arguments] [options]
+./venera_netmatic --headless --json help
 ```
 
 macOS 需要直接调用应用内的可执行文件，例如：
@@ -13,6 +15,8 @@ macOS 需要直接调用应用内的可执行文件，例如：
 ```
 
 macOS 的 headless 从原生入口启动独立 Flutter 引擎，跳过主窗口与菜单加载，并禁止应用激活。连续执行 CLI 命令不会弹出黑色窗口、抢占前台或出现临时 Dock 图标。
+
+Windows 的可执行文件为 `venera-netmatic.exe`。在 PowerShell 中从解压目录运行 `.\venera-netmatic.exe --headless --json help`。下文的独立 CLI 示例可用对应平台的可执行文件路径替换，常驻 worker 支持 Linux/macOS。
 
 ## 输出、状态和退出码
 
@@ -40,7 +44,7 @@ macOS 的 headless 从原生入口启动独立 Flutter 引擎，跳过主窗口�
 - `--json`：严格 JSON 行输出；日志与结果分离。
 - `--data-dir PATH`：使用独立配置、Cookie、数据库、队列和任务日志目录。未指定时使用 GUI 的默认目录。
 - `--cache-dir PATH`：指定缓存目录。使用独立 data-dir 时，默认缓存位于其中的 `cache` 子目录。
-- `--timeout SECONDS`：1–86400 秒，覆盖命令执行期限。普通查询默认 60 秒；NAS 查询/测试 2 分钟；调度执行 1 小时；NAS 传输 6 小时；配置同步和源更新 5 分钟。下载命令默认没有整批执行期限，仍可显式设置 --timeout；默认每本连续 5 分钟无进展时暂停该次尝试。常驻 `service serve` / `scheduler serve` 没有默认进程寿命限制。写入和传输超时后等待当前安全提交或回滚，因此不是强制终止时间。
+- `--timeout SECONDS`：1–86400 秒，覆盖命令执行期限。普通查询默认 60 秒；NAS 查询/测试 2 分钟；调度执行 1 小时；NAS 传输 6 小时；配置同步和源更新 5 分钟。下载命令默认没有整批执行期限，仍可显式设置 `--timeout`；默认每本连续 5 分钟无进展时暂停该次尝试。常驻 `service serve` / `scheduler serve` 没有默认进程寿命限制。写入和传输超时后等待当前安全提交或回滚，因此不是强制终止时间。
 - `--queue-timeout SECONDS`：1–86400 秒，仅用于向常驻服务提交的命令，限制执行前的排队时间。单次 CLI 传入此选项会返回参数错误。
 - `--ignore-disheadless-log`：兼容旧参数；headless 默认不输出常规应用日志。
 - `--`：后续内容按位置参数读取，可用于以 `--` 开头的搜索词。
@@ -57,17 +61,23 @@ macOS 沙盒构建仍受文件访问范围限制。任意外部 data-dir 不会�
 
 ### 统一服务入口
 
-```bash
-venera --headless --json --data-dir /absolute/profile \
-  service serve --socket /short/path/worker.sock
+先从 Linux 发布包的 `bundle/` 目录启动 worker。
 
-python3 docker/api_server.py --socket /short/path/worker.sock \
+```bash
+./venera_netmatic --headless --json --data-dir /absolute/profile \
+  service serve --socket /short/path/worker.sock
+```
+
+在另一个终端从 `bundle/headless/` 目录启动网关。从源码运行时，从 `docker/` 目录执行同一条命令。
+
+```bash
+python3 ./api_server.py --socket /short/path/worker.sock \
   --token-file /private/api-token --host 127.0.0.1 --port 8080
 ```
 
 服务目前支持 Linux/macOS。API 网关与 Flutter worker 分进程；API 只转发请求，不打开数据目录。worker 独占数据目录和数据库，持续检查到期任务。请不要为同一个目录再启动 `scheduler serve` 或额外 CLI。
 
-Linux Release 在 `bundle/headless/` 中附带 `api_server.py`、`ipc_client.py`、`ai-tags.env.example` 和本说明。裸机运行网关需要 Python 3.9 或更高版本。从源码启动时脚本位于 `docker/`，可以直接在宿主机运行。
+Linux Release 在 `bundle/headless/` 中附带 `api_server.py`、`ipc_client.py`、`headless_client.py`、`ai-tags.env.example` 和本说明。裸机运行网关需要 Python 3.9 或更高版本。worker 还需要 Flutter Linux 的显示环境，无桌面宿主机可使用 [Docker 部署](docker_headless.md)。
 
 网关提供可选的标签显示过滤，默认关闭。进入 `bundle/headless/`，复制 `ai-tags.env.example` 为自己的 `ai-tags.env`，设置 `VENERA_AI_HIDE_TAGS=true`，并填写 `VENERA_AI_HIDDEN_TAGS`（完整标签）和 `VENERA_AI_HIDDEN_TAG_FRAGMENTS`（标签中的词段）。文件中的两个名单均使用 JSON 字符串数组。然后加载配置并使用已有 worker 的 socket 和 token 启动网关：
 
@@ -128,25 +138,25 @@ HTTP 命令异步返回 request ID，使用该 ID 查询结果或取消。已接
 `library list`、`favorites list --folder`、`history list` 和 `nas library` 支持 `--query TEXT --offset N --limit N`。limit 默认 50，最大 1000；结果包含 `total`、`items` 和 `nextOffset`。这些搜索基于标题和已有标签，不提供 OCR 或图像语义搜索。
 
 ```bash
-venera --headless --json sources list
-venera --headless --json search mysource '漫画名称' --page 1
-venera --headless --json ranking options picacg
-venera --headless --json ranking get picacg H24
-venera --headless --json categories list picacg
-venera --headless --json categories get picacg '全彩' --options '["ld"]' --page 2
-venera --headless --json tags resolve picacg Tags '标签'
-venera --headless --json tags search picacg Tags '冒险' --page 1
-venera --headless --json comic get mysource comic-id
-venera --headless --json library list --query '作者或标题' --limit 20
-venera --headless --json favorites list --folder '追更'
-venera --headless --json nas library nas-id --query '标题'
+./venera_netmatic --headless --json sources list
+./venera_netmatic --headless --json search mysource '漫画名称' --page 1
+./venera_netmatic --headless --json ranking options picacg
+./venera_netmatic --headless --json ranking get picacg H24
+./venera_netmatic --headless --json categories list picacg
+./venera_netmatic --headless --json categories get picacg '全彩' --options '["ld"]' --page 2
+./venera_netmatic --headless --json tags resolve picacg Tags '标签'
+./venera_netmatic --headless --json tags search picacg Tags '冒险' --page 1
+./venera_netmatic --headless --json comic get mysource comic-id
+./venera_netmatic --headless --json library list --query '作者或标题' --limit 20
+./venera_netmatic --headless --json favorites list --folder '追更'
+./venera_netmatic --headless --json nas library nas-id --query '标题'
 ```
 
 不同源分别使用页码或游标。搜索结果返回 `pagination`，以及相应的 `maxPage` 或 `nextCursor`。通过 `sources list` 获取筛选项，`--options` 中的值按源定义的顺序提供。
 
 排行选项必须来自 `ranking options`；picacg 的 `H24`、`D7`、`D30` 分别为日、周、月榜。分类选项来自 `categories options`，动态选项在查询前等待加载，隐藏规则与分类名称一起应用。排行、分类和标签目标查询均属于交互优先级，可以越过排队中的 NAS 工作。
 
-`tags resolve` 返回目标，不自动打开页面。`target.action` 为 `search` 时，将 `target.query` 传给 search；为 `category` 时，将 `target.category`、`target.param` 传给 categories get。picacg 的普通 Tags 标签走搜索，Categories 标签走分类，Author 标签走作者分类（param 为 a）。不支持的 GUI 目标返回 unsupported，不执行任意脚本或 URL。
+`tags resolve` 返回目标，不自动打开页面。`target.action` 为 `search` 时，将 `target.query` 传给 search；为 `category` 时，将 `target.category`、`target.param` 传给 categories get。picacg 的普通 Tags 标签走搜索，Categories 标签走分类，Author 标签走作者分类（param 为 a）。不支持的 GUI 目标返回 `unsupported`，不执行任意脚本或 URL。
 
 `tags search` 在一次命令中完成上述解析和查询，复用 App 的 `comic.onClickTag` 规则，直接返回搜索或分类的漫画列表及分页信息。分组名使用源定义的原名，例如 `Tags`、`Categories`、`Author`。源目标附带的排序选项会自动使用，传入 `--options` 可显式覆盖。搜索目标支持源提供的页码或游标分页，分类目标仅支持 `--page`。源没有标签跳转规则或目标不受支持时返回 `unsupported`。查询范围由源定义。
 
@@ -158,17 +168,17 @@ AI 可通过 `POST /v1/commands` 提交 `{"args":["tags","search","picacg","Tags
 
 ```bash
 # 默认等待整个已保存队列完成，包括指定的后续 NAS 上传
-venera --headless --json downloads add mysource comic-id
-venera --headless --json downloads add mysource comic-id --chapters '["chapter-id"]' --nas nas-id
+./venera_netmatic --headless --json downloads add mysource comic-id
+./venera_netmatic --headless --json downloads add mysource comic-id --chapters '["chapter-id"]' --nas nas-id
 
 # 只保存队列，然后退出
-venera --headless --json downloads add mysource comic-id --enqueue-only
+./venera_netmatic --headless --json downloads add mysource comic-id --enqueue-only
 
 # 恢复并执行已有队列
-venera --headless --json downloads run
+./venera_netmatic --headless --json downloads run
 
 # 移除停止状态的队列项，保留已下载文件
-venera --headless --json downloads remove mysource comic-id
+./venera_netmatic --headless --json downloads remove mysource comic-id
 ```
 
 下载使用现有增量规划器，跳过本地已有章节，保留图片并发下载设置；队列中的漫画依次执行。未指定章节时补齐缺失章节。指定的章节必须存在，且数组不能为空。
@@ -177,7 +187,7 @@ venera --headless --json downloads remove mysource comic-id
 
 队列以顺序写入、临时文件替换的方式保存。只有本地漫画注册、文件写入、可选 NAS 上传以及队列持久化完成后，CLI 才报告下载完成。失败项保留在队列中，使用 `downloads run` 重试。队列损坏或缺少恢复所需漫画源时保留原文件并报错，避免覆盖尚未恢复的任务。
 
-`--enqueue-only` 返回 jobId 和 `queued`，需要后续执行 `downloads run`；它本身不启动后台服务。作业日志保存在 data-dir 下的 `headless_jobs.json`。重启后，原 running 状态按 interrupted 显示。完成及取消记录保留最近 200 条，未完成记录保留。
+`--enqueue-only` 返回 `jobId` 和 `queued`，需要后续执行 `downloads run`；它本身不启动后台服务。作业日志保存在 data-dir 下的 `headless_jobs.json`。重启后，原 `running` 状态按 `interrupted` 显示。完成及取消记录保留最近 200 条，未完成记录保留。
 
 ## Worker 托管批量下载
 
@@ -207,11 +217,11 @@ venera --headless --json downloads remove mysource comic-id
 Linux Release 的 `bundle/headless/headless_client.py` 可提交一次并等待同一请求；从源码运行时位于 `docker/`。示例使用已有网关和 token 文件：
 
 ```bash
-python3 headless_client.py --token-file /private/api-token \
+python3 ./headless_client.py --token-file /private/api-token \
   --request-file /private/start-request.json downloads start
-python3 headless_client.py --token-file /private/api-token downloads status
-python3 headless_client.py --token-file /private/api-token downloads stop
-python3 headless_client.py --token-file /private/api-token downloads resume
+python3 ./headless_client.py --token-file /private/api-token downloads status
+python3 ./headless_client.py --token-file /private/api-token downloads stop
+python3 ./headless_client.py --token-file /private/api-token downloads resume
 ```
 
 客户端默认等待请求进入终态。可用 `--wait-seconds 180` 限制本地轮询时间；到期返回 `terminal:false`、`requestId` 和退出码 75，不取消或重提。重新运行同一 `--request-file`，或传 `--request-id ID`，会继续查询原请求。请求文件不能复用于不同命令；每个新操作使用新文件，或省略请求文件。提交遇到网络错误不会自动重发 POST，避免接受状态不明时重复执行。
@@ -223,11 +233,11 @@ python3 headless_client.py --token-file /private/api-token downloads resume
 ## NAS 与 WebDAV 同步
 
 ```bash
-venera --headless --json nas test nas-id
-venera --headless --json nas upload nas-id
-venera --headless --json nas download nas-id mysource comic-id
-venera --headless --json webdav up
-venera --headless --json webdav down
+./venera_netmatic --headless --json nas test nas-id
+./venera_netmatic --headless --json nas upload nas-id
+./venera_netmatic --headless --json nas download nas-id mysource comic-id
+./venera_netmatic --headless --json webdav up
+./venera_netmatic --headless --json webdav down
 ```
 
 - `nas upload` 将本地书库增量上传到现有 NAS 连接，复用 SHA-256 清单和已有文件替换逻辑，不删除其他设备的漫画。
@@ -236,30 +246,30 @@ venera --headless --json webdav down
 
 这些命令会等待操作结束，返回持久化 jobId。协议类型取决于已配置 NAS 连接；本次真实命令测试使用本机 WebDAV 服务。FTP/FTPS/SMB 的 headless 联机兼容性尚未逐项验证。
 
-当前未实现自动双向冲突合并或远端删除传播。WebDAV 备份清理和导入事务，以及多个设备并发更新 NAS 索引的既有风险，仍需要另行加固。
+当前未实现自动双向冲突合并或远端删除传播；多个设备并发更新同一 NAS 索引也尚未实现并发协调。
 
 ## 定时任务
 
 ```bash
-venera --headless --json scheduler types
-venera --headless --json scheduler list
-venera --headless --json scheduler create nasSync \
+./venera_netmatic --headless --json scheduler types
+./venera_netmatic --headless --json scheduler list
+./venera_netmatic --headless --json scheduler create nasSync \
   --name '每天备份漫画' \
   --schedule '{"type":"daily","hour":3,"minute":0}' \
   --config '{"nasConnectionId":"nas-id"}'
 
-venera --headless --json scheduler create incrementalDownload \
+./venera_netmatic --headless --json scheduler create incrementalDownload \
   --schedule '{"type":"interval","intervalSeconds":3600}' \
   --config '{"scope":"library","maxComicsPerRun":20}'
 
-venera --headless --json scheduler update task-id --name '新名称' \
+./venera_netmatic --headless --json scheduler update task-id --name '新名称' \
   --config '{"maxComicsPerRun":50}'
-venera --headless --json scheduler disable task-id
-venera --headless --json scheduler enable task-id
-venera --headless --json scheduler history task-id --limit 20
-venera --headless --json scheduler run task-id
-venera --headless --json scheduler rundue --max-tasks 100
-venera --headless --json scheduler delete task-id
+./venera_netmatic --headless --json scheduler disable task-id
+./venera_netmatic --headless --json scheduler enable task-id
+./venera_netmatic --headless --json scheduler history task-id --limit 20
+./venera_netmatic --headless --json scheduler run task-id
+./venera_netmatic --headless --json scheduler rundue --max-tasks 100
+./venera_netmatic --headless --json scheduler delete task-id
 ```
 
 `types` 返回现有 runner 类型及默认配置，包括 `rankingMonitor`、`incrementalDownload`、`nasSync`。create 合并默认配置并校验；update 将给定配置合并到原配置。create 还支持 `--disabled` 和 `--run-on-start`。
@@ -272,7 +282,7 @@ schedule 使用现有计划结构：
 {"type":"cron","cronExpression":"0 3 * * *"}
 ```
 
-使用设备本地时区。`rundue` 对调用时已到期的任务取快照，按计划时间和顺序执行一次，每次默认最多 100 项；失败重试和本次执行中新到期的任务留给下次。结果包含执行数量、失败数量及 remainingDue。
+使用设备本地时区。`rundue` 对调用时已到期的任务取快照，按计划时间和顺序执行一次，每次默认最多 100 项；失败重试和本次执行中新到期的任务留给下次。结果包含执行数量、失败数量及 `remainingDue`。
 
 CLI 查询任务时不恢复或改写 running 状态，也不把 run-on-start 任务提前到期。执行命令取得数据目录锁后，可以恢复上次中断记录。
 
@@ -281,7 +291,7 @@ CLI 查询任务时不恢复或改写 running 状态，也不把 run-on-start �
 ### 常驻执行与系统调度
 
 ```bash
-venera --headless --json scheduler serve
+./venera_netmatic --headless --json scheduler serve
 ```
 
 serve 启动后发送 `state: ready` 进度事件，持续检查到期任务，退出前一直持有数据目录锁。它不会作为系统服务自动安装，也不会自动在后台脱离终端。可由系统服务管理器启动，或让系统定时调用 `scheduler rundue`。
@@ -291,9 +301,9 @@ serve 启动后发送 `state: ready` 进度事件，持续检查到期任务，�
 ## 原有更新命令
 
 ```bash
-venera --headless --json updatescript all
-venera --headless --json updatesubscribe --folder '追更'
-venera --headless --json updatesubscribe --update-comic-by-id-type comic-id mysource
+./venera_netmatic --headless --json updatescript all
+./venera_netmatic --headless --json updatesubscribe --folder '追更'
+./venera_netmatic --headless --json updatesubscribe --update-comic-by-id-type comic-id mysource
 ```
 
 保留原有功能。批量更新有失败项时返回非零退出码；订阅返回检查数量、更新数量、错误数量和更新漫画列表。
@@ -306,7 +316,7 @@ venera --headless --json updatesubscribe --update-comic-by-id-type comic-id myso
 
 ```bash
 python3 tool/headless_smoke_test.py \
-  --executable '/absolute/path/to/venera' \
+  --executable '/absolute/path/to/venera_netmatic' \
   --profile-root '/directory/the/application/can/write'
 ```
 

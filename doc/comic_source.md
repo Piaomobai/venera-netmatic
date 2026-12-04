@@ -2,9 +2,10 @@
 
 ## Introduction
 
-Venera is a comic reader that can read comics from various sources. 
+Venera is a comic reader that can read comics from various sources.
 
-All comic sources are written in javascript. 
+All comic sources are written in javascript.
+
 Venera uses [flutter_qjs](https://github.com/wgh136/flutter_qjs) as js engine which is forked from [ekibun](https://github.com/ekibun/flutter_qjs).
 
 This document will describe how to write a comic source for Venera.
@@ -14,9 +15,11 @@ This document will describe how to write a comic source for Venera.
 Venera can display a list of comic sources in the app.
 
 You can use the following repo url:
-```
+
+```text
 https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main/index.json
 ```
+
 The repo is maintained by the Venera team.
 
 > The link is a mirror of the original repo. To contribute your comic source, please visit the [original repo](https://github.com/venera-app/venera-configs)
@@ -391,7 +394,8 @@ This part is used to load comics of a category.
 
 This part is used to load search results.
 
-`load` and `loadNext` functions are used to load search results. 
+`load` and `loadNext` functions are used to load search results.
+
 If `load` function is implemented, `loadNext` function will be ignored.
 
 #### Favorites
@@ -411,7 +415,7 @@ If `load` function is implemented, `loadNext` function will be ignored.
          * @returns {Promise<any>} - return any value to indicate success
          */
         addOrDelFavorite: async (comicId, folderId, isAdding, favoriteId) => {
-            
+
         },
         /**
          * load favorite folders.
@@ -572,21 +576,21 @@ If `load` function is implemented, `loadNext` function will be ignored.
         },
         /**
          * [Optional] load chapter comments
-         * 
+         *
          * Chapter comments are displayed in the reader.
          * Same rich text support as loadComments.
-         * 
+         *
          * Note: To control reply functionality:
          * - If a comment does not support replies, set its `id` to null/undefined
          * - Or set its `replyCount` to null/undefined
          * - The reply button will only show when both `id` and `replyCount` are present
-         * 
+         *
          * @param comicId {string}
          * @param epId {string} - chapter id
          * @param page {number}
          * @param replyTo {string?} - commentId to reply, not null when reply to a comment
          * @returns {Promise<{comments: Comment[], maxPage: number?}>}
-         * 
+         *
          * @example
          * // Example for comments without reply support:
          * return {

@@ -4,11 +4,13 @@
 
 ## 准备与选源
 
-将可信的漫画源 `.js` 放入 `<data-dir>/comic_source/`，然后启动或重启 worker。首次使用 picacg 只需要脚本，不需要事先在 GUI 登录。安装脚本意味着执行该脚本；API 不接受上传脚本、读取任意凭据文件或执行任意 JavaScript。
+将可信的漫画源 `.js` 放入 `<data-dir>/comic_source/`。使用常驻服务时，在放入脚本后启动或重启 worker。首次使用 picacg 只需要脚本，不需要事先在 GUI 登录。安装脚本意味着执行该脚本；API 不接受上传脚本、读取任意凭据文件或执行任意 JavaScript。
+
+以下独立 CLI 示例从 Linux 发布包的 `bundle/` 目录运行。macOS 和 Windows 的程序路径见 [Headless CLI](headless_doc.md)。若 worker 已占用该数据目录，账号操作使用下文的 [常驻服务/API](#常驻服务api)。
 
 ```bash
-venera --headless --json --data-dir /private/profile sources list
-venera --headless --json --data-dir /private/profile sources status picacg
+./venera_netmatic --headless --json --data-dir /private/profile sources list
+./venera_netmatic --headless --json --data-dir /private/profile sources status picacg
 ```
 
 每条搜索、详情或下载命令中的 `sourceKey` 选择漫画源，不存在共享的“当前源”。`sources list` 的 `account` 对象列出登录方式、Cookie 字段顺序、是否支持远端校验和本地会话状态，不返回用户名、密码、Cookie 或 token。
@@ -20,7 +22,7 @@ venera --headless --json --data-dir /private/profile sources status picacg
 使用权限为 `0600` 或 `0400` 的私密 JSON 文件：
 
 ```bash
-venera --headless --json --data-dir /private/profile \
+./venera_netmatic --headless --json --data-dir /private/profile \
   sources login picacg --credentials-file /private/picacg-login.json
 ```
 
@@ -31,7 +33,7 @@ import getpass, json, subprocess
 
 credentials = {"username": input("账号: "), "password": getpass.getpass("密码: ")}
 subprocess.run([
-    "/absolute/path/to/venera", "--headless", "--json",
+    "/absolute/path/to/venera_netmatic", "--headless", "--json",
     "--data-dir", "/private/profile", "sources", "login", "picacg",
     "--credentials-stdin",
 ], input=json.dumps(credentials), text=True, check=True)
@@ -45,15 +47,16 @@ picacg 登录后自动使用认证接口校验新 token。其他源若提供 `ac
 
 ```bash
 # 查询本地状态，不发起远端登录
-venera --headless --json sources status picacg
+./venera_netmatic --headless --json --data-dir /private/profile sources status picacg
 # 只校验当前会话，不自动续期
-venera --headless --json sources verify picacg
+./venera_netmatic --headless --json --data-dir /private/profile sources verify picacg
 # 使用已保存的账号密码重新认证
-venera --headless --json sources reauth picacg
+./venera_netmatic --headless --json --data-dir /private/profile sources reauth picacg
 # 退出可以重复调用
-venera --headless --json sources logout picacg
+./venera_netmatic --headless --json --data-dir /private/profile sources logout picacg
 # 换号：先清除旧身份，再尝试新账号
-venera --headless --json sources login picacg --replace --credentials-file /private/other-account.json
+./venera_netmatic --headless --json --data-dir /private/profile \
+  sources login picacg --replace --credentials-file /private/other-account.json
 ```
 
 同一个部署应始终使用相同的 `--data-dir`。已有账号时，不带 `--replace` 的登录返回 `already_logged_in`，保留旧会话。`--replace`、退出后登录或普通失败重试，一旦开始新的登录请求，失败后均保持退出状态，不恢复旧账号。凭据格式/权限错误、登录方式不支持及等待执行期间取消，不会清除原账号。
@@ -101,17 +104,17 @@ Content-Type: application/json
 
 返回 HTTP 202 和 request ID；通过 `GET /v1/requests/<id>` 等待结果，或 `POST /v1/requests/<id>/cancel` 取消。`action` 支持 `status`、`login`、`logout`、`verify`、`reauth`；只有 login 可携带 credentials/replace。其他动作只需 sourceKey/action，以及可选期限。
 
-普通 `/v1/commands` 可提交状态、退出、校验和重认证命令；登录必须使用专用接口，不能通过命令请求读取 worker 本机凭据文件。API 网关只在内存中转发凭据，worker 的请求日志只记录命令、源和期限。排队中的凭据在取消、过期、完成或关闭时释放；重启后未完成的账号操作标为 interrupted，必须显式重提。
+普通 `/v1/commands` 可提交状态、退出、校验和重认证命令；登录必须使用专用接口，不能通过命令请求读取 worker 本机凭据文件。API 网关只在内存中转发凭据，worker 的请求日志只记录命令、源和期限。排队中的凭据在取消、过期、完成或关闭时释放；重启后未完成的账号操作标为 `interrupted`，必须显式重提。
 
 为兼容源的自动重登，账号密码/token 仍保存在 worker 的源数据文件中，Cookie 保存在配置目录的 SQLite 中，均为明文、权限 `0600`；源目录权限 `0700`，写入采用临时文件原子替换。整个配置目录和备份应仅对部署账号开放，不能放进 Git、镜像、普通任务日志或交给 AI。API 密钥只交给可信客户端；远程连接应使用 TLS。
 
 ## 验证
 
 ```bash
-python3 tool/headless_auth_smoke.py --executable /absolute/path/to/venera --profile-root /private/test-root
+python3 tool/headless_auth_smoke.py --executable /absolute/path/to/venera_netmatic --profile-root /private/test-root
 docker run --rm venera-headless-worker:local --auth-self-test
 ```
 
 上述自动化脚本使用隔离配置、假账号和回环模拟 API，覆盖首次登录、换号失败和重试、校验、续期合并、退出、取消、超时、worker 崩溃和输出脱敏。`--picacg-script /path/to/picacg.js` 可使用真实源脚本对模拟 API 验证；不读取其 `.data`。该脚本不连接真实服务器；真实服务器需使用单独的隔离配置联测。
 
-已在 macOS 隔离配置中使用真实 picacg 账号和服务完成 CLI/API 联测：登录、搜索翻页与排序、日/周/月排行、分类目录与分类翻页、详情标签的搜索/分类目标、章节目录、强制失效 token 后的自动重登，以及退出、重新登录和显式 reauth 均通过。退出后搜索、排行和分类请求返回 authentication_required，重启后的本地状态保持 logged_out；测试配置已清除。该结果不代表其他源、验证码或账号风控分支已完成真实联测。
+已在 macOS 隔离配置中使用真实 picacg 账号和服务完成 CLI/API 联测：登录、搜索翻页与排序、日/周/月排行、分类目录与分类翻页、详情标签的搜索/分类目标、章节目录、强制失效 token 后的自动重登，以及退出、重新登录和显式 reauth 均通过。退出后搜索、排行和分类请求返回 `authentication_required`，重启后的本地状态保持 `logged_out`；测试配置已清除。该结果不代表其他源、验证码或账号风控分支已完成真实联测。

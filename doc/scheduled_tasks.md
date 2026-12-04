@@ -1,8 +1,9 @@
 # Scheduled tasks, ranking monitor, and silent incremental download
 
-Design notes and integration contracts for the `lib/foundation/scheduler/`
-subsystem. Written against venera 1.6.3 (`pubspec.yaml:5`), Flutter 3.41.4,
-Dart SDK `>=3.8.0 <4.0.0`, targeting Windows desktop.
+Historical design and verification notes for `lib/foundation/scheduler/`.
+The original design targeted Venera 1.6.3 on Windows. The test counts and
+build logs below describe that development period. For current commands and
+deployment instructions, see the [Headless CLI](headless_doc.md#定时任务).
 
 ## Goal
 
@@ -19,18 +20,17 @@ Dart SDK `>=3.8.0 <4.0.0`, targeting Windows desktop.
 | Phase | Content | State |
 |---|---|---|
 | 1 | Cron engine + schedule model + task model + store + engine | analyzed, tested, verified end-to-end through the built binary |
-| 2 | Ranking monitor task | paging and config unit-tested; dispatch verified end-to-end (skipped, no sources installed); no run against a live source |
-| 3 | Incremental silent download task | delta and config unit-tested; no download has actually run |
+| 2 | Ranking monitor task | paging and configuration unit-tested; a Windows GUI run against picacg verified source discovery, ranking reads and the run summary |
+| 3 | Incremental silent download task | delta and configuration unit-tested; historical live testing verified ranking-triggered enqueueing. Completion of a newly queued download and the separate incremental runner still need a documented live check |
 | 4 | Visual task queue + file manager + headless CLI + wiring | analyzed, widget-tested, renders in the built app |
 
-All four phases are written. `flutter analyze` and `flutter test` pass with zero
-issues attributable to this work, `flutter build windows` succeeds, and the
-headless scheduler command has been run against the real executable. See
-"Verification status" below for exactly what that does and does not prove.
+All four phases were implemented. The original Windows build succeeded and
+the scheduler commands ran in that executable. See [the historical verification
+results](#verification-status) for the checks performed.
 
 Files added:
 
-```
+```text
 lib/foundation/scheduler/cron.dart                        CronExpression
 lib/foundation/scheduler/schedule.dart                    ScheduleSpec
 lib/foundation/scheduler/task.dart                        task model + runner registry
@@ -52,7 +52,7 @@ test/scheduler_runners_test.dart                          runner config tests
 
 Files modified:
 
-```
+```text
 lib/init.dart              checkUpdates() now calls _startScheduler()
 lib/pages/main_page.dart   two new paneActions (scheduler, storage)
 lib/pages/home_page.dart   two new Home cards
@@ -71,11 +71,11 @@ tool/e2e_scheduler.py      drives the built binary for end-to-end checks
 | Run history + recent log | "Run history" in a task's menu |
 | File management | Home card, or the storage icon in the nav rail |
 | Chapter pruning | Storage page, per comic, "Manage chapters" |
-| Unattended run | `venera --headless scheduler rundue` |
+| Unattended run on Windows | `.\venera-netmatic.exe --headless --json scheduler rundue` |
 
-Headless subcommands: `list`, `rundue`, `run <id>`. They print the same
-`[CLI PRINT] {json}` protocol the other headless commands use, and never touch
-`App.rootContext` (there is no UI to show a toast in).
+The current CLI also supports task creation, editing, run history, and other
+operations. See [Headless scheduling commands](headless_doc.md#定时任务) for
+the full list and JSON output examples.
 
 The four navigation tabs in `main_page.dart` are deliberately left alone. Adding
 a fifth `PaneItemEntry` would also require extending `_pages` in step, since
@@ -90,7 +90,7 @@ no index bookkeeping.
 imports, so they are unit-testable in isolation. Everything above them touches
 app state.
 
-```
+```text
 cron.dart      CronExpression: parse, matches, next          (no deps)
 schedule.dart  ScheduleSpec: interval + friendly presets      (imports cron.dart)
 task.dart      task definitions, run records, runner registry (imports schedule.dart)
@@ -101,9 +101,9 @@ tasks/*.dart   concrete runners (ranking monitor, incremental download)
 
 ## Verification status
 
-**Verified with the real toolchain.**
+**Historical Windows build and test results**
 
-```
+```text
 Flutter 3.47.3 (stable) · Dart 3.13.3 · Rust 1.85.1 (pinned by rust-toolchain.toml)
 flutter pub get        OK
 flutter analyze        13 issues, 0 of them in scheduler/storage/headless code
@@ -111,10 +111,11 @@ flutter test           193 tests, all passing, 0 skipped
 flutter build windows --release  OK -> build\windows\x64\runner\Release\venera-netmatic.exe
 ```
 
-Packaged as `Venera-win64.zip` (19.68 MB, 49 files), SHA256
-`6FED2554BAA7F0D4D6B83F6629940FBA467919CD8E5E2C89E91C6A1B3B99799F`. The archive's
-`data/app.so` was diffed against the freshly built one to confirm the zip is not
-stale — Dart AOT code lives there, not in `venera-netmatic.exe`.
+The ZIP used in this verification contained 49 entries and had SHA-256
+`6fed2554baa7f0d4d6b83f6629940fba467919cd8e5e2c89e91c6a1b3b99799f`.
+Its `data/app.so` was compared with the build output. The hash identifies that
+test artifact. Verify the version and hash of each later archive independently,
+even when it has the same filename.
 
 ### Windows build prerequisites
 
@@ -126,7 +127,7 @@ was developed on:
    is on. Without it the build stops immediately with "Building with plugins
    requires symlink support". Enable with
    `start ms-settings:developers`, or:
-   ```
+   ```powershell
    reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" /t REG_DWORD /f /v AllowDevelopmentWithoutDevLicense /d 1
    ```
    Note that PowerShell's `New-Item -ItemType SymbolicLink` still fails even
@@ -160,7 +161,7 @@ created afterwards. It is scoped to the Windows build and touches no Dart code.
 
 `tool/e2e_scheduler.py` drives the real executable, not a test harness:
 
-```
+```text
 venera-netmatic.exe --headless scheduler list     -> {"total":0,...,"tasks":[]}
 # insert one due task into the app's own scheduler.db, then:
 venera-netmatic.exe --headless scheduler list     -> {"total":1,"enabled":1,...}
@@ -186,7 +187,7 @@ Home page including both new cards.
 The ranking monitor has since been verified against a real source. With a Pica
 (哔咔) source installed, a `rankingMonitor` task run from the GUI produced:
 
-```
+```text
 Running task "E2E ranking scan"
 uri: https://picaapi.picacomic.com/comics/leaderboard?tt=H24&ct=VC
 statusCode: 200
@@ -254,16 +255,17 @@ neither could be reached from a plain test:
   `RankingData` already took its loaders as constructor arguments, so fakes can
   exercise both paging conventions without a network or a comic source.
 
-`pubspec.yaml` pins `environment: flutter: 3.41.4`, but pub treats a bare
-version there as a *minimum*, so the installed 3.47.3 resolves without changes.
+At the time of that build, `pubspec.yaml` pinned `environment: flutter: 3.41.4`;
+pub treated that bare version as a *minimum*, so Flutter 3.47.3 resolved
+without changes.
 
-All 13 analyzer issues are pre-existing in files this work never touched — 8
-`deprecated_member_use` in `utils/io.dart`, `components/image.dart`,
+All 13 analyzer issues recorded above were pre-existing in untouched files at
+that commit — 8 `deprecated_member_use` in `utils/io.dart`, `components/image.dart`,
 `pages/reader/comic_image.dart` and `pages/favorites/favorite_actions.dart`,
 2 `unawaited_return_in_try_block` in `cached_image.dart` and `app_dio.dart`,
-1 `unused_import` in `history.dart`, and one **pre-existing analyzer error** in
+1 `unused_import` in `history.dart`, and one pre-existing analyzer error in
 `network/file_downloader.dart:187` (`return_without_value`). The scheduler code
-adds none.
+added none.
 
 ### What the real toolchain caught that no static check could
 
@@ -318,31 +320,24 @@ probe for it once and print an explicit `SKIPPED` notice rather than reporting a
 false failure. To make them actually run, put a `sqlite3.dll` on `PATH`; Python's
 works:
 
-```
+```powershell
 $env:Path = "$env:LOCALAPPDATA\Programs\Python\Python313\DLLs;$env:Path"
 flutter test
 ```
 
-### Not yet verified
+### Verification still needed
 
-- **Nobody has driven the UI interactively.** The app boots and renders without
-  exceptions, widget tests exercise the pages and their interactions, and the
-  user has edited a task in the real window (changing its schedule to daily 12:00
-  and selecting a source), so the queue and editor do work in practice. What is
-  still unseen is a deliberate click-through at various screen sizes; layout
-  problems that only appear at a particular window size would not have been
-  caught.
+- **UI checks across screen sizes.** The built app started, and a task was edited
+  in the real window. Widget tests cover the queue and editor. A systematic
+  click-through at different window sizes remains pending.
 - **`autoFavorite` has not been exercised.** The ranking monitor's code path that
   adds new comics to a favourites folder is covered only by config validation.
   It needs a run that actually detects a new comic, which is not something a test
   can force against a live source.
-- **A scheduled download is now verified end to end.** It had been the one
-  unproven link, because every observed run reported `newComics: 0` — the
-  `seen_items` table already held the whole ranking, so nothing was ever new.
-  With that table cleared, one run against picacg reported
-  `comicsListed: 40, newComics: 40, processed: 1, queuedForDownload: 1` and wrote
-  a real `ImagesDownloadTask` into `downloading_tasks.json`. See *Remembered
-  comics* below for why the counters stayed at zero for so long.
+- **Download completion.** The ranking-triggered test confirmed a new task was
+  persisted in the download queue. A fresh download still needs to be observed
+  through completed file writes, and the incremental runner needs its own
+  live-source result.
 
 ### Supporting static checks
 
@@ -404,7 +399,7 @@ candidate value; find the next run by scanning minute by minute).
 
 Run all of them at once:
 
-```
+```powershell
 cd cron-verify
 powershell -NoProfile -ExecutionPolicy Bypass -File check_all.ps1
 ```
@@ -483,7 +478,7 @@ Two consequences are intended rather than bugs:
   that fails permanently inside the download subsystem; the Forget button below
   is the way back from that.
 
-### Verified end to end
+### Live verification through download enqueueing
 
 Against picacg, whose ranking page is 40 entries:
 
@@ -492,10 +487,9 @@ Against picacg, whose ranking page is 40 entries:
 | off | 3 | `40 new, 40 left for the next run` | **0** |
 | on | 3 | `40 new, 3 processed, 1 queued, 2 already complete, 37 left for the next run` | **3** |
 
-The second row is the one that matters: only the three comics actually handed to
-the download queue were recorded, and `37 left for the next run` is now
-literally true. The two `already complete` were comics whose chapters were
-already on disk.
+One run saved an `ImagesDownloadTask` in `downloading_tasks.json`. The other two
+processed comics already had their chapters on disk. Three comics were recorded
+as seen, leaving 37 for the next run.
 
 ### Resetting it
 
@@ -503,7 +497,7 @@ already on disk.
 from anywhere, so there was no way out of a bad record from the UI. The task
 editor now exposes it, under the ranking monitor's options:
 
-```
+```text
 Remembered comics
 Comics this task already reported. Forget them to download them again.
 3  ·  picacg: 3                                      [ Forget ]
@@ -527,7 +521,7 @@ without reopening the editor.
 
 New downloads are grouped as:
 
-```
+```text
 <library root>/
   <comic source name>/
     <author>/
@@ -591,7 +585,7 @@ The local comics page used to render one flat grid, which made the new on-disk
 hierarchy invisible inside the app: the folders were grouped but the UI was not.
 It now renders one titled section per source, styled after the Explore page:
 
-```
+```text
 [Source A]                                    12
   <grid of that source's comics>
 [Source B]                                     3

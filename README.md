@@ -50,14 +50,14 @@ Linux 无桌面部署和 AI HTTP 接入：[Docker 与 Headless 服务](doc/docke
 
 ## 从源码构建
 
-构建前需要安装 [Flutter](https://docs.flutter.dev/get-started/install) 和 [Rust](https://rustup.rs/)，并准备目标平台所需的工具链。
+安装 [Flutter](https://docs.flutter.dev/get-started/install) 和 [Rust](https://rustup.rs/)，并准备目标平台的工具链。CI 使用 Flutter 3.47.3，Rust 版本由 [rust-toolchain.toml](rust-toolchain.toml) 固定为 1.85.1。Android 构建还需要 JDK 17 和 NDK `28.2.13676358`。
 
 ```bash
 flutter pub get
 flutter build apk
 ```
 
-其他平台可使用对应的 Flutter 构建命令，例如 `flutter build macos`、`flutter build ios` 或 `flutter build windows`。
+其他平台可使用对应的 Flutter 构建命令，例如 `flutter build macos`、`flutter build ios`、`flutter build windows` 或 `flutter build linux`。本地可运行 `flutter analyze --no-fatal-infos --no-fatal-warnings` 和 `flutter test`。
 
 ### 应用标识与升级说明
 
@@ -72,9 +72,13 @@ flutter build apk
 这些文档可能尚未完全覆盖本修改版的行为。如果在使用漫画源、开发接口或其他功能时发现文档错误、兼容性问题，或希望补充说明，可以直接在本项目的 [Issues](https://github.com/Piaomobai/venera-netmatic/issues) 中提出，无需向已经归档的上游项目反馈。
 
 - [漫画源开发文档](doc/comic_source.md)
+- [漫画源 JavaScript API](doc/js_api.md)
 - [定时任务文档](doc/scheduled_tasks.md)
 - [Headless 模式文档](doc/headless_doc.md)
+- [Headless 漫画源登录](doc/headless_auth.md)
 - [导入漫画文档](doc/import_comic.md)
+
+手动运行 [多平台发布工作流](.github/workflows/test-release.yml) 时，选择要构建的提交并填入与 `pubspec.yaml` 一致的 `v<主版本>.<次版本>.<修订号>` 标签。`CHANGELOG.md` 必须有对应版本条目。已有标签须指向本次构建的提交；若同名 Release 已存在，工作流会直接失败中止，不会修改或覆盖既有 Release 及附件。发布新代码时请使用新版本和标签。
 
 ## AI 辅助开发声明
 

@@ -5,12 +5,12 @@
 The Javascript API is a set of functions that used to interact application.
 
 There are following parts in the API:
-- [Convert](#Convert)
-- [Network](#Network)
-- [Html](#Html)
-- [UI](#UI)
-- [Utils](#Utils)
-- [Types](#Types)
+- [Convert](#convert)
+- [Network](#network)
+- [Html](#html)
+- [UI](#ui)
+- [Utils](#utils)
+- [Types](#types)
 
 
 ## Convert
@@ -322,6 +322,7 @@ function Comic({id, title, subtitle, subTitle, cover, tags, description, maxPage
 ```
 
 ### `ComicDetails`
+
 ```javascript
 /**
  * Create a comic details object
@@ -373,6 +374,7 @@ function ComicDetails({title, subtitle, subTitle, cover, description, tags, chap
 ```
 
 ### `Comment`
+
 ```javascript
 /**
  * Create a comment object
@@ -401,6 +403,7 @@ function Comment({userName, avatar, content, time, replyCount, id, isLiked, scor
 ```
 
 ### `ImageLoadingConfig`
+
 ```javascript
 /**
  * Create image loading config
@@ -431,6 +434,7 @@ function ImageLoadingConfig({url, method, data, headers, onResponse, modifyImage
 ```
 
 ### `ComicSource`
+
 ```javascript
 class ComicSource {
     name = ""

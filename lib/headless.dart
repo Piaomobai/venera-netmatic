@@ -230,8 +230,14 @@ Future<void> runHeadlessMode(List<String> args) async {
       }
       final request = CliRequest.parse(args);
       if (request.command == 'help') {
+        final executable = switch (Platform.operatingSystem) {
+          'linux' => './venera_netmatic',
+          'macos' => '"Venera Netmatic.app/Contents/MacOS/Venera Netmatic"',
+          'windows' => r'.\venera-netmatic.exe',
+          _ => '<app-executable>',
+        };
         return CliResult({
-          'usage': 'venera --headless [--json] <command> [arguments] [options]',
+          'usage': '$executable --headless [--json] <command> [arguments] [options]',
           'commands':
               Map.fromEntries(
                 CliRequest.specs.entries.where(

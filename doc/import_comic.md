@@ -24,7 +24,7 @@ A directory considered as a comic directory only if it follows one of the follow
 
 **Without Chapter**
 
-```
+```text
 comic_directory
 ├── cover.[ext]
 ├── img1.[ext]
@@ -35,7 +35,7 @@ comic_directory
 
 **With Chapter**
 
-```
+```text
 comic_directory
 ├── cover.[ext]
 ├── chapter1
@@ -55,7 +55,8 @@ The file name can be anything, but the extension must be a valid image extension
 
 The page order is determined by the file name. App will sort the files by name and display them in that order.
 
-Cover image is optional. 
+Cover image is optional.
+
 If there is a file named `cover.[ext]` in the directory, it will be considered as the cover image.
 Otherwise, the first image will be considered as the cover image.
 
