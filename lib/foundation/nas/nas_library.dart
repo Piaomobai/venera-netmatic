@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:path/path.dart' as path_util;
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/comic_type.dart';
 import 'package:venera_netmatic/foundation/history.dart';
@@ -341,7 +342,14 @@ class NasLibraryService {
                 sha256.convert(bytes).toString() != expected.hash)) {
           throw StateError('NAS file checksum mismatch: $relative');
         }
-        final stagedFile = File(FilePath.join(staging.path, relative));
+        final stagedPath = FilePath.join(staging.path, relative);
+        if (!path_util.isWithin(
+          path_util.canonicalize(staging.path),
+          path_util.canonicalize(stagedPath),
+        )) {
+          throw FormatException('Invalid staged path: $relative');
+        }
+        final stagedFile = File(stagedPath);
         await stagedFile.parent.create(recursive: true);
         await stagedFile.writeAsBytes(bytes, flush: true);
         onProgress?.call(index + 1, files.length, relative);
@@ -453,7 +461,13 @@ class NasLibraryService {
     try {
       final relative = normalizeRemotePath(comic.directory);
       if (relative.isNotEmpty) {
-        candidatePath = FilePath.join(LocalManager().path, relative);
+        final joined = FilePath.join(LocalManager().path, relative);
+        if (path_util.isWithin(
+          path_util.canonicalize(LocalManager().path),
+          path_util.canonicalize(joined),
+        )) {
+          candidatePath = joined;
+        }
       }
     } catch (_) {
       candidatePath = null;
@@ -544,6 +558,15 @@ class NasLibrarySession {
     }
   }
 
+  Future<void> _resetClient() async {
+    final client = _client;
+    _client = null;
+    if (client == null) return;
+    try {
+      await client.close();
+    } catch (_) {}
+  }
+
   Future<Uint8List?> readComicFile(
     NasLibraryComic comic,
     String relativePath,
@@ -555,10 +578,15 @@ class NasLibrarySession {
       // dropped/expired connection so page preloading cannot break the
       // reader for the rest of the session.
       for (var attempt = 0; attempt < 2; attempt++) {
-        final client = await _connectedClient();
-        final bytes = await client.readBytes(path);
-        if (bytes != null && bytes.isNotEmpty) return bytes;
-        await close();
+        try {
+          final client = await _connectedClient();
+          final bytes = await client.readBytes(path);
+          if (bytes != null && bytes.isNotEmpty) return bytes;
+          await _resetClient();
+        } catch (_) {
+          await _resetClient();
+          if (attempt == 1) rethrow;
+        }
       }
       return null;
     });
@@ -569,17 +597,18 @@ class NasLibrarySession {
     String? chapterId,
   }) async {
     return _exclusive(() async {
-      final client = await _connectedClient();
-      return _service._imagePaths(client, comic, chapterId);
+      for (var attempt = 0; attempt < 2; attempt++) {
+        try {
+          final client = await _connectedClient();
+          return await _service._imagePaths(client, comic, chapterId);
+        } catch (_) {
+          await _resetClient();
+          if (attempt == 1) rethrow;
+        }
+      }
+      return const [];
     });
   }
 
-  Future<void> close() async {
-    final client = _client;
-    _client = null;
-    if (client == null) return;
-    try {
-      await client.close();
-    } catch (_) {}
-  }
+  Future<void> close() => _exclusive(_resetClient);
 }

@@ -21,19 +21,42 @@ import 'headless/policy.dart';
 void cliPrint(Map<String, dynamic> data) =>
     stdout.writeln('[CLI PRINT] ${jsonEncode(data)}');
 
+final class _PollFd extends Struct {
+  @Int32()
+  external int fd;
+
+  @Int16()
+  external int events;
+
+  @Int16()
+  external int revents;
+}
+
 /// A duplicate of the caller's stdout, kept separate from native plugin logs.
 /// Pipes cannot be reopened as Dart files: doing so attempts to seek on them.
 final class _LinuxProtocolOutput {
   _LinuxProtocolOutput._(
     this._fd,
     this._write,
+    this._poll,
+    this._errnoLocation,
     this._malloc,
     this._free,
     this._close,
   );
 
+  static const _fDupfdCloexec = 1030;
+  static const _oWronly = 1;
+  static const _eintr = 4;
+  static const _eagain = 11;
+  static const _einval = 22;
+  static const _enosys = 38;
+  static const _pollOut = 0x0004;
+
   final int _fd;
   final int Function(int, Pointer<Void>, int) _write;
+  final int Function(Pointer<_PollFd>, int, int) _poll;
+  final Pointer<Int32> Function() _errnoLocation;
   final Pointer<Void> Function(int) _malloc;
   final void Function(Pointer<Void>) _free;
   final int Function(int) _close;
@@ -43,10 +66,20 @@ final class _LinuxProtocolOutput {
     final dup = libc.lookupFunction<Int32 Function(Int32), int Function(int)>(
       'dup',
     );
+    final fcntl = libc
+        .lookupFunction<
+          Int32 Function(Int32, Int32, Int32),
+          int Function(int, int, int)
+        >('fcntl');
     final dup2 = libc
         .lookupFunction<Int32 Function(Int32, Int32), int Function(int, int)>(
           'dup2',
         );
+    final open = libc
+        .lookupFunction<
+          Int32 Function(Pointer<Uint8>, Int32),
+          int Function(Pointer<Uint8>, int)
+        >('open');
     final close = libc.lookupFunction<Int32 Function(Int32), int Function(int)>(
       'close',
     );
@@ -55,6 +88,15 @@ final class _LinuxProtocolOutput {
           IntPtr Function(Int32, Pointer<Void>, IntPtr),
           int Function(int, Pointer<Void>, int)
         >('write');
+    final poll = libc
+        .lookupFunction<
+          Int32 Function(Pointer<_PollFd>, Uint64, Int32),
+          int Function(Pointer<_PollFd>, int, int)
+        >('poll');
+    final errnoLocation = libc
+        .lookupFunction<Pointer<Int32> Function(), Pointer<Int32> Function()>(
+          '__errno_location',
+        );
     final malloc = libc
         .lookupFunction<
           Pointer<Void> Function(IntPtr),
@@ -65,19 +107,57 @@ final class _LinuxProtocolOutput {
           Void Function(Pointer<Void>),
           void Function(Pointer<Void>)
         >('free');
-    final fd = dup(1);
-    if (fd < 0) throw const FileSystemException('Cannot duplicate stdout');
-    if (dup2(2, 1) < 0) {
-      close(fd);
-      throw const FileSystemException('Cannot redirect native stdout');
+
+    var fd = fcntl(1, _fDupfdCloexec, 0);
+    if (fd < 0) {
+      final err = errnoLocation().value;
+      if (err == _einval || err == _enosys) {
+        fd = dup(1);
+      }
     }
-    return _LinuxProtocolOutput._(fd, write, malloc, free, close);
+    if (fd < 0) throw const FileSystemException('Cannot duplicate stdout');
+
+    if (dup2(2, 1) < 0) {
+      // Redirect native stdout to /dev/null if stderr (fd 2) is closed.
+      final devNull = utf8.encode('/dev/null\x00');
+      final pathPtr = malloc(devNull.length);
+      var devNullFd = -1;
+      if (pathPtr != nullptr) {
+        try {
+          pathPtr.cast<Uint8>().asTypedList(devNull.length).setAll(0, devNull);
+          devNullFd = open(pathPtr.cast<Uint8>(), _oWronly);
+        } finally {
+          free(pathPtr);
+        }
+      }
+      if (devNullFd >= 0) {
+        final redirected = dup2(devNullFd, 1);
+        close(devNullFd);
+        if (redirected < 0) {
+          close(fd);
+          throw const FileSystemException('Cannot redirect native stdout');
+        }
+      } else {
+        close(fd);
+        throw const FileSystemException('Cannot redirect native stdout');
+      }
+    }
+    return _LinuxProtocolOutput._(
+      fd,
+      write,
+      poll,
+      errnoLocation,
+      malloc,
+      free,
+      close,
+    );
   }
 
   void writeln(String value) {
     final bytes = utf8.encode('$value\n');
     final memory = _malloc(bytes.length);
     if (memory == nullptr) throw const FileSystemException('Out of memory');
+    final pfd = _malloc(sizeOf<_PollFd>()).cast<_PollFd>();
     try {
       final buffer = memory.cast<Uint8>();
       buffer.asTypedList(bytes.length).setAll(0, bytes);
@@ -88,10 +168,33 @@ final class _LinuxProtocolOutput {
           (buffer + offset).cast<Void>(),
           bytes.length - offset,
         );
-        if (count <= 0) throw const FileSystemException('Cannot write stdout');
-        offset += count;
+        if (count > 0) {
+          offset += count;
+          continue;
+        }
+        if (count == 0) {
+          throw const FileSystemException('Cannot write stdout');
+        }
+        final err = _errnoLocation().value;
+        if (err == _eintr) continue;
+        if (err == _eagain && pfd != nullptr) {
+          pfd.ref.fd = _fd;
+          pfd.ref.events = _pollOut;
+          pfd.ref.revents = 0;
+          var ready = 0;
+          do {
+            ready = _poll(pfd, 1, 5000);
+          } while (ready < 0 && _errnoLocation().value == _eintr);
+          if (ready > 0) continue;
+        }
+        throw FileSystemException(
+          'Cannot write stdout',
+          null,
+          OSError('write failed', err),
+        );
       }
     } finally {
+      if (pfd != nullptr) _free(pfd.cast<Void>());
       _free(memory);
     }
   }
@@ -103,7 +206,7 @@ Future<void> runHeadlessMode(List<String> args) async {
   // Native plugins may write diagnostics directly to file descriptor 1,
   // bypassing Dart's print zone. Keep the CLI protocol on a separate copy of
   // the original stdout and send native diagnostics to stderr on Linux.
-  final linuxOutput = Platform.isLinux ? _LinuxProtocolOutput.create() : null;
+  _LinuxProtocolOutput? linuxOutput;
   final json = args.contains('--json');
   final control = CliControl();
   Timer? timeout;
@@ -112,8 +215,9 @@ Future<void> runHeadlessMode(List<String> args) async {
   void emit(Map<String, dynamic> data) {
     final encoded = jsonEncode(data);
     final line = json ? encoded : '[CLI PRINT] $encoded';
-    if (linuxOutput != null) {
-      linuxOutput.writeln(line);
+    final out = linuxOutput;
+    if (out != null) {
+      out.writeln(line);
     } else {
       stdout.writeln(line);
     }
@@ -121,6 +225,9 @@ Future<void> runHeadlessMode(List<String> args) async {
 
   final result = await runZoned(
     () => cliGuard(() async {
+      if (Platform.isLinux) {
+        linuxOutput = _LinuxProtocolOutput.create();
+      }
       final request = CliRequest.parse(args);
       if (request.command == 'help') {
         return CliResult({
@@ -230,37 +337,48 @@ Future<void> runHeadlessMode(List<String> args) async {
 
   // Complete writes before reporting a terminal result. The OS releases the
   // profile lock only when this process exits, including on failure.
-  final finalResult = await cliGuard(() async {
-    if (ready) {
-      try {
-        await App.local.flushDownloadingTasks();
-        await appdata.flushPendingData();
-        for (final source in ComicSource.all()) {
-          await source.flushPendingData();
+  var exitCode = 1;
+  try {
+    final finalResult = await cliGuard(() async {
+      if (ready) {
+        try {
+          await App.local.flushDownloadingTasks();
+          await appdata.flushPendingData();
+          for (final source in ComicSource.all()) {
+            await source.flushPendingData();
+          }
+        } catch (_) {
+          throw const CliException(
+            'persistence_failed',
+            'Could not flush profile storage. Fix storage before retrying.',
+          );
         }
-      } catch (_) {
-        throw const CliException(
-          'persistence_failed',
-          'Could not flush profile storage. Fix storage before retrying.',
-        );
       }
+      if (result.code == 'persistence_failed') return result;
+      control.check();
+      return result;
+    });
+    exitCode = finalResult.exitCode;
+    try {
+      emit(finalResult.toJson());
+      if (linuxOutput == null) await stdout.flush();
+      await stderr.flush();
+    } catch (_) {}
+  } finally {
+    timeout?.cancel();
+    for (final signal in signals) {
+      try {
+        await signal.cancel();
+      } catch (_) {}
     }
-    if (result.code == 'persistence_failed') return result;
-    control.check();
-    return result;
-  });
-  timeout?.cancel();
-  for (final signal in signals) {
-    await signal.cancel();
+    // Read and release the retained handle at the end of its lifetime. Without
+    // this production use, AOT can remove the write-only field and the file's
+    // finalizer releases the OS lock while the worker is still running.
+    try {
+      await App.processLock?.close();
+    } catch (_) {}
+    App.processLock = null;
+    linuxOutput?.close();
   }
-  emit(finalResult.toJson());
-  if (linuxOutput == null) await stdout.flush();
-  await stderr.flush();
-  // Read and release the retained handle at the end of its lifetime. Without
-  // this production use, AOT can remove the write-only field and the file's
-  // finalizer releases the OS lock while the worker is still running.
-  await App.processLock?.close();
-  App.processLock = null;
-  linuxOutput?.close();
-  exit(finalResult.exitCode);
+  exit(exitCode);
 }

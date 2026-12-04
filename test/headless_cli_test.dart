@@ -35,6 +35,17 @@ void main() {
     expect(request.arguments, ['id', 'source']);
   });
 
+  test('round-trips valued options whose value begins with double dashes', () {
+    final parsed = CliRequest.parse([
+      'library',
+      'list',
+      '--query=--help',
+    ]);
+    final reparsed = CliRequest.parse(parsed.toArguments());
+    expect(reparsed.command, 'library list');
+    expect(reparsed.options['query'], '--help');
+  });
+
   for (final args in <List<String>>[
     [],
     ['unknown'],

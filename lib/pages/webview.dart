@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:desktop_webview_window/desktop_webview_window.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -19,10 +20,8 @@ export 'package:flutter_inappwebview/flutter_inappwebview.dart'
 
 extension WebviewExtension on InAppWebViewController {
   Future<List<io.Cookie>?> getCookies(String url) async {
-    if (url.contains("https://")) {
-      url.replaceAll("https://", "");
-    }
-    if (url[url.length - 1] == '/') {
+    if (url.isEmpty) return [];
+    if (url.endsWith('/')) {
       url = url.substring(0, url.length - 1);
     }
     CookieManager cookieManager = CookieManager.instance(
@@ -44,11 +43,14 @@ extension WebviewExtension on InAppWebViewController {
   Future<String?> getUA() async {
     var res = await evaluateJavascript(source: "navigator.userAgent");
     if (res is String) {
-      if (res[0] == "'" || res[0] == "\"") {
+      if (res.length >= 2 &&
+          ((res.startsWith("'") && res.endsWith("'")) ||
+              (res.startsWith('"') && res.endsWith('"')))) {
         res = res.substring(1, res.length - 1);
       }
+      return res;
     }
-    return res is String ? res : null;
+    return null;
   }
 }
 
@@ -93,13 +95,13 @@ class _AppWebviewState extends State<AppWebview> {
 
   Future<bool> _createWebviewEnvironment() async {
     var proxy = appdata.settings['proxy'].toString();
-    if (proxy != "system" && proxy != "direct") {
-      var proxyAvailable = await WebViewFeature.isFeatureSupported(
-        WebViewFeature.PROXY_OVERRIDE,
-      );
-      if (proxyAvailable) {
-        ProxyController proxyController = ProxyController.instance();
-        await proxyController.clearProxyOverride();
+    var proxyAvailable = await WebViewFeature.isFeatureSupported(
+      WebViewFeature.PROXY_OVERRIDE,
+    );
+    if (proxyAvailable) {
+      ProxyController proxyController = ProxyController.instance();
+      await proxyController.clearProxyOverride();
+      if (proxy != "system" && proxy != "direct" && proxy.isNotEmpty) {
         if (!proxy.contains("://")) {
           proxy = "http://$proxy";
         }
@@ -113,7 +115,7 @@ class _AppWebviewState extends State<AppWebview> {
     if (!App.isWindows) {
       return true;
     }
-    AppWebview.webViewEnvironment = await WebViewEnvironment.create(
+    AppWebview.webViewEnvironment ??= await WebViewEnvironment.create(
       settings: WebViewEnvironmentSettings(
         userDataFolder: "${App.dataPath}\\webview",
       ),
@@ -136,14 +138,25 @@ class _AppWebviewState extends State<AppWebview> {
                 MenuEntry(
                   icon: Icons.open_in_browser,
                   text: "Open in browser".tl,
-                  onClick: () async =>
-                      launchUrlString((await controller?.getUrl())!.toString()),
+                  onClick: () async {
+                    final currentUrl = await controller?.getUrl();
+                    if (currentUrl == null) return;
+                    if (currentUrl.scheme == 'http' ||
+                        currentUrl.scheme == 'https') {
+                      await launchUrlString(currentUrl.toString());
+                    }
+                  },
                 ),
                 MenuEntry(
                   icon: Icons.copy,
                   text: "Copy link".tl,
-                  onClick: () async => Clipboard.setData(ClipboardData(
-                      text: (await controller?.getUrl())!.toString())),
+                  onClick: () async {
+                    final currentUrl = await controller?.getUrl();
+                    if (currentUrl == null) return;
+                    await Clipboard.setData(
+                      ClipboardData(text: currentUrl.toString()),
+                    );
+                  },
                 ),
                 MenuEntry(
                   icon: Icons.refresh,
@@ -197,7 +210,7 @@ class _AppWebviewState extends State<AppWebview> {
     return InAppWebView(
       webViewEnvironment: e,
       initialSettings: InAppWebViewSettings(
-        isInspectable: true,
+        isInspectable: kDebugMode,
       ),
       initialUrlRequest: URLRequest(url: WebUri(widget.initialUrl)),
       onTitleChanged: (c, t) {
@@ -206,7 +219,7 @@ class _AppWebviewState extends State<AppWebview> {
             title = t ?? "Webview";
           });
         }
-        widget.onTitleChange?.call(title, controller!);
+        widget.onTitleChange?.call(title, c);
       },
       shouldOverrideUrlLoading: (c, r) async {
         var res =
@@ -263,14 +276,22 @@ class DesktopWebview {
   String? title;
 
   void onMessage(String message) {
-    var json = jsonDecode(message);
-    if (json is Map) {
-      if (json["id"] == "document_created") {
-        title = json["data"]["title"];
-        _ua = json["data"]["ua"];
-        onTitleChange?.call(title!, this);
+    if (message.isEmpty) return;
+    try {
+      dynamic decoded = jsonDecode(message);
+      if (decoded is String) {
+        if (decoded.isEmpty) return;
+        decoded = jsonDecode(decoded);
       }
-    }
+      if (decoded is Map && decoded["id"] == "document_created") {
+        final data = decoded["data"];
+        if (data is Map) {
+          title = data["title"]?.toString() ?? "";
+          _ua = data["ua"]?.toString();
+          onTitleChange?.call(title!, this);
+        }
+      }
+    } catch (_) {}
   }
 
   String? get userAgent => _ua;
@@ -292,12 +313,15 @@ class DesktopWebview {
               ua: navigator.userAgent
             }
           };
-          return data;
+          return JSON.stringify(data);
         }
         collect();
       ''';
       if (_webview != null) {
-        onMessage(await evaluateJavascript(js) ?? '');
+        final raw = await evaluateJavascript(js);
+        if (raw != null && raw.isNotEmpty && raw != '""' && raw != "''") {
+          onMessage(raw);
+        }
       }
     });
   }
@@ -310,9 +334,12 @@ class DesktopWebview {
       title: "webview",
       proxy: await getProxy(),
     ));
-    _webview!.addOnWebMessageReceivedCallback(onMessage);
     _webview!.setOnNavigation((s) {
-      s = s.substring(1, s.length - 1);
+      if (s.length >= 2 &&
+          ((s.startsWith('"') && s.endsWith('"')) ||
+              (s.startsWith("'") && s.endsWith("'")))) {
+        s = s.substring(1, s.length - 1);
+      }
       return onNavigation?.call(s, this);
     });
     _webview!.launch(initialUrl, triggerOnUrlRequestEvent: false);
@@ -329,11 +356,15 @@ class DesktopWebview {
   }
 
   Future<String?> evaluateJavascript(String source) {
-    return _webview!.evaluateJavaScript(source);
+    final webview = _webview;
+    if (webview == null) return Future.value(null);
+    return webview.evaluateJavaScript(source);
   }
 
   Future<Map<String, String>> getCookies(String url) async {
-    var allCookies = await _webview!.getAllCookies();
+    final webview = _webview;
+    if (webview == null) return {};
+    var allCookies = await webview.getAllCookies();
     var res = <String, String>{};
     for (var c in allCookies) {
       if (_cookieMatch(url, c.domain)) {
@@ -366,6 +397,8 @@ class DesktopWebview {
   }
 
   void close() {
+    timer?.cancel();
+    timer = null;
     _webview?.close();
     _webview = null;
   }

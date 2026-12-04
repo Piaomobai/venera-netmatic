@@ -56,17 +56,21 @@ Future<void> init() async {
     return;
   }
   try {
-    var futures = [
-      Rhttp.init(),
-      App.initComponents(),
-      SAFTaskWorker().init().wait(),
+    await Future.wait([
+      Rhttp.init().wait(),
+      appdata.init().wait(),
+      if (App.isAndroid) SAFTaskWorker().init().wait(),
       AppTranslation.init().wait(),
       TagsTranslation.readData().wait(),
+      OpenCC.init().wait(),
       JsEngine().init().wait(),
-      ComicSourceManager().init().wait(),
-      OpenCC.init(),
-    ];
-    await Future.wait(futures);
+    ]);
+    await ComicSourceManager().init().wait();
+    await Future.wait([
+      App.history.init().wait(),
+      App.favorites.init().wait(),
+      App.local.init().wait(),
+    ]);
   } catch (e, s) {
     Log.error("init", "$e\n$s");
   }

@@ -1,5 +1,5 @@
+import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
@@ -7,6 +7,7 @@ import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/local.dart';
 import 'package:venera_netmatic/utils/data.dart';
+import 'package:venera_netmatic/utils/io.dart';
 
 import 'nas_connection.dart';
 import 'nas_remote_client.dart';
@@ -174,14 +175,34 @@ class NasManager with ChangeNotifier {
   static final NasManager instance = NasManager._();
 
   static const _syncMarkersSetting = 'nasSyncedComics';
+  static const _manifestBatchSize = 25;
+  static const _manifestFlushInterval = Duration(seconds: 30);
 
   bool _isSyncing = false;
+  Future<void> _syncQueue = Future<void>.value();
   NasSyncProgress? _progress;
   Object? _lastError;
 
   bool get isSyncing => _isSyncing;
   NasSyncProgress? get progress => _progress;
   Object? get lastError => _lastError;
+
+  Future<T> _withSyncLock<T>(
+    Future<T> Function() action, {
+    void Function()? checkCancelled,
+  }) async {
+    checkCancelled?.call();
+    final previous = _syncQueue;
+    final gate = Completer<void>();
+    _syncQueue = gate.future;
+    try {
+      await previous;
+      checkCancelled?.call();
+      return await action();
+    } finally {
+      gate.complete();
+    }
+  }
 
   String _comicMarkerKey(LocalComic comic) =>
       '${comic.comicType.value}|${comic.id}';
@@ -332,9 +353,16 @@ class NasManager with ChangeNotifier {
   Future<NasSyncResult> syncAll(
     String connectionId, {
     void Function()? checkCancelled,
+  }) => _withSyncLock(
+    () => _syncAllLocked(connectionId, checkCancelled: checkCancelled),
+    checkCancelled: checkCancelled,
+  );
+
+  Future<NasSyncResult> _syncAllLocked(
+    String connectionId, {
+    void Function()? checkCancelled,
   }) async {
     checkCancelled?.call();
-    if (_isSyncing) throw StateError('A NAS sync is already running');
     final connection = find(connectionId);
     if (connection == null) throw StateError('NAS connection not found');
     _isSyncing = true;
@@ -370,6 +398,8 @@ class NasManager with ChangeNotifier {
         overallBytes += stat.size;
       }
       final manifest = await _readRemoteManifest(client, connection);
+      final dirtyManifest = <String, _NasManifestEntry>{};
+      var lastManifestFlush = DateTime.now();
       var uploaded = 0;
       var skipped = 0;
       var uploadedBytes = 0;
@@ -389,31 +419,47 @@ class NasManager with ChangeNotifier {
         uploadedBytes: 0,
         startedAt: startedAt,
       );
-      for (final file in files) {
-        checkCancelled?.call();
-        scanned++;
-        final relative = _relativeLocalPath(file.path);
-        final stat = stats[file]!;
-        final owner = _findOwningComic(file, comics);
-        if (owner != null) {
-          comicsWithFiles[_comicMarkerKey(owner)] = owner;
-        }
-        final remote = joinRemotePath([
-          connection.remotePath,
-          'library',
-          relative,
-        ]);
-        final digest = await computeNasFileSha256(
-          file,
-          checkCancelled: checkCancelled,
-        );
-        checkCancelled?.call();
-        final remoteSize = await client.fileSize(remote);
-        checkCancelled?.call();
-        if (manifest[relative]?.matches(digest, stat.size) == true &&
-            remoteSize == stat.size) {
-          skipped++;
-          completedBytes += stat.size;
+      try {
+        for (final file in files) {
+          checkCancelled?.call();
+          scanned++;
+          final relative = _relativeLocalPath(file.path);
+          final stat = stats[file]!;
+          final owner = _findOwningComic(file, comics);
+          if (owner != null) {
+            comicsWithFiles[_comicMarkerKey(owner)] = owner;
+          }
+          final remote = joinRemotePath([
+            connection.remotePath,
+            'library',
+            relative,
+          ]);
+          final digest = await computeNasFileSha256(
+            file,
+            checkCancelled: checkCancelled,
+          );
+          checkCancelled?.call();
+          final remoteSize = await client.fileSize(remote);
+          checkCancelled?.call();
+          if (manifest[relative]?.matches(digest, stat.size) == true &&
+              remoteSize == stat.size) {
+            skipped++;
+            completedBytes += stat.size;
+            _setProgress(
+              scanned: scanned,
+              totalFiles: files.length,
+              uploaded: uploaded,
+              skipped: skipped,
+              path: relative,
+              sent: 0,
+              currentTotal: stat.size,
+              completedBytes: completedBytes,
+              totalBytes: overallBytes,
+              uploadedBytes: uploadedBytes,
+              startedAt: startedAt,
+            );
+            continue;
+          }
           _setProgress(
             scanned: scanned,
             totalFiles: files.length,
@@ -427,60 +473,67 @@ class NasManager with ChangeNotifier {
             uploadedBytes: uploadedBytes,
             startedAt: startedAt,
           );
-          continue;
-        }
-        _setProgress(
-          scanned: scanned,
-          totalFiles: files.length,
-          uploaded: uploaded,
-          skipped: skipped,
-          path: relative,
-          sent: 0,
-          currentTotal: stat.size,
-          completedBytes: completedBytes,
-          totalBytes: overallBytes,
-          uploadedBytes: uploadedBytes,
-          startedAt: startedAt,
-        );
-        await client.uploadFile(
-          file,
-          remote,
-          preservePrevious: remoteSize != null,
-          onProgress: (sent, total) {
-            _setProgress(
-              scanned: scanned,
-              totalFiles: files.length,
-              uploaded: uploaded,
-              skipped: skipped,
-              path: relative,
-              sent: sent,
-              currentTotal: total,
-              completedBytes: completedBytes,
-              totalBytes: overallBytes,
-              uploadedBytes: uploadedBytes,
-              startedAt: startedAt,
+          await client.uploadFile(
+            file,
+            remote,
+            preservePrevious: remoteSize != null,
+            onProgress: (sent, total) {
+              _setProgress(
+                scanned: scanned,
+                totalFiles: files.length,
+                uploaded: uploaded,
+                skipped: skipped,
+                path: relative,
+                sent: sent,
+                currentTotal: total,
+                completedBytes: completedBytes,
+                totalBytes: overallBytes,
+                uploadedBytes: uploadedBytes,
+                startedAt: startedAt,
+              );
+            },
+          );
+          uploaded++;
+          uploadedBytes += stat.size;
+          completedBytes += stat.size;
+          final entry = _NasManifestEntry(sha256: digest, size: stat.size);
+          manifest[relative] = entry;
+          dirtyManifest[relative] = entry;
+          if (dirtyManifest.length >= _manifestBatchSize ||
+              DateTime.now().difference(lastManifestFlush) >=
+                  _manifestFlushInterval) {
+            await _mergeAndWriteRemoteManifest(
+              client,
+              connection,
+              dirtyManifest,
             );
-          },
-        );
-        uploaded++;
-        uploadedBytes += stat.size;
-        completedBytes += stat.size;
-        manifest[relative] = _NasManifestEntry(sha256: digest, size: stat.size);
-        await _writeRemoteManifest(client, connection, manifest);
-        checkCancelled?.call();
-        _setProgress(
-          scanned: scanned,
-          totalFiles: files.length,
-          uploaded: uploaded,
-          skipped: skipped,
-          path: relative,
-          sent: 0,
-          currentTotal: stat.size,
-          completedBytes: completedBytes,
-          totalBytes: overallBytes,
-          uploadedBytes: uploadedBytes,
-          startedAt: startedAt,
-        );
+            lastManifestFlush = DateTime.now();
+          }
+          checkCancelled?.call();
+          _setProgress(
+            scanned: scanned,
+            totalFiles: files.length,
+            uploaded: uploaded,
+            skipped: skipped,
+            path: relative,
+            sent: 0,
+            currentTotal: stat.size,
+            completedBytes: completedBytes,
+            totalBytes: overallBytes,
+            uploadedBytes: uploadedBytes,
+            startedAt: startedAt,
+          );
+        }
+      } finally {
+        if (dirtyManifest.isNotEmpty) {
+          try {
+            await _mergeAndWriteRemoteManifest(
+              client,
+              connection,
+              dirtyManifest,
+            );
+          } catch (_) {}
+        }
       }
 
       _setProgress(
@@ -526,15 +579,52 @@ class NasManager with ChangeNotifier {
     LocalComic comic, {
     NasProgress? onProgress,
     void Function()? checkCancelled,
+  }) => _withSyncLock(
+    () => _uploadComicDirectoryLocked(
+      connectionId,
+      comic,
+      onProgress: onProgress,
+      checkCancelled: checkCancelled,
+    ),
+    checkCancelled: checkCancelled,
+  );
+
+  String _safeRemoteComicDirectory(LocalComic comic) {
+    final candidate = LocalManager().relativeDirectoryOf(comic.baseDir);
+    try {
+      final normalized = normalizeRemotePath(candidate);
+      if (normalized.isNotEmpty) return normalized;
+    } catch (_) {}
+    return sanitizeFileName(comic.title);
+  }
+
+  Future<void> _uploadComicDirectoryLocked(
+    String connectionId,
+    LocalComic comic, {
+    NasProgress? onProgress,
+    void Function()? checkCancelled,
   }) async {
     checkCancelled?.call();
-    if (_isSyncing) throw StateError('A NAS sync is already running');
     final connection = find(connectionId);
     if (connection == null) throw StateError('NAS connection not found');
     final base = Directory(comic.baseDir);
     if (!await base.exists()) {
       throw StateError('Downloaded comic directory is missing');
     }
+    final remoteComicDir = _safeRemoteComicDirectory(comic);
+    final remoteComic = LocalComic(
+      id: comic.id,
+      title: comic.title,
+      subtitle: comic.subtitle,
+      tags: comic.tags,
+      directory: remoteComicDir,
+      chapters: comic.chapters,
+      cover: comic.cover,
+      comicType: comic.comicType,
+      originalSourceKey: comic.originalSourceKey,
+      downloadedChapters: comic.downloadedChapters,
+      createdAt: comic.createdAt,
+    );
     final client = createNasRemoteClient(connection);
     _isSyncing = true;
     _lastError = null;
@@ -556,6 +646,8 @@ class NasManager with ChangeNotifier {
       await client.connect();
       checkCancelled?.call();
       final manifest = await _readRemoteManifest(client, connection);
+      final dirtyManifest = <String, _NasManifestEntry>{};
+      var lastManifestFlush = DateTime.now();
       final files = <File>[];
       await for (final entity in base.list(
         recursive: true,
@@ -582,32 +674,48 @@ class NasManager with ChangeNotifier {
       var uploaded = 0;
       var skipped = 0;
       final startedAt = DateTime.now();
-      for (var index = 0; index < files.length; index++) {
-        checkCancelled?.call();
-        final entity = files[index];
-        final stat = stats[entity]!;
-        final relative = entity.path
-            .substring(base.path.length)
-            .replaceFirst(RegExp(r'^[\\/]'), '')
-            .replaceAll('\\', '/');
-        final remote = joinRemotePath([
-          connection.remotePath,
-          'library',
-          comic.directory,
-          relative,
-        ]);
-        final manifestKey = joinRemotePath([comic.directory, relative]);
-        final digest = await computeNasFileSha256(
-          entity,
-          checkCancelled: checkCancelled,
-        );
-        checkCancelled?.call();
-        final remoteSize = await client.fileSize(remote);
-        checkCancelled?.call();
-        if (manifest[manifestKey]?.matches(digest, stat.size) == true &&
-            remoteSize == stat.size) {
-          skipped++;
-          completedBytes += stat.size;
+      try {
+        for (var index = 0; index < files.length; index++) {
+          checkCancelled?.call();
+          final entity = files[index];
+          final stat = stats[entity]!;
+          final relative = entity.path
+              .substring(base.path.length)
+              .replaceFirst(RegExp(r'^[\\/]'), '')
+              .replaceAll('\\', '/');
+          final remote = joinRemotePath([
+            connection.remotePath,
+            'library',
+            remoteComicDir,
+            relative,
+          ]);
+          final manifestKey = joinRemotePath([remoteComicDir, relative]);
+          final digest = await computeNasFileSha256(
+            entity,
+            checkCancelled: checkCancelled,
+          );
+          checkCancelled?.call();
+          final remoteSize = await client.fileSize(remote);
+          checkCancelled?.call();
+          if (manifest[manifestKey]?.matches(digest, stat.size) == true &&
+              remoteSize == stat.size) {
+            skipped++;
+            completedBytes += stat.size;
+            _setProgress(
+              scanned: index + 1,
+              totalFiles: files.length,
+              uploaded: uploaded,
+              skipped: skipped,
+              path: relative,
+              sent: 0,
+              currentTotal: stat.size,
+              completedBytes: completedBytes,
+              totalBytes: overallBytes,
+              uploadedBytes: uploadedBytes,
+              startedAt: startedAt,
+            );
+            continue;
+          }
           _setProgress(
             scanned: index + 1,
             totalFiles: files.length,
@@ -621,64 +729,71 @@ class NasManager with ChangeNotifier {
             uploadedBytes: uploadedBytes,
             startedAt: startedAt,
           );
-          continue;
-        }
-        _setProgress(
-          scanned: index + 1,
-          totalFiles: files.length,
-          uploaded: uploaded,
-          skipped: skipped,
-          path: relative,
-          sent: 0,
-          currentTotal: stat.size,
-          completedBytes: completedBytes,
-          totalBytes: overallBytes,
-          uploadedBytes: uploadedBytes,
-          startedAt: startedAt,
-        );
-        await client.uploadFile(
-          entity,
-          remote,
-          preservePrevious: remoteSize != null,
-          onProgress: (sent, total) {
-            onProgress?.call(sent, total);
-            _setProgress(
-              scanned: index + 1,
-              totalFiles: files.length,
-              uploaded: uploaded,
-              skipped: skipped,
-              path: relative,
-              sent: sent,
-              currentTotal: total,
-              completedBytes: completedBytes,
-              totalBytes: overallBytes,
-              uploadedBytes: uploadedBytes,
-              startedAt: startedAt,
+          await client.uploadFile(
+            entity,
+            remote,
+            preservePrevious: remoteSize != null,
+            onProgress: (sent, total) {
+              onProgress?.call(sent, total);
+              _setProgress(
+                scanned: index + 1,
+                totalFiles: files.length,
+                uploaded: uploaded,
+                skipped: skipped,
+                path: relative,
+                sent: sent,
+                currentTotal: total,
+                completedBytes: completedBytes,
+                totalBytes: overallBytes,
+                uploadedBytes: uploadedBytes,
+                startedAt: startedAt,
+              );
+            },
+          );
+          uploaded++;
+          completedBytes += stat.size;
+          uploadedBytes += stat.size;
+          final entry = _NasManifestEntry(
+            sha256: digest,
+            size: stat.size,
+          );
+          manifest[manifestKey] = entry;
+          dirtyManifest[manifestKey] = entry;
+          if (dirtyManifest.length >= _manifestBatchSize ||
+              DateTime.now().difference(lastManifestFlush) >=
+                  _manifestFlushInterval) {
+            await _mergeAndWriteRemoteManifest(
+              client,
+              connection,
+              dirtyManifest,
             );
-          },
-        );
-        uploaded++;
-        completedBytes += stat.size;
-        uploadedBytes += stat.size;
-        manifest[manifestKey] = _NasManifestEntry(
-          sha256: digest,
-          size: stat.size,
-        );
-        await _writeRemoteManifest(client, connection, manifest);
-        checkCancelled?.call();
-        _setProgress(
-          scanned: index + 1,
-          totalFiles: files.length,
-          uploaded: uploaded,
-          skipped: skipped,
-          path: relative,
-          sent: 0,
-          currentTotal: stat.size,
-          completedBytes: completedBytes,
-          totalBytes: overallBytes,
-          uploadedBytes: uploadedBytes,
-          startedAt: startedAt,
-        );
+            lastManifestFlush = DateTime.now();
+          }
+          checkCancelled?.call();
+          _setProgress(
+            scanned: index + 1,
+            totalFiles: files.length,
+            uploaded: uploaded,
+            skipped: skipped,
+            path: relative,
+            sent: 0,
+            currentTotal: stat.size,
+            completedBytes: completedBytes,
+            totalBytes: overallBytes,
+            uploadedBytes: uploadedBytes,
+            startedAt: startedAt,
+          );
+        }
+      } finally {
+        if (dirtyManifest.isNotEmpty) {
+          try {
+            await _mergeAndWriteRemoteManifest(
+              client,
+              connection,
+              dirtyManifest,
+            );
+          } catch (_) {}
+        }
       }
       _setProgress(
         scanned: files.length,
@@ -694,7 +809,7 @@ class NasManager with ChangeNotifier {
         startedAt: startedAt,
       );
       checkCancelled?.call();
-      await _uploadMetadata(client, connection, syncedComics: [comic]);
+      await _uploadMetadata(client, connection, syncedComics: [remoteComic]);
       checkCancelled?.call();
       await markComicSynced(connection.id, comic);
     } catch (e) {
@@ -777,7 +892,7 @@ class NasManager with ChangeNotifier {
     }
 
     await appdata.saveData(false);
-    final backup = await exportAppData(true);
+    final backup = await exportAppData(true, false);
     try {
       await client.uploadFile(
         backup,
@@ -894,6 +1009,18 @@ class NasManager with ChangeNotifier {
       }
     }
     return result;
+  }
+
+  Future<void> _mergeAndWriteRemoteManifest(
+    NasRemoteClient client,
+    NasConnection connection,
+    Map<String, _NasManifestEntry> dirty,
+  ) async {
+    if (dirty.isEmpty) return;
+    final latest = await _readRemoteManifest(client, connection);
+    latest.addAll(dirty);
+    await _writeRemoteManifest(client, connection, latest);
+    dirty.clear();
   }
 
   Future<void> _writeRemoteManifest(

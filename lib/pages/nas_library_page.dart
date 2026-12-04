@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -390,17 +391,73 @@ class _NasComicTile extends StatelessWidget {
   }
 }
 
-class _NasCover extends StatelessWidget {
+class _NasCover extends StatefulWidget {
   const _NasCover({required this.comic, required this.service});
 
   final NasLibraryComic comic;
   final NasLibraryService service;
 
   @override
+  State<_NasCover> createState() => _NasCoverState();
+}
+
+class _NasCoverState extends State<_NasCover> {
+  static final LinkedHashMap<String, Uint8List> _cache = LinkedHashMap();
+  static const int _maxCacheEntries = 128;
+
+  Future<Uint8List?>? _coverFuture;
+
+  String get _cacheKey =>
+      '${widget.service.connection.id}:${widget.comic.directory}:${widget.comic.cover}';
+
+  @override
+  void initState() {
+    super.initState();
+    _initCoverFuture();
+  }
+
+  @override
+  void didUpdateWidget(covariant _NasCover oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.service.connection.id != widget.service.connection.id ||
+        oldWidget.comic.directory != widget.comic.directory ||
+        oldWidget.comic.cover != widget.comic.cover) {
+      _initCoverFuture();
+    }
+  }
+
+  void _initCoverFuture() {
+    if (widget.comic.cover.isEmpty) {
+      _coverFuture = null;
+      return;
+    }
+    final key = _cacheKey;
+    final cached = _cache.remove(key);
+    if (cached != null) {
+      _cache[key] = cached;
+      _coverFuture = Future.value(cached);
+      return;
+    }
+    _coverFuture = widget.service
+        .readComicFile(widget.comic, widget.comic.cover)
+        .then((bytes) {
+      if (bytes != null && bytes.isNotEmpty) {
+        _cache.remove(key);
+        _cache[key] = bytes;
+        while (_cache.length > _maxCacheEntries) {
+          _cache.remove(_cache.keys.first);
+        }
+      }
+      return bytes;
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (comic.cover.isEmpty) return _placeholder(context);
+    final future = _coverFuture;
+    if (future == null) return _placeholder(context);
     return FutureBuilder<Uint8List?>(
-      future: service.readComicFile(comic, comic.cover),
+      future: future,
       builder: (context, snapshot) {
         final bytes = snapshot.data;
         if (bytes != null && bytes.isNotEmpty) {
@@ -408,7 +465,7 @@ class _NasCover extends StatelessWidget {
         }
         return _placeholder(
           context,
-          loading: !snapshot.hasError && !snapshot.hasData,
+          loading: snapshot.connectionState == ConnectionState.waiting,
         );
       },
     );
@@ -604,15 +661,16 @@ class _NasComicReaderPageState extends State<NasComicReaderPage> {
     final type = comic.comicType;
     final history = HistoryManager().find(comic.id, type);
     final firstChapter = _firstDownloadedChapter(comic);
+    final hasValidHistoryEp = history != null && history.ep >= 1;
     return Reader(
       type: type,
       cid: comic.id,
       name: comic.title,
       chapters: comic.chapters,
       history: history ?? History.fromModel(model: comic, ep: 0, page: 0),
-      initialChapter: history?.ep ?? firstChapter.$1,
-      initialChapterGroup: history?.group ?? firstChapter.$2,
-      initialPage: history?.page,
+      initialChapter: hasValidHistoryEp ? history.ep : firstChapter.$1,
+      initialChapterGroup: hasValidHistoryEp ? history.group : firstChapter.$2,
+      initialPage: hasValidHistoryEp ? history.page : null,
       author: comic.subtitle,
       tags: comic.tags,
       externalImageListLoader: (chapterId) =>

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import select
+import socket
 import socketserver
 import subprocess
 import sys
@@ -12,6 +13,7 @@ import tempfile
 import threading
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 
 
@@ -196,6 +198,53 @@ class GatewayTest(unittest.TestCase):
                                          capture_output=True, text=True, timeout=5)
                 self.assertEqual(process.returncode, 2)
                 self.assertEqual(process.stdout, '')
+
+    def raw_request(self, base, payload_bytes):
+        parsed = urllib.parse.urlparse(base)
+        with socket.create_connection((parsed.hostname, parsed.port), timeout=5) as sock:
+            sock.sendall(payload_bytes)
+            sock.shutdown(socket.SHUT_WR)
+            chunks = []
+            while True:
+                data = sock.recv(4096)
+                if not data:
+                    break
+                chunks.append(data)
+        return b''.join(chunks)
+
+    def test_http_framing_and_deep_json_hardening(self):
+        with self.gateway() as base:
+            dup_cl = (
+                b'POST /v1/commands HTTP/1.1\r\n'
+                b'Host: localhost\r\n'
+                b'Authorization: Bearer ' + self.token.encode() + b'\r\n'
+                b'Content-Length: 2\r\n'
+                b'Content-Length: 5\r\n\r\n{}'
+            )
+            resp = self.raw_request(base, dup_cl)
+            self.assertIn(b' 400 ', resp.split(b'\r\n', 1)[0])
+            self.assertIn(b'Connection: close', resp)
+
+            truncated = (
+                b'POST /v1/commands HTTP/1.1\r\n'
+                b'Host: localhost\r\n'
+                b'Authorization: Bearer ' + self.token.encode() + b'\r\n'
+                b'Content-Length: 100\r\n\r\n{"args":[]}'
+            )
+            resp = self.raw_request(base, truncated)
+            self.assertIn(b' 400 ', resp.split(b'\r\n', 1)[0])
+
+            deep_json = b'[' * 1500 + b']' * 1500
+            deep_req = (
+                b'POST /v1/commands HTTP/1.1\r\n'
+                b'Host: localhost\r\n'
+                b'Authorization: Bearer ' + self.token.encode() + b'\r\n'
+                b'Content-Type: application/json\r\n'
+                b'Content-Length: ' + str(len(deep_json)).encode() + b'\r\n\r\n' +
+                deep_json
+            )
+            resp = self.raw_request(base, deep_req)
+            self.assertIn(b' 400 ', resp.split(b'\r\n', 1)[0])
 
 
 if __name__ == '__main__':

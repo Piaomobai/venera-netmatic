@@ -1,8 +1,11 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dart_smb2/dart_smb2.dart';
 import 'package:ftpconnect/ftpconnect.dart';
+import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:webdav_client/webdav_client.dart' as webdav;
 
 import 'nas_connection.dart';
@@ -110,8 +113,13 @@ class _WebDavNasClient implements NasRemoteClient {
 
   @override
   Future<void> connect() async {
+    var baseUrl = connection.host.replaceFirst(RegExp(r'/+$'), '');
+    final parsed = Uri.tryParse(baseUrl);
+    if (connection.port != null && parsed != null && !parsed.hasPort) {
+      baseUrl = parsed.replace(port: connection.port).toString();
+    }
     _client = webdav.newClient(
-      connection.host.replaceFirst(RegExp(r'/+$'), ''),
+      baseUrl,
       user: connection.username,
       password: connection.password,
     );
@@ -232,6 +240,10 @@ class _FtpNasClient implements NasRemoteClient {
 
   @override
   Future<void> connect() async {
+    if (connection.protocol == NasProtocol.ftps &&
+        appdata.settings['ignoreBadCertificate'] != true) {
+      await _verifyFtpsCertificate(connection.host, connection.effectivePort);
+    }
     _client = FTPConnect(
       connection.host,
       port: connection.effectivePort,
@@ -243,6 +255,45 @@ class _FtpNasClient implements NasRemoteClient {
       timeout: 30,
     );
     if (!await _client.connect()) throw Exception('FTP connection failed');
+  }
+
+  static Future<void> _verifyFtpsCertificate(String host, int port) async {
+    final socket = await Socket.connect(
+      host,
+      port,
+      timeout: const Duration(seconds: 15),
+    );
+    Socket? activeSocket = socket;
+    try {
+      final iterator = StreamIterator(
+        socket.cast<List<int>>().transform(utf8.decoder).transform(const LineSplitter()),
+      );
+      Future<String> readReply(String expectedPrefix) async {
+        while (await iterator.moveNext().timeout(const Duration(seconds: 15))) {
+          final line = iterator.current;
+          if (line.length >= 4 &&
+              RegExp(r'^\d{3} ').hasMatch(line)) {
+            if (!line.startsWith(expectedPrefix)) {
+              throw TlsException('Unexpected FTPS handshake reply: $line');
+            }
+            return line;
+          }
+        }
+        throw const TlsException('FTPS server closed connection during TLS setup');
+      }
+
+      await readReply('220 ');
+      socket.write('AUTH TLS\r\n');
+      await socket.flush();
+      await readReply('234 ');
+      final secure = await SecureSocket.secure(
+        socket,
+        host: host,
+      ).timeout(const Duration(seconds: 15));
+      activeSocket = secure;
+    } finally {
+      activeSocket?.destroy();
+    }
   }
 
   @override
@@ -264,8 +315,12 @@ class _FtpNasClient implements NasRemoteClient {
 
   @override
   Future<int?> fileSize(String path) async {
-    final size = await _client.sizeFile(_ftpPath(path));
-    return size < 0 ? null : size;
+    try {
+      final size = await _client.sizeFile(_ftpPath(path));
+      return size < 0 ? null : size;
+    } catch (_) {
+      return null;
+    }
   }
 
   @override
@@ -382,8 +437,17 @@ class _SmbNasClient implements NasRemoteClient {
 
   @override
   Future<void> connect() async {
+    var targetHost = connection.host;
+    if (connection.port != null && connection.port != 445) {
+      if (targetHost.contains(':') && !targetHost.startsWith('[')) {
+        // Bare IPv6 address literal
+        targetHost = '[$targetHost]:${connection.port}';
+      } else if (!targetHost.contains(':')) {
+        targetHost = '$targetHost:${connection.port}';
+      }
+    }
     _pool = await Smb2Pool.connect(
-      host: connection.host,
+      host: targetHost,
       share: connection.share,
       user: connection.username,
       password: connection.password,

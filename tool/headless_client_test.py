@@ -2,6 +2,7 @@
 import fcntl
 import http.server
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -103,6 +104,15 @@ class ClientTest(unittest.TestCase):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             result = self.run_client('--request-file', record, 'downloads', 'run')
         self.assertEqual(result.returncode, 75)
+        self.assertEqual(self.server.submissions, 0)
+
+    def test_symlinked_request_file_is_rejected(self):
+        target = self.root / 'real.json'
+        target.write_text('{}')
+        link = self.root / 'link.json'
+        os.symlink(target, link)
+        result = self.run_client('--request-file', str(link), 'downloads', 'run')
+        self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.server.submissions, 0)
 
 

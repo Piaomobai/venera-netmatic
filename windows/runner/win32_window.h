@@ -52,6 +52,10 @@ class Win32Window {
   // If true, closing this window will quit the application.
   void SetQuitOnClose(bool quit_on_close);
 
+  // If true, skip existing-window activation so concurrent instances (e.g.
+  // headless CLI invocations) can start cleanly.
+  void SetAllowMultipleInstances(bool allow);
+
   // Return a RECT representing the bounds of the current client area.
   RECT GetClientArea();
 
@@ -91,6 +95,7 @@ class Win32Window {
   static void UpdateTheme(HWND const window);
 
   bool quit_on_close_ = false;
+  bool allow_multiple_instances_ = false;
 
   // window handle for top level window.
   HWND window_handle_ = nullptr;

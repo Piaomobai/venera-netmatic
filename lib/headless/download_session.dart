@@ -39,6 +39,7 @@ class DownloadSession {
   Map<String, dynamic>? lastError;
   final Map<String, Map<String, dynamic>> _attempts = {};
   String? _stepId;
+  ServiceRequest? _stepRequest;
   String? _taskKey;
   final Set<String> _ownCancellations = {};
   bool _closing = false;
@@ -135,6 +136,7 @@ class DownloadSession {
       }
       if (enabled && _stepId == null) {
         _stepId = request.id;
+        _stepRequest = request;
         _taskKey = jsonEncode(request.request.arguments);
       } else {
         await queue.cancel(request.id);
@@ -256,7 +258,7 @@ class DownloadSession {
     try {
       await _change(() async {
         if (_closing) return;
-        final previous = queue.records[_stepId];
+        final previous = queue.records[_stepId] ?? _stepRequest;
         if (previous != null &&
             ['queued', 'running'].contains(previous.state)) {
           if (enabled &&
@@ -333,6 +335,7 @@ class DownloadSession {
           }
           _ownCancellations.remove(_stepId);
           _stepId = null;
+          _stepRequest = null;
           _taskKey = null;
           await _save();
         }
@@ -384,10 +387,12 @@ class DownloadSession {
         final step = await queue.submit([
           'downloads',
           'step',
+          '--',
           task.comicType.sourceKey,
           task.id,
         ], origin: 'download-session');
         _stepId = step.id;
+        _stepRequest = step;
         _taskKey = _key(task);
       });
     } on CliException catch (error) {

@@ -60,12 +60,25 @@ class FileDownloader {
 
   Future<void> deletePartial() async {
     await stop();
-    if (await _partialFile.exists()) await _partialFile.delete();
-    if (await _statusFile.exists()) await _statusFile.delete();
-    if (await _assemblingFile.exists()) await _assemblingFile.delete();
-    for (var index = 0; index < 32; index++) {
-      final part = File('$savePath.part$index');
-      if (await part.exists()) await part.delete();
+    await deletePartialFiles(savePath);
+  }
+
+  static Future<void> deletePartialFiles(String savePath) async {
+    final target = File(savePath);
+    if (await target.exists()) await target.delete();
+    for (final suffix in ['.download', '.download.tmp', '.assembling']) {
+      final artifact = File('$savePath$suffix');
+      if (await artifact.exists()) await artifact.delete();
+    }
+    final parent = target.parent;
+    if (await parent.exists()) {
+      final baseName = target.uri.pathSegments.last;
+      final pattern = RegExp('^${RegExp.escape(baseName)}\\.part\\d+\$');
+      await for (final entity in parent.list(followLinks: false)) {
+        if (entity is File && pattern.hasMatch(entity.uri.pathSegments.last)) {
+          await entity.delete();
+        }
+      }
     }
   }
 

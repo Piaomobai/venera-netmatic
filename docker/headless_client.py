@@ -4,12 +4,36 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import stat
 import sys
 import time
 import urllib.error
 import urllib.request
 
 TERMINAL = {'completed', 'failed', 'cancelled', 'interrupted'}
+
+
+O_NOFOLLOW = getattr(os, 'O_NOFOLLOW', 0)
+
+
+def _open_nofollow(path, flags, mode=0o600):
+    descriptor = os.open(path, flags | O_NOFOLLOW, mode)
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError('Refusing non-regular file')
+        if flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT):
+            os.fchmod(descriptor, mode)
+    except Exception:
+        os.close(descriptor)
+        raise
+    return descriptor
+
+
+def _read_regular_text(path):
+    descriptor = _open_nofollow(path, os.O_RDONLY)
+    with os.fdopen(descriptor, 'r', encoding='utf-8') as handle:
+        return handle.read()
 
 
 def call(base, token, path, body=None):
@@ -63,17 +87,26 @@ def main(argv=None):
     record = Path(options.request_file) if options.request_file else None
     lock = None
     request_id = options.request_id
+    temporary = None
     try:
         if record:
-            lock = open(str(record) + '.lock', 'a')
-            os.chmod(lock.name, 0o600)
+            if record.is_symlink():
+                raise OSError('Refusing symlinked request file')
+            lock_fd = _open_nofollow(
+                str(record) + '.lock', os.O_RDWR | os.O_CREAT, 0o600
+            )
+            lock = os.fdopen(lock_fd, 'r+')
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 print(json.dumps({'terminal': False, 'code': 'client_already_running'}))
                 return 75
-            if record.exists():
-                saved = json.loads(record.read_text())
+            try:
+                raw_saved = _read_regular_text(record)
+            except FileNotFoundError:
+                raw_saved = None
+            if raw_saved is not None:
+                saved = json.loads(raw_saved)
                 if saved['url'] != base or (command and saved['args'] != command):
                     parser.error('The request file belongs to a different endpoint or command')
                 if request_id and request_id != saved['requestId']:
@@ -86,15 +119,27 @@ def main(argv=None):
             request_id = call(base, token, '/v1/commands', {'args': command})['id']
             print(json.dumps({'requestId': request_id, 'terminal': False}), file=sys.stderr, flush=True)
             if record:
-                temporary = record.with_name(record.name + '.tmp')
-                descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                with os.fdopen(descriptor, 'w') as output:
+                if record.is_symlink():
+                    raise OSError('Refusing symlinked request file')
+                temporary = record.with_name(f'{record.name}.{os.getpid()}.tmp')
+                descriptor = _open_nofollow(
+                    temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
+                )
+                with os.fdopen(descriptor, 'w', encoding='utf-8') as output:
                     json.dump({'requestId': request_id, 'url': base, 'args': command}, output)
                     output.flush()
                     os.fsync(output.fileno())
-                temporary.replace(record)
+                if record.is_symlink():
+                    raise OSError('Refusing symlinked request file')
+                os.replace(temporary, record)
+                temporary = None
         return follow(base, token, request_id, options.wait_seconds)
     except (OSError, ValueError):
+        if temporary is not None:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
         print(json.dumps({'requestId': request_id, 'terminal': False,
                           'code': 'client_error'}), flush=True)
         return 75

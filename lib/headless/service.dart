@@ -23,6 +23,8 @@ class HeadlessService {
   late final ServiceQueue queue;
   late final DownloadSession downloads;
   bool closing = false;
+  final Set<Socket> _activeClients = {};
+  static const _maxConcurrentClients = 32;
 
   Future<CliResult> serve() async {
     if (Platform.isWindows) {
@@ -127,6 +129,16 @@ class HeadlessService {
     );
     await Process.run('chmod', ['660', path]);
     final subscription = server.listen((socket) {
+      if (closing || _activeClients.length >= _maxConcurrentClients) {
+        try {
+          socket.write(
+            '${jsonEncode({'ok': false, 'code': closing ? 'stopping' : 'busy', 'message': closing ? 'Worker is stopping.' : 'Too many concurrent IPC clients.'})}\n',
+          );
+        } catch (_) {}
+        socket.destroy();
+        return;
+      }
+      _activeClients.add(socket);
       unawaited(_client(socket));
     });
     var checking = false;
@@ -169,6 +181,10 @@ class HeadlessService {
       timer.cancel();
       await server.close();
       await subscription.cancel();
+      for (final client in _activeClients.toList()) {
+        client.destroy();
+      }
+      _activeClients.clear();
       try {
         await downloads.close();
       } finally {
@@ -188,23 +204,29 @@ class HeadlessService {
   }
 
   Future<void> _client(Socket socket) async {
+    Timer? readDeadline;
     try {
       final bytes = <int>[];
       var complete = false;
-      await for (final chunk in socket.timeout(const Duration(seconds: 5))) {
+      readDeadline = Timer(const Duration(seconds: 5), () {
+        socket.destroy();
+      });
+      await for (final chunk in socket) {
         final newline = chunk.indexOf(10);
-        bytes.addAll(newline < 0 ? chunk : chunk.sublist(0, newline));
-        if (bytes.length > 256 * 1024) {
+        final slice = newline < 0 ? chunk : chunk.sublist(0, newline);
+        if (bytes.length + slice.length > 256 * 1024) {
           throw const CliException(
             'invalid_arguments',
             'Request is too large.',
           );
         }
+        bytes.addAll(slice);
         if (newline >= 0) {
           complete = true;
           break;
         }
       }
+      readDeadline.cancel();
       if (!complete) {
         throw const CliException('invalid_arguments', 'Expected a JSON line.');
       }
@@ -219,10 +241,10 @@ class HeadlessService {
       socket.write('${jsonEncode(result)}\n');
       await socket.flush();
     } on CliException catch (e) {
-      socket.write(
-        '${jsonEncode({'ok': false, 'code': e.code, 'message': e.message})}\n',
-      );
       try {
+        socket.write(
+          '${jsonEncode({'ok': false, 'code': e.code, 'message': e.message})}\n',
+        );
         await socket.flush();
       } catch (_) {}
     } catch (_) {
@@ -233,6 +255,8 @@ class HeadlessService {
         await socket.flush();
       } catch (_) {}
     } finally {
+      readDeadline?.cancel();
+      _activeClients.remove(socket);
       socket.destroy();
     }
   }

@@ -1,4 +1,4 @@
-import 'dart:ffi';
+import 'dart:convert';
 import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
@@ -7,10 +7,19 @@ import 'package:venera_netmatic/utils/io.dart';
 
 import 'app.dart';
 
+void _configureCacheDb(Database db) {
+  try {
+    db.execute('PRAGMA journal_mode = WAL;');
+  } catch (_) {}
+  db.execute('PRAGMA busy_timeout = 5000;');
+}
+
 class CacheManager {
   static String get cachePath => '${App.cachePath}/cache';
 
   static CacheManager? instance;
+
+  late final String _dbPath;
 
   late Database _db;
 
@@ -23,27 +32,32 @@ class CacheManager {
 
   int _limitSize = 2 * 1024 * 1024 * 1024;
 
-  static Future<int> _scanDir(Pointer<void> dbP, String dir) async {
+  static Future<int> _scanDir(String dbPath, String dir) async {
     var res = await Isolate.run(() async {
       int totalSize = 0;
       List<String> unmanagedFiles = [];
-      var db = sqlite3.fromPointer(dbP);
-      await for (var file in Directory(dir).list(recursive: true)) {
-        if (file is File) {
-          var size = await file.length();
-          var segments = file.uri.pathSegments;
-          var name = segments.last;
-          var dir = segments.elementAtOrNull(segments.length - 2) ?? "*";
-          var res = db.select('''
-            SELECT * FROM cache
-            WHERE dir = ? AND name = ?
-          ''', [dir, name]);
-          if (res.isEmpty) {
-            unmanagedFiles.add(file.path);
-          } else {
-            totalSize += size;
+      final db = sqlite3.open(dbPath, mode: OpenMode.readOnly);
+      try {
+        db.execute('PRAGMA busy_timeout = 5000;');
+        await for (var file in Directory(dir).list(recursive: true)) {
+          if (file is File) {
+            var size = await file.length();
+            var segments = file.uri.pathSegments;
+            var name = segments.last;
+            var dirName = segments.elementAtOrNull(segments.length - 2) ?? "*";
+            var res = db.select('''
+              SELECT 1 FROM cache
+              WHERE dir = ? AND name = ?
+            ''', [dirName, name]);
+            if (res.isEmpty) {
+              unmanagedFiles.add(file.path);
+            } else {
+              totalSize += size;
+            }
           }
         }
+      } finally {
+        db.dispose();
       }
       return {
         'totalSize': totalSize,
@@ -52,25 +66,38 @@ class CacheManager {
     });
     // delete unmanaged files
     // Only modify the database in the main isolate to avoid deadlock
+    var totalSize = res['totalSize'] as int;
     for (var filePath in res['unmanagedFiles'] as List<String>) {
       var file = File(filePath);
+      var segments = file.uri.pathSegments;
+      var name = segments.last;
+      var dirName = segments.elementAtOrNull(segments.length - 2) ?? "*";
+      final existsInDb = CacheManager()._db.select('''
+        SELECT 1 FROM cache
+        WHERE dir = ? AND name = ?
+      ''', [dirName, name]);
+      if (existsInDb.isNotEmpty) {
+        if (await file.exists()) {
+          totalSize += await file.length();
+        }
+        continue;
+      }
       if (await file.exists()) {
         await file.delete();
       }
-      var segments = file.uri.pathSegments;
-      var name = segments.last;
-      var dir = segments.elementAtOrNull(segments.length - 2) ?? "*";
       CacheManager()._db.execute('''
         DELETE FROM cache
         WHERE dir = ? AND name = ?
-      ''', [dir, name]);
+      ''', [dirName, name]);
     }
-    return res['totalSize'] as int;
+    return totalSize;
   }
 
   CacheManager._create() {
     Directory(cachePath).createSync(recursive: true);
-    _db = sqlite3.open('${App.dataPath}/cache.db');
+    _dbPath = '${App.dataPath}/cache.db';
+    _db = sqlite3.open(_dbPath);
+    _configureCacheDb(_db);
     _db.execute('''
       CREATE TABLE IF NOT EXISTS cache (
         key TEXT PRIMARY KEY NOT NULL,
@@ -80,7 +107,7 @@ class CacheManager {
         type TEXT
       )
     ''');
-    _scanDir(_db.handle, cachePath).then((value) {
+    _scanDir(_dbPath, cachePath).then((value) {
       _currentSize = value;
       checkCache();
     });
@@ -101,14 +128,22 @@ class CacheManager {
     this.dir++;
     this.dir %= 100;
     var dir = this.dir;
-    var name = md5.convert(key.codeUnits).toString();
+    var name = md5.convert(utf8.encode(key)).toString();
     var file = File('$cachePath/$dir/$name');
-    await file.create(recursive: true);
-    await file.writeAsBytes(data);
     var expires = DateTime.now().millisecondsSinceEpoch + duration;
     _db.execute('''
       INSERT OR REPLACE INTO cache (key, dir, name, expires) VALUES (?, ?, ?, ?)
     ''', [key, dir.toString(), name, expires]);
+    try {
+      await file.create(recursive: true);
+      await file.writeAsBytes(data);
+    } catch (_) {
+      _db.execute('''
+        DELETE FROM cache
+        WHERE key = ?
+      ''', [key]);
+      rethrow;
+    }
     if (_currentSize != null) {
       _currentSize = _currentSize! + data.length;
     }
@@ -140,7 +175,11 @@ class CacheManager {
         WHERE key = ?
       ''', [key]);
       if (await file.exists()) {
+        final size = await file.length();
         await file.delete();
+        if (_currentSize != null) {
+          _currentSize = (_currentSize! - size).clamp(0, 1 << 62);
+        }
       }
       return null;
     }
@@ -180,65 +219,74 @@ class CacheManager {
       return;
     }
     _isChecking = true;
-    var res = _db.select('''
-      SELECT * FROM cache
-      WHERE expires < ?
-    ''', [DateTime.now().millisecondsSinceEpoch]);
-    for (var row in res) {
-      var dir = row[1] as String;
-      var name = row[2] as String;
-      var file = File('$cachePath/$dir/$name');
-      if (await file.exists()) {
-        var size = await file.length();
-        _currentSize = _currentSize! - size;
-        await file.delete();
-      }
-    }
-    if (res.isNotEmpty) {
-      _db.execute('''
-      DELETE FROM cache
-      WHERE expires < ?
-    ''', [DateTime.now().millisecondsSinceEpoch]);
-    }
-
-    while (_currentSize != null && _currentSize! > _limitSize) {
+    try {
+      final now = DateTime.now().millisecondsSinceEpoch;
       var res = _db.select('''
         SELECT * FROM cache
-        ORDER BY expires ASC
-        limit 10
-      ''');
-      if (res.isEmpty) {
-        // There are many files unmanaged by the cache manager.
-        // Clear all cache.
-        await Directory(cachePath).delete(recursive: true);
-        Directory(cachePath).createSync(recursive: true);
-        break;
-      }
+        WHERE expires < ?
+      ''', [now]);
       for (var row in res) {
-        var key = row[0] as String;
         var dir = row[1] as String;
         var name = row[2] as String;
         var file = File('$cachePath/$dir/$name');
         if (await file.exists()) {
           var size = await file.length();
-          await file.delete();
-          _db.execute('''
-            DELETE FROM cache
-            WHERE key = ?
-          ''', [key]);
-          _currentSize = _currentSize! - size;
-          if (_currentSize! <= _limitSize) {
-            break;
+          if (_currentSize != null) {
+            _currentSize = (_currentSize! - size).clamp(0, 1 << 62);
           }
-        } else {
-          _db.execute('''
-            DELETE FROM cache
-            WHERE key = ?
-          ''', [key]);
+          await file.delete();
         }
       }
+      if (res.isNotEmpty) {
+        _db.execute('''
+        DELETE FROM cache
+        WHERE expires < ?
+      ''', [now]);
+      }
+
+      while (_currentSize != null && _currentSize! > _limitSize) {
+        var res = _db.select('''
+          SELECT * FROM cache
+          ORDER BY expires ASC
+          limit 10
+        ''');
+        if (res.isEmpty) {
+          // There are many files unmanaged by the cache manager.
+          // Clear all cache.
+          await Directory(cachePath).delete(recursive: true);
+          Directory(cachePath).createSync(recursive: true);
+          _currentSize = 0;
+          break;
+        }
+        for (var row in res) {
+          var key = row[0] as String;
+          var dir = row[1] as String;
+          var name = row[2] as String;
+          var file = File('$cachePath/$dir/$name');
+          if (await file.exists()) {
+            var size = await file.length();
+            await file.delete();
+            _db.execute('''
+              DELETE FROM cache
+              WHERE key = ?
+            ''', [key]);
+            if (_currentSize != null) {
+              _currentSize = (_currentSize! - size).clamp(0, 1 << 62);
+              if (_currentSize! <= _limitSize) {
+                break;
+              }
+            }
+          } else {
+            _db.execute('''
+              DELETE FROM cache
+              WHERE key = ?
+            ''', [key]);
+          }
+        }
+      }
+    } finally {
+      _isChecking = false;
     }
-    _isChecking = false;
   }
 
   /// Delete cache by key.

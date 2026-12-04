@@ -376,4 +376,49 @@ void main() {
       );
     },
   );
+
+  test(
+    'reauthenticate keeps saved credentials on transient failure and clears on rejection',
+    () async {
+      source.data['account'] = ['alice', 'secret'];
+      source.account = account(
+        login: (_, _) async => const Res.error('auth_network_error'),
+        verify: () async => false,
+      );
+      await expectLater(
+        auth.reauthenticate(),
+        throwsA(isA<CliException>().having((e) => e.code, 'code', 'network_error')),
+      );
+      expect(source.data['account'], ['alice', 'secret']);
+      expect((source.data['__headlessAuth'] as Map)['state'], 'unverified');
+
+      source.account = account(
+        login: (_, _) async => const Res.error('wrong password'),
+        verify: () async => false,
+      );
+      await expectLater(
+        auth.reauthenticate(),
+        throwsA(
+          isA<CliException>().having((e) => e.code, 'code', 'authentication_failed'),
+        ),
+      );
+      expect(source.isLogged, isFalse);
+    },
+  );
+
+  test('verify enforces configured timeout instead of hanging indefinitely', () async {
+    final never = Completer<bool>();
+    source.data['account'] = ['alice', 'secret'];
+    source.account = account(verify: () => never.future);
+    final timedAuth = SourceAuth(
+      source,
+      control,
+      timeout: const Duration(milliseconds: 20),
+    );
+    await expectLater(
+      timedAuth.verify(),
+      throwsA(isA<CliException>().having((e) => e.code, 'code', 'timeout')),
+    );
+    never.complete(false);
+  });
 }

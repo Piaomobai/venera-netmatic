@@ -180,6 +180,8 @@ class ServiceQueue {
         'Internal download operation.',
       );
     }
+    final splitAt = args.indexOf('--');
+    final optionTokens = splitAt < 0 ? args : args.sublist(0, splitAt);
     if (request.command == 'service serve' ||
         request.command == 'scheduler serve' ||
         request.options.keys.any(
@@ -193,8 +195,7 @@ class ServiceQueue {
             'credentials-stdin',
           ].contains(k),
         ) ||
-        args.contains('--headless') ||
-        args.contains('--help')) {
+        optionTokens.any((a) => a == '--headless' || a == '--help')) {
       throw const CliException(
         'invalid_arguments',
         'Service requests cannot change runtime options or start another service.',
@@ -573,15 +574,17 @@ class ServiceQueue {
 
   Future<void> _run(ServiceRequest r) async {
     r.updatedAt = r.startedAt!.toIso8601String();
-    final timeout = r.executionTimeout == null
-        ? null
-        : Timer(r.executionTimeout!, () {
-            r.control.timedOut = true;
-            onCancel?.call(r);
-          });
+    Timer? timeout;
     var result = await cliGuard(() async {
       await _save();
       r.control.check();
+      if (r.executionTimeout != null) {
+        r.executionDeadline = DateTime.now().toUtc().add(r.executionTimeout!);
+        timeout = Timer(r.executionTimeout!, () {
+          r.control.timedOut = true;
+          onCancel?.call(r);
+        });
+      }
       // The executor keeps its slot until safe cleanup/rollback settles. It
       // must not be abandoned by Future.timeout on a mutating operation.
       final outcome = await execute(r.request, r.control, (progress) {

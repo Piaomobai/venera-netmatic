@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'package:flutter_7zip/flutter_7zip.dart';
+import 'package:path/path.dart' as path_util;
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/comic_type.dart';
 import 'package:venera_netmatic/foundation/local.dart';
+import 'package:venera_netmatic/network/download.dart';
 import 'package:venera_netmatic/utils/ext.dart';
 import 'package:venera_netmatic/utils/file_type.dart';
 import 'package:venera_netmatic/utils/io.dart';
@@ -73,184 +75,213 @@ abstract class CBZ {
   static Future<void> extractArchive(File file, Directory out) async {
     var fileType = await checkType(file);
     if (fileType.mime == 'application/zip') {
-      await ZipFile.openAndExtractAsync(file.path, out.path, 4);
+      await extractComicArchive(file.path, out.path);
     } else if (fileType.mime == "application/x-7z-compressed") {
       await SZArchive.extractIsolates(file.path, out.path, 4);
+      final root = path_util.canonicalize(out.path);
+      for (final entity in out.listSync(recursive: true, followLinks: false)) {
+        if (entity is Link) {
+          throw FormatException('Unsafe archive symlink: ${entity.path}');
+        }
+        final target = path_util.canonicalize(entity.path);
+        if (target != root && !path_util.isWithin(root, target)) {
+          throw FormatException('Unsafe archive entry: ${entity.path}');
+        }
+      }
     } else {
       throw Exception('Unsupported archive type');
     }
   }
 
   static Future<LocalComic> import(File file) async {
-    var cache = Directory(FilePath.join(App.cachePath, 'cbz_import'));
-    if (cache.existsSync()) cache.deleteSync(recursive: true);
-    cache.createSync();
-    await extractArchive(file, cache);
-    var f = cache.listSync();
-    if (f.length == 1 && f.first is Directory) {
-      cache = f.first as Directory;
-    }
-    var metaDataFile = File(FilePath.join(cache.path, 'metadata.json'));
-    ComicMetaData? metaData;
-    if (metaDataFile.existsSync()) {
-      try {
-        metaData =
-            ComicMetaData.fromJson(jsonDecode(metaDataFile.readAsStringSync()));
-      } catch (_) {}
-    }
-    metaData ??= ComicMetaData(
-      title: file.name.substring(0, file.name.lastIndexOf('.')),
-      author: "",
-      tags: [],
+    final rootCache = Directory(
+      FilePath.join(App.cachePath, 'cbz_import_${DateTime.now().microsecondsSinceEpoch}'),
     );
-    var old = LocalManager().findByName(metaData.title);
-    if (old != null) {
-      throw Exception('Comic with name ${metaData.title} already exists');
-    }
-    var files = cache.listSync().whereType<File>().toList();
-    files.removeWhere((e) {
-      var ext = e.path.split('.').last;
-      return !['jpg', 'jpeg', 'png', 'webp', 'gif', 'jpe'].contains(ext);
-    });
-    if (files.isEmpty) {
-      cache.deleteSync(recursive: true);
-      throw Exception('No images found in the archive');
-    }
-    files.sort((a, b) {
-      var aName = a.basenameWithoutExt;
-      var bName = b.basenameWithoutExt;
-      var aIndex = int.tryParse(aName);
-      var bIndex = int.tryParse(bName);
-      if (aIndex != null && bIndex != null) {
-        return aIndex.compareTo(bIndex);
+    if (rootCache.existsSync()) rootCache.deleteSync(recursive: true);
+    rootCache.createSync(recursive: true);
+    try {
+      await extractArchive(file, rootCache);
+      var contentDir = rootCache;
+      var f = rootCache.listSync();
+      if (f.length == 1 && f.first is Directory) {
+        contentDir = f.first as Directory;
+      }
+      var metaDataFile = File(FilePath.join(contentDir.path, 'metadata.json'));
+      ComicMetaData? metaData;
+      if (metaDataFile.existsSync()) {
+        try {
+          metaData =
+              ComicMetaData.fromJson(jsonDecode(metaDataFile.readAsStringSync()));
+        } catch (_) {}
+      }
+      final dot = file.name.lastIndexOf('.');
+      metaData ??= ComicMetaData(
+        title: dot > 0 ? file.name.substring(0, dot) : file.name,
+        author: "",
+        tags: [],
+      );
+      var old = LocalManager().findByName(metaData.title);
+      if (old != null) {
+        throw Exception('Comic with name ${metaData.title} already exists');
+      }
+      var files = contentDir.listSync().whereType<File>().toList();
+      files.removeWhere((e) {
+        var ext = e.path.split('.').last.toLowerCase();
+        return !['jpg', 'jpeg', 'png', 'webp', 'gif', 'jpe'].contains(ext);
+      });
+      if (files.isEmpty) {
+        throw Exception('No images found in the archive');
+      }
+      files.sort((a, b) {
+        var aName = a.basenameWithoutExt;
+        var bName = b.basenameWithoutExt;
+        var aIndex = int.tryParse(aName);
+        var bIndex = int.tryParse(bName);
+        if (aIndex != null && bIndex != null) {
+          return aIndex.compareTo(bIndex);
+        } else {
+          return a.path.compareTo(b.path);
+        }
+      });
+      var coverFile = files.firstWhereOrNull(
+        (element) =>
+            element.name.toLowerCase().startsWith('cover.'),
+      );
+      if (coverFile != null) {
+        files.remove(coverFile);
       } else {
-        return a.path.compareTo(b.path);
+        coverFile = files.first;
       }
-    });
-    var coverFile = files.firstWhereOrNull(
-      (element) =>
-          element.path.endsWith('cover.${element.path.split('.').last}'),
-    );
-    if (coverFile != null) {
-      files.remove(coverFile);
-    } else {
-      coverFile = files.first;
-    }
-    Map<String, String>? cpMap;
-    var dest = Directory(
-      FilePath.join(LocalManager().path, sanitizeFileName(metaData.title)),
-    );
-    dest.createSync();
-    coverFile.copyMem(FilePath.join(dest.path, 'cover.${coverFile.extension}'));
-    if (metaData.chapters == null) {
-      for (var i = 0; i < files.length; i++) {
-        var src = files[i];
-        var dst = File(
-            FilePath.join(dest.path, '${i + 1}.${src.path.split('.').last}'));
-        await src.copyMem(dst.path);
-      }
-    } else {
-      dest.createSync();
-      var chapters = <String, List<File>>{};
-      for (var chapter in metaData.chapters!) {
-        chapters[chapter.title] = files.sublist(chapter.start - 1, chapter.end);
-      }
-      int i = 0;
-      cpMap = <String, String>{};
-      for (var chapter in chapters.entries) {
-        cpMap[i.toString()] = chapter.key;
-        var chapterDir = Directory(FilePath.join(dest.path, i.toString()));
-        chapterDir.createSync();
-        for (var i = 0; i < chapter.value.length; i++) {
-          var src = chapter.value[i];
-          var dst = File(FilePath.join(
-              chapterDir.path, '${i + 1}.${src.path.split('.').last}'));
+      Map<String, String>? cpMap;
+      final dirName = findValidDirectoryName(LocalManager().path, metaData.title);
+      var dest = Directory(FilePath.join(LocalManager().path, dirName));
+      dest.createSync(recursive: true);
+      await coverFile.copyMem(
+        FilePath.join(dest.path, 'cover.${coverFile.extension}'),
+      );
+      if (metaData.chapters == null) {
+        for (var i = 0; i < files.length; i++) {
+          var src = files[i];
+          var dst = File(
+              FilePath.join(dest.path, '${i + 1}.${src.path.split('.').last}'));
           await src.copyMem(dst.path);
         }
+      } else {
+        var chapters = <String, List<File>>{};
+        for (var chapter in metaData.chapters!) {
+          if (chapter.start < 1 ||
+              chapter.end < chapter.start ||
+              chapter.end > files.length) {
+            throw RangeError('Invalid chapter range ${chapter.start}-${chapter.end}');
+          }
+          chapters[chapter.title] = files.sublist(chapter.start - 1, chapter.end);
+        }
+        var chapterIndex = 1;
+        cpMap = <String, String>{};
+        for (var chapter in chapters.entries) {
+          cpMap[chapterIndex.toString()] = chapter.key;
+          var chapterDir = Directory(
+            FilePath.join(dest.path, chapterIndex.toString()),
+          );
+          chapterDir.createSync();
+          for (var pageIndex = 0; pageIndex < chapter.value.length; pageIndex++) {
+            var src = chapter.value[pageIndex];
+            var dst = File(FilePath.join(
+                chapterDir.path, '${pageIndex + 1}.${src.path.split('.').last}'));
+            await src.copyMem(dst.path);
+          }
+          chapterIndex++;
+        }
       }
+      var comic = LocalComic(
+        id: LocalManager().findValidId(ComicType.local),
+        title: metaData.title,
+        subtitle: metaData.author,
+        tags: metaData.tags,
+        comicType: ComicType.local,
+        directory: dest.name,
+        chapters: ComicChapters.fromJsonOrNull(cpMap),
+        downloadedChapters: cpMap?.keys.toList() ?? [],
+        cover: 'cover.${coverFile.extension}',
+        createdAt: DateTime.now(),
+      );
+      return comic;
+    } finally {
+      await rootCache.deleteIgnoreError(recursive: true);
     }
-    var comic = LocalComic(
-      id: LocalManager().findValidId(ComicType.local),
-      title: metaData.title,
-      subtitle: metaData.author,
-      tags: metaData.tags,
-      comicType: ComicType.local,
-      directory: dest.name,
-      chapters: ComicChapters.fromJsonOrNull(cpMap),
-      downloadedChapters: cpMap?.keys.toList() ?? [],
-      cover: 'cover.${coverFile.extension}',
-      createdAt: DateTime.now(),
-    );
-    await cache.delete(recursive: true);
-    return comic;
   }
 
   static Future<File> export(LocalComic comic, String outFilePath) async {
-    var cache = Directory(FilePath.join(App.cachePath, 'cbz_export'));
+    var cache = Directory(
+      FilePath.join(App.cachePath, 'cbz_export_${DateTime.now().microsecondsSinceEpoch}'),
+    );
     if (cache.existsSync()) cache.deleteSync(recursive: true);
-    cache.createSync();
-    List<ComicChapter>? chapters;
-    if (comic.chapters == null) {
-      var images = await LocalManager().getImages(comic.id, comic.comicType, 1);
-      int i = 1;
-      for (var image in images) {
-        var src = File(image.replaceFirst('file://', ''));
-        var width = images.length.toString().length;
-        var dstName =
-            '${i.toString().padLeft(width, '0')}.${image.split('.').last}';
-        var dst = File(FilePath.join(cache.path, dstName));
-        await src.copyMem(dst.path);
-        i++;
+    cache.createSync(recursive: true);
+    try {
+      List<ComicChapter>? chapters;
+      if (comic.chapters == null) {
+        var images = await LocalManager().getImages(comic.id, comic.comicType, 1);
+        int i = 1;
+        for (var image in images) {
+          var src = File(image.replaceFirst('file://', ''));
+          var width = images.length.toString().length;
+          var dstName =
+              '${i.toString().padLeft(width, '0')}.${image.split('.').last}';
+          var dst = File(FilePath.join(cache.path, dstName));
+          await src.copyMem(dst.path);
+          i++;
+        }
+      } else {
+        chapters = [];
+        var allImages = <String>[];
+        for (var c in comic.downloadedChapters) {
+          var chapterName = comic.chapters![c] ?? c;
+          var images = await LocalManager().getImages(
+            comic.id,
+            comic.comicType,
+            c,
+          );
+          if (images.isEmpty) continue;
+          final start = allImages.length + 1;
+          allImages.addAll(images);
+          final end = allImages.length;
+          chapters.add(ComicChapter(title: chapterName, start: start, end: end));
+        }
+        int i = 1;
+        for (var image in allImages) {
+          var src = File(image.replaceFirst('file://', ''));
+          var width = allImages.length.toString().length;
+          var dstName =
+              '${i.toString().padLeft(width, '0')}.${image.split('.').last}';
+          var dst = File(FilePath.join(cache.path, dstName));
+          await src.copyMem(dst.path);
+          i++;
+        }
       }
-    } else {
-      chapters = [];
-      var allImages = <String>[];
-      for (var c in comic.downloadedChapters) {
-        var chapterName = comic.chapters![c];
-        var images = await LocalManager().getImages(
-          comic.id,
-          comic.comicType,
-          c,
-        );
-        allImages.addAll(images);
-        var chapter = ComicChapter(
-          title: chapterName!,
-          start: chapters.length + 1,
-          end: chapters.length + images.length,
-        );
-        chapters.add(chapter);
+      var cover = comic.coverFile;
+      if (cover.existsSync()) {
+        await cover.copyMem(
+            FilePath.join(cache.path, 'cover.${cover.path.split('.').last}'));
       }
-      int i = 1;
-      for (var image in allImages) {
-        var src = File(image);
-        var width = allImages.length.toString().length;
-        var dstName =
-            '${i.toString().padLeft(width, '0')}.${image.split('.').last}';
-        var dst = File(FilePath.join(cache.path, dstName));
-        await src.copyMem(dst.path);
-        i++;
-      }
+      final metaData = ComicMetaData(
+        title: comic.title,
+        author: comic.subtitle,
+        tags: comic.tags,
+        chapters: chapters,
+      );
+      await File(FilePath.join(cache.path, 'metadata.json')).writeAsString(
+        jsonEncode(metaData),
+      );
+      await File(FilePath.join(cache.path, 'ComicInfo.xml')).writeAsString(
+        _buildComicInfoXml(metaData),
+      );
+      var cbz = File(outFilePath);
+      if (cbz.existsSync()) cbz.deleteSync();
+      await _compress(cache.path, cbz.path);
+      return cbz;
+    } finally {
+      await cache.deleteIgnoreError(recursive: true);
     }
-    var cover = comic.coverFile;
-    await cover.copyMem(
-        FilePath.join(cache.path, 'cover.${cover.path.split('.').last}'));
-    final metaData = ComicMetaData(
-      title: comic.title,
-      author: comic.subtitle,
-      tags: comic.tags,
-      chapters: chapters,
-    );
-    await File(FilePath.join(cache.path, 'metadata.json')).writeAsString(
-      jsonEncode(metaData),
-    );
-    await File(FilePath.join(cache.path, 'ComicInfo.xml')).writeAsString(
-      _buildComicInfoXml(metaData),
-    );
-    var cbz = File(outFilePath);
-    if (cbz.existsSync()) cbz.deleteSync();
-    await _compress(cache.path, cbz.path);
-    cache.deleteSync(recursive: true);
-    return cbz;
   }
 
   static String _buildComicInfoXml(ComicMetaData data) {

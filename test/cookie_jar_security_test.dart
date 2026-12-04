@@ -86,4 +86,38 @@ void main() {
       'session=secret',
     );
   });
+
+  test('Max-Age=0 deletes cookies and positive Max-Age keeps them', () {
+    final uri = Uri.parse('https://example.com/');
+    jar.saveFromResponse(uri, [Cookie('token', 'abc')..maxAge = 60]);
+    expect(jar.loadForRequestCookieHeader(uri), 'token=abc');
+
+    jar.saveFromResponse(uri, [Cookie('token', '')..maxAge = 0]);
+    expect(jar.loadForRequestCookieHeader(uri), isEmpty);
+
+    jar.saveFromResponse(uri, [Cookie('token', 'xyz')..maxAge = -5]);
+    expect(jar.loadForRequestCookieHeader(uri), isEmpty);
+  });
+
+  test('IP literal cookie domains do not match unrelated hosts and PSL domains are rejected', () {
+    jar.saveFromResponse(Uri.parse('http://127.0.0.1/'), [
+      Cookie('local', '1')..domain = '127.0.0.1',
+    ]);
+    expect(
+      jar.loadForRequestCookieHeader(Uri.parse('http://127.0.0.1/')),
+      'local=1',
+    );
+    expect(
+      jar.loadForRequestCookieHeader(Uri.parse('http://192.168.1.1/')),
+      isEmpty,
+    );
+
+    jar.saveFromResponse(Uri.parse('https://user.github.io/'), [
+      Cookie('pub', 'bad')..domain = 'github.io',
+    ]);
+    expect(
+      jar.loadForRequestCookieHeader(Uri.parse('https://other.github.io/')),
+      isEmpty,
+    );
+  });
 }

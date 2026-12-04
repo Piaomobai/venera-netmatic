@@ -123,25 +123,27 @@ Win32Window::~Win32Window() {
 bool Win32Window::Create(const std::wstring& title,
                          const Point& origin,
                          const Size& size) {
-  HWND hwnd = ::FindWindow(kWindowClassName, title.c_str());
-  if (hwnd) {
-    WINDOWPLACEMENT place = { sizeof(WINDOWPLACEMENT) };
-    GetWindowPlacement(hwnd, &place);
-    SetForegroundWindow(hwnd);
-    switch (place.showCmd) {
-    case SW_SHOWMAXIMIZED:
-        ShowWindow(hwnd, SW_SHOWMAXIMIZED);
-        break;
-    case SW_SHOWMINIMIZED:
-        ShowWindow(hwnd, SW_RESTORE);
-        break;
-    default:
-        ShowWindow(hwnd, SW_NORMAL);
-        break;
-    }
+  if (!allow_multiple_instances_) {
+    HWND hwnd = ::FindWindow(kWindowClassName, title.c_str());
+    if (hwnd) {
+      WINDOWPLACEMENT place = { sizeof(WINDOWPLACEMENT) };
+      GetWindowPlacement(hwnd, &place);
+      SetForegroundWindow(hwnd);
+      switch (place.showCmd) {
+      case SW_SHOWMAXIMIZED:
+          ShowWindow(hwnd, SW_SHOWMAXIMIZED);
+          break;
+      case SW_SHOWMINIMIZED:
+          ShowWindow(hwnd, SW_RESTORE);
+          break;
+      default:
+          ShowWindow(hwnd, SW_NORMAL);
+          break;
+      }
 
-    SetWindowPos(0, HWND_TOP, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOSIZE | SWP_NOMOVE);
-    return false;
+      SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOSIZE | SWP_NOMOVE);
+      return false;
+    }
   }
   Destroy();
 
@@ -281,6 +283,10 @@ HWND Win32Window::GetHandle() {
 
 void Win32Window::SetQuitOnClose(bool quit_on_close) {
   quit_on_close_ = quit_on_close;
+}
+
+void Win32Window::SetAllowMultipleInstances(bool allow) {
+  allow_multiple_instances_ = allow;
 }
 
 bool Win32Window::OnCreate() {

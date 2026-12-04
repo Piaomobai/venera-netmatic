@@ -18,21 +18,27 @@ Future<void> _createPdfFromComic({
 }) async {
   var images = <String>[];
 
-  // `comic.baseDir` resolves the comic's location correctly whether its stored
-  // `directory` is absolute or relative to the library root. Testing for a
-  // separator here used to decide that, which misreads a nested relative path
-  // such as `Source/Author/Title` as absolute. `localPath` remains in the
-  // signature for compatibility with existing callers.
-  var baseDir = comic.baseDir;
+  var baseDir = FilePath.isAbsolute(comic.directory)
+      ? comic.directory
+      : FilePath.join(localPath, comic.directory);
 
   // add cover
-  images.add(FilePath.join(baseDir, comic.cover));
+  if (comic.cover.isNotEmpty) {
+    final coverFile = File(FilePath.join(baseDir, comic.cover));
+    if (coverFile.existsSync()) {
+      images.add(coverFile.path);
+    }
+  }
 
   bool multiChapters = comic.chapters != null;
 
   void reorderFiles(List<FileSystemEntity> files) {
     files.removeWhere(
-        (element) => element is! File || element.path.startsWith('cover'));
+      (element) =>
+          element is! File ||
+          element.name.startsWith('.') ||
+          element.name.toLowerCase().startsWith('cover.'),
+    );
     files.sort((a, b) {
       var aName = (a as File).basenameWithoutExt;
       var bName = (b as File).basenameWithoutExt;
@@ -54,7 +60,11 @@ Future<void> _createPdfFromComic({
     }
   } else {
     for (var chapter in comic.downloadedChapters) {
-      var files = Directory(FilePath.join(baseDir, chapter)).listSync();
+      final chDir = Directory(
+        FilePath.join(baseDir, LocalManager.getChapterDirectoryName(chapter)),
+      );
+      if (!chDir.existsSync()) continue;
+      var files = chDir.listSync();
       reorderFiles(files);
       for (var file in files) {
         images.add(file.path);
@@ -73,7 +83,12 @@ Future<void> _createPdfFromComic({
 }
 
 Future<Isolate> _runIsolate(
-    LocalComic comic, String savePath, SendPort sendPort) {
+  LocalComic comic,
+  String savePath,
+  SendPort sendPort, {
+  required SendPort onError,
+  required SendPort onExit,
+}) {
   var localPath = LocalManager().path;
   return Isolate.spawn<SendPort>(
     (sendPort) => overrideIO(
@@ -102,44 +117,83 @@ Future<Isolate> _runIsolate(
             }
             completer!.complete(message);
             completer = null;
+          } else if (message is String && message.startsWith('ERROR:')) {
+            completer?.completeError(Exception(message.substring(6)));
+            completer = null;
           }
         });
 
-        await _createPdfFromComic(
-          comic: comic,
-          savePath: savePath,
-          localPath: localPath,
-          decodeImage: decodeImage,
-        );
-
-        sendPort.send(null);
+        try {
+          await _createPdfFromComic(
+            comic: comic,
+            savePath: savePath,
+            localPath: localPath,
+            decodeImage: decodeImage,
+          );
+          sendPort.send(null);
+        } finally {
+          receivePort.close();
+        }
       },
     ),
     sendPort,
+    onError: onError,
+    onExit: onExit,
   );
 }
 
 Future<File> createPdfFromComicIsolate(LocalComic comic, String savePath) async {
   var receivePort = ReceivePort();
+  var errorPort = ReceivePort();
+  var exitPort = ReceivePort();
   SendPort? sendPort;
   Isolate? isolate;
   var completer = Completer<void>();
+
+  void fail(Object error, [StackTrace? stack]) {
+    if (!completer.isCompleted) {
+      completer.completeError(error, stack);
+    }
+  }
+
   receivePort.listen((message) {
     if (message is SendPort) {
       sendPort = message;
     } else if (message is Uint8List) {
       Image.decodeImage(message).then((image) {
-        sendPort!.send(image);
+        sendPort?.send(image);
+      }).catchError((Object e) {
+        sendPort?.send('ERROR:$e');
       });
     } else if (message == null) {
-      receivePort.close();
-      completer.complete();
-      isolate!.kill();
+      if (!completer.isCompleted) {
+        completer.complete();
+      }
     }
   });
-  isolate = await _runIsolate(comic, savePath, receivePort.sendPort);
-  await completer.future;
-  return File(savePath);
+  errorPort.listen((message) {
+    fail(Exception('PDF isolate error: $message'));
+  });
+  exitPort.listen((_) {
+    fail(StateError('PDF isolate exited unexpectedly'));
+  });
+
+  try {
+    isolate = await _runIsolate(
+      comic,
+      savePath,
+      receivePort.sendPort,
+      onError: errorPort.sendPort,
+      onExit: exitPort.sendPort,
+    );
+    await completer.future;
+    return File(savePath);
+  } finally {
+    receivePort.close();
+    errorPort.close();
+    exitPort.close();
+    isolate?.kill(priority: Isolate.immediate);
+  }
 }
 
 class PdfGenerator {
@@ -169,6 +223,7 @@ class PdfGenerator {
   Future<void> generate() async {
     var file = File(outputPath);
     final output = file.openWrite();
+    try {
 
     int length = 0;
 
@@ -320,8 +375,10 @@ class PdfGenerator {
     write('startxref\n');
     write('$xrefOffset\n');
     write('%%EOF\n');
-
-    await output.close();
+    await output.flush();
+    } finally {
+      await output.close();
+    }
   }
 
   int _codeUnitForDigit(int digit) =>

@@ -1,7 +1,9 @@
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
+#include <io.h>
 #include <windows.h>
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 
 #include "flutter_window.h"
@@ -11,7 +13,16 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
-  if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {
+  if (::AttachConsole(ATTACH_PARENT_PROCESS)) {
+    FILE* unused = nullptr;
+    if (_fileno(stdout) < 0 || _get_osfhandle(_fileno(stdout)) < 0) {
+      freopen_s(&unused, "CONOUT$", "w", stdout);
+    }
+    if (_fileno(stderr) < 0 || _get_osfhandle(_fileno(stderr)) < 0) {
+      freopen_s(&unused, "CONOUT$", "w", stderr);
+    }
+    FlutterDesktopResyncOutputStreams();
+  } else if (::IsDebuggerPresent()) {
     CreateAndAttachConsole();
   }
 
@@ -24,8 +35,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
 
-  if (std::find(command_line_arguments.begin(), command_line_arguments.end(),
-                "--headless") != command_line_arguments.end()) {
+  const bool is_headless =
+      std::find(command_line_arguments.begin(), command_line_arguments.end(),
+                "--headless") != command_line_arguments.end();
+  if (is_headless) {
     char* value = nullptr;
     size_t length = 0;
     _dupenv_s(&value, &length, "FLUTTER_ENGINE_SWITCHES");
@@ -41,6 +54,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
   FlutterWindow window(project);
+  if (is_headless) {
+    window.SetAllowMultipleInstances(true);
+  }
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
   if (!window.Create(L"Venera Netmatic", origin, size)) {

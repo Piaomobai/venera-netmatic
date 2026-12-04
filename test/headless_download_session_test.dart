@@ -496,4 +496,29 @@ void main() {
       expect(await commands.settleTask(task, outcome), same(outcome));
     },
   );
+
+  test(
+    'session survives ServiceQueue record eviction across >100 completed queries',
+    () async {
+      final download = SessionDownload('long-running', items);
+      items.add(download);
+      await start();
+      await until(() => download.starts == 1);
+      final stepId = session.status['activeRequestId'] as String?;
+      expect(stepId, isNotNull);
+
+      for (var i = 0; i < 120; i++) {
+        final query = await queue.submit(['library', 'list']);
+        await until(() => query.state == 'completed');
+      }
+
+      // After 120 queries, the active step must still be tracked cleanly.
+      expect(session.status['activeRequestId'], stepId);
+      download.succeed();
+      await settledStep();
+      await session.tick();
+      expect(session.state, 'completed');
+      expect(session.completed, 1);
+    },
+  );
 }

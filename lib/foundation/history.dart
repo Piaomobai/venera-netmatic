@@ -1,10 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:isolate';
-import 'dart:ffi' as ffi;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show ChangeNotifier;
 import 'package:sqlite3/sqlite3.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
@@ -185,15 +183,21 @@ class HistoryManager with ChangeNotifier {
   factory HistoryManager() =>
       cache == null ? (cache = HistoryManager.create()) : cache!;
 
+  late String _dbPath;
+
   late Database _db;
+
+  int _generation = 0;
 
   int get length => _db.select("select count(*) from history;").first[0] as int;
 
-  /// Cache of history ids. Improve the performance of find operation.
+  /// Cache of history keys (`<type>:<id>`). Improve the performance of find operation.
   Map<String, bool>? _cachedHistoryIds;
 
   /// Cache records recently modified by the app. Improve the performance of listeners.
   final cachedHistories = <String, History>{};
+
+  static String _cacheKey(String id, ComicType type) => '${type.value}:$id';
 
   bool isInitialized = false;
 
@@ -201,11 +205,19 @@ class HistoryManager with ChangeNotifier {
     if (isInitialized) {
       return;
     }
-    _db = sqlite3.open("${App.dataPath}/history.db");
+    _generation++;
+    _cachedHistoryIds = null;
+    cachedHistories.clear();
+    _dbPath = "${App.dataPath}/history.db";
+    _db = sqlite3.open(_dbPath);
+    try {
+      _db.execute('PRAGMA journal_mode = WAL;');
+    } catch (_) {}
+    _db.execute('PRAGMA busy_timeout = 5000;');
 
     _db.execute("""
         create table if not exists history  (
-          id text primary key,
+          id text,
           title text,
           subtitle text,
           cover text,
@@ -215,13 +227,48 @@ class HistoryManager with ChangeNotifier {
           page int,
           readEpisode text,
           max_page int,
-          chapter_group int
+          chapter_group int,
+          primary key (id, type)
         );
       """);
 
     var columns = _db.select("PRAGMA table_info(history);");
     if (!columns.any((element) => element["name"] == "chapter_group")) {
       _db.execute("alter table history add column chapter_group int;");
+      columns = _db.select("PRAGMA table_info(history);");
+    }
+    final typeCol = columns.where((c) => c["name"] == "type").firstOrNull;
+    if (typeCol != null && (typeCol["pk"] as int? ?? 0) == 0) {
+      _db.execute("BEGIN IMMEDIATE;");
+      try {
+        _db.execute("drop table if exists history_new;");
+        _db.execute("""
+          create table history_new (
+            id text,
+            title text,
+            subtitle text,
+            cover text,
+            time int,
+            type int,
+            ep int,
+            page int,
+            readEpisode text,
+            max_page int,
+            chapter_group int,
+            primary key (id, type)
+          );
+        """);
+        _db.execute("""
+          insert or replace into history_new (id, title, subtitle, cover, time, type, ep, page, readEpisode, max_page, chapter_group)
+          select id, title, subtitle, cover, time, coalesce(type, 0), ep, page, readEpisode, max_page, chapter_group from history;
+        """);
+        _db.execute("drop table history;");
+        _db.execute("alter table history_new rename to history;");
+        _db.execute("COMMIT;");
+      } catch (_) {
+        _db.execute("ROLLBACK;");
+        rethrow;
+      }
     }
 
     notifyListeners();
@@ -234,26 +281,32 @@ class HistoryManager with ChangeNotifier {
         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
       """;
 
-  static Future<void> _addHistoryAsync(int dbAddr, History newItem) {
+  static Future<void> _addHistoryAsync(String dbPath, History newItem) {
     return Isolate.run(() {
-      var db = sqlite3.fromPointer(ffi.Pointer.fromAddress(dbAddr));
-      db.execute(_insertHistorySql, [
-        newItem.id,
-        newItem.title,
-        newItem.subtitle,
-        newItem.cover,
-        newItem.time.millisecondsSinceEpoch,
-        newItem.type.value,
-        newItem.ep,
-        newItem.page,
-        newItem.readEpisode.join(','),
-        newItem.maxPage,
-        newItem.group
-      ]);
+      final db = sqlite3.open(dbPath);
+      try {
+        db.execute('PRAGMA busy_timeout = 5000;');
+        db.execute(_insertHistorySql, [
+          newItem.id,
+          newItem.title,
+          newItem.subtitle,
+          newItem.cover,
+          newItem.time.millisecondsSinceEpoch,
+          newItem.type.value,
+          newItem.ep,
+          newItem.page,
+          newItem.readEpisode.join(','),
+          newItem.maxPage,
+          newItem.group
+        ]);
+      } finally {
+        db.dispose();
+      }
     });
   }
 
   bool _haveAsyncTask = false;
+  Future<void>? _pendingWrite;
 
   /// Create a isolate to add history to prevent blocking the UI thread.
   Future<void> addHistoryAsync(History newItem) async {
@@ -261,15 +314,24 @@ class HistoryManager with ChangeNotifier {
       await Future.delayed(Duration(milliseconds: 20));
     }
 
+    final gen = _generation;
     _haveAsyncTask = true;
-    await _addHistoryAsync(_db.handle.address, newItem);
-    _haveAsyncTask = false;
+    try {
+      final op = _addHistoryAsync(_dbPath, newItem);
+      _pendingWrite = op;
+      await op;
+    } finally {
+      _pendingWrite = null;
+      _haveAsyncTask = false;
+    }
+    if (!isInitialized || gen != _generation) return;
+    final key = _cacheKey(newItem.id, newItem.type);
     if (_cachedHistoryIds == null) {
       updateCache();
     } else {
-      _cachedHistoryIds![newItem.id] = true;
+      _cachedHistoryIds![key] = true;
     }
-    cachedHistories[newItem.id] = newItem;
+    cachedHistories[key] = newItem;
     if (cachedHistories.length > 10) {
       cachedHistories.remove(cachedHistories.keys.first);
     }
@@ -293,12 +355,13 @@ class HistoryManager with ChangeNotifier {
       newItem.maxPage,
       newItem.group
     ]);
+    final key = _cacheKey(newItem.id, newItem.type);
     if (_cachedHistoryIds == null) {
       updateCache();
     } else {
-      _cachedHistoryIds![newItem.id] = true;
+      _cachedHistoryIds![key] = true;
     }
-    cachedHistories[newItem.id] = newItem;
+    cachedHistories[key] = newItem;
     if (cachedHistories.length > 10) {
       cachedHistories.remove(cachedHistories.keys.first);
     }
@@ -348,10 +411,12 @@ void clearUnfavoritedHistory() {
   void updateCache() {
     _cachedHistoryIds = {};
     var res = _db.select("""
-        select id from history;
+        select id, type from history;
       """);
     for (var element in res) {
-      _cachedHistoryIds![element["id"] as String] = true;
+      final id = element["id"] as String;
+      final type = ComicType((element["type"] as num?)?.toInt() ?? 0);
+      _cachedHistoryIds![_cacheKey(id, type)] = true;
     }
     for (var key in cachedHistories.keys.toList()) {
       if (!_cachedHistoryIds!.containsKey(key)) {
@@ -364,11 +429,12 @@ void clearUnfavoritedHistory() {
     if (_cachedHistoryIds == null) {
       updateCache();
     }
-    if (!_cachedHistoryIds!.containsKey(id)) {
+    final key = _cacheKey(id, type);
+    if (!_cachedHistoryIds!.containsKey(key)) {
       return null;
     }
-    if (cachedHistories.containsKey(id)) {
-      return cachedHistories[id];
+    if (cachedHistories.containsKey(key)) {
+      return cachedHistories[key];
     }
 
     var res = _db.select("""
@@ -408,8 +474,30 @@ void clearUnfavoritedHistory() {
   }
 
   void close() {
+    _generation++;
+    final wasInitialized = isInitialized;
     isInitialized = false;
-    _db.dispose();
+    _cachedHistoryIds = null;
+    cachedHistories.clear();
+    if (wasInitialized) {
+      _db.dispose();
+    }
+  }
+
+  Future<void> closeAsync() async {
+    _generation++;
+    final wasInitialized = isInitialized;
+    isInitialized = false;
+    if (_pendingWrite != null) {
+      try {
+        await _pendingWrite;
+      } catch (_) {}
+    }
+    _cachedHistoryIds = null;
+    cachedHistories.clear();
+    if (wasInitialized) {
+      _db.dispose();
+    }
   }
 
   void batchDeleteHistories(List<ComicID> histories) {

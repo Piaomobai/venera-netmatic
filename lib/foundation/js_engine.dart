@@ -58,10 +58,10 @@ class JsEngine with _JSEngineApi, JsUiApi, Init {
 
   Dio? _dio;
 
-  static void reset() {
-    _cache = null;
+  static Future<void> reset() async {
     _cache?.dispose();
-    JsEngine().init();
+    _cache = null;
+    await JsEngine().init();
   }
 
   void resetDio() {

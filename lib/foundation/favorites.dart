@@ -1,6 +1,5 @@
 import 'dart:collection';
 import 'dart:convert';
-import 'dart:ffi';
 import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
@@ -10,6 +9,7 @@ import 'package:venera_netmatic/foundation/image_provider/local_favorite_image.d
 import 'package:venera_netmatic/foundation/local.dart';
 import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/pages/follow_updates_page.dart';
+import 'package:venera_netmatic/utils/init.dart';
 import 'package:venera_netmatic/utils/tags_translation.dart';
 import 'dart:io';
 
@@ -202,7 +202,7 @@ class FavoriteItemWithUpdateInfo extends FavoriteItem {
       super.hashCode ^ updateTime.hashCode ^ hasNewUpdate.hashCode;
 }
 
-class LocalFavoritesManager with ChangeNotifier {
+class LocalFavoritesManager with ChangeNotifier, Init {
   factory LocalFavoritesManager() =>
       cache ?? (cache = LocalFavoritesManager._create());
 
@@ -210,7 +210,11 @@ class LocalFavoritesManager with ChangeNotifier {
 
   static LocalFavoritesManager? cache;
 
+  late String _dbPath;
+
   late Database _db;
+
+  int _generation = 0;
 
   late Map<String, int> counts;
 
@@ -224,9 +228,16 @@ class LocalFavoritesManager with ChangeNotifier {
     return counts[folder] ?? 0;
   }
 
-  Future<void> init() async {
+  @override
+  Future<void> doInit() async {
+    _generation++;
     counts = {};
-    _db = sqlite3.open("${App.dataPath}/local_favorite.db");
+    _dbPath = "${App.dataPath}/local_favorite.db";
+    _db = sqlite3.open(_dbPath);
+    try {
+      _db.execute('PRAGMA journal_mode = WAL;');
+    } catch (_) {}
+    _db.execute('PRAGMA busy_timeout = 5000;');
     _db.execute("""
       create table if not exists folder_order (
         folder_name text primary key,
@@ -279,14 +290,18 @@ class LocalFavoritesManager with ChangeNotifier {
     for (var folder in folderNames) {
       counts[folder] = count(folder);
     }
-    _initHashedIds(folderNames, _db.handle).then((value) {
+    final gen = _generation;
+    _initHashedIds(folderNames, _dbPath).then((value) {
+      if (gen != _generation) return;
       _hashedIds = value;
       notifyListeners();
     });
   }
 
   void refreshHashedIds() {
-    _initHashedIds(folderNames, _db.handle).then((value) {
+    final gen = _generation;
+    _initHashedIds(folderNames, _dbPath).then((value) {
+      if (gen != _generation) return;
       _hashedIds = value;
       notifyListeners();
     });
@@ -304,22 +319,27 @@ class LocalFavoritesManager with ChangeNotifier {
   }
 
   static Future<Map<int, int>> _initHashedIds(
-      List<String> folders, Pointer<void> p) {
+      List<String> folders, String dbPath) {
     return Isolate.run(() {
-      var db = sqlite3.fromPointer(p);
-      var hashedIds = <int, int>{};
-      for (var folder in folders) {
-        var rows = db.select("""
-          select id, type from "$folder";
-        """);
-        for (var row in rows) {
-          var id = row["id"] as String;
-          var type = row["type"] as int;
-          var hash = id.hashCode ^ type;
-          hashedIds[hash] = (hashedIds[hash] ?? 0) + 1;
+      final db = sqlite3.open(dbPath, mode: OpenMode.readOnly);
+      try {
+        db.execute('PRAGMA busy_timeout = 5000;');
+        var hashedIds = <int, int>{};
+        for (var folder in folders) {
+          var rows = db.select("""
+            select id, type from "$folder";
+          """);
+          for (var row in rows) {
+            var id = row["id"] as String;
+            var type = row["type"] as int;
+            var hash = id.hashCode ^ type;
+            hashedIds[hash] = (hashedIds[hash] ?? 0) + 1;
+          }
         }
+        return hashedIds;
+      } finally {
+        db.dispose();
       }
-      return hashedIds;
     });
   }
 
@@ -423,20 +443,25 @@ class LocalFavoritesManager with ChangeNotifier {
   }
 
   static Future<List<FavoriteItem>> _getFolderComicsAsync(
-      String folder, Pointer<void> p) {
+      String folder, String dbPath) {
     return Isolate.run(() {
-      var db = sqlite3.fromPointer(p);
-      var rows = db.select("""
-        select * from "$folder"
-        ORDER BY display_order;
-      """);
-      return rows.map((element) => FavoriteItem.fromRow(element)).toList();
+      final db = sqlite3.open(dbPath, mode: OpenMode.readOnly);
+      try {
+        db.execute('PRAGMA busy_timeout = 5000;');
+        var rows = db.select("""
+          select * from "$folder"
+          ORDER BY display_order;
+        """);
+        return rows.map((element) => FavoriteItem.fromRow(element)).toList();
+      } finally {
+        db.dispose();
+      }
     });
   }
 
   /// Start a new isolate to get the comics in the folder
   Future<List<FavoriteItem>> getFolderComicsAsync(String folder) {
-    return _getFolderComicsAsync(folder, _db.handle);
+    return _getFolderComicsAsync(folder, _dbPath);
   }
 
   List<FavoriteItem> getAllComics() {
@@ -451,23 +476,28 @@ class LocalFavoritesManager with ChangeNotifier {
   }
 
   static Future<List<FavoriteItem>> _getAllComicsAsync(
-      List<String> folders, Pointer<void> p) {
+      List<String> folders, String dbPath) {
     return Isolate.run(() {
-      var db = sqlite3.fromPointer(p);
-      var res = <FavoriteItem>{};
-      for (final folder in folders) {
-        var comics = db.select("""
-          select * from "$folder";
-        """);
-        res.addAll(comics.map((element) => FavoriteItem.fromRow(element)));
+      final db = sqlite3.open(dbPath, mode: OpenMode.readOnly);
+      try {
+        db.execute('PRAGMA busy_timeout = 5000;');
+        var res = <FavoriteItem>{};
+        for (final folder in folders) {
+          var comics = db.select("""
+            select * from "$folder";
+          """);
+          res.addAll(comics.map((element) => FavoriteItem.fromRow(element)));
+        }
+        return res.toList();
+      } finally {
+        db.dispose();
       }
-      return res.toList();
     });
   }
 
   /// Start a new isolate to get all the comics
   Future<List<FavoriteItem>> getAllComicsAsync() {
-    return _getAllComicsAsync(folderNames, _db.handle);
+    return _getAllComicsAsync(folderNames, _dbPath);
   }
 
   void addTagTo(String folder, String id, String tag) {
@@ -848,8 +878,8 @@ class LocalFavoritesManager with ChangeNotifier {
       _db.execute("ROLLBACK");
       return;
     }
-    initCounts();
     _db.execute("COMMIT");
+    initCounts();
     for (var comic in comics) {
       var hash = comic.id.hashCode ^ comic.type.value;
       _hashedIds.remove(hash);
@@ -875,8 +905,18 @@ class LocalFavoritesManager with ChangeNotifier {
   }
 
   Future<void> clearAll() async {
-    _db.dispose();
-    File("${App.dataPath}/local_favorite.db").deleteSync();
+    _generation++;
+    final wasInitialized = isInitialized;
+    resetInitState();
+    if (wasInitialized) {
+      _db.dispose();
+    }
+    for (final suffix in ['', '-wal', '-shm']) {
+      final file = File("${App.dataPath}/local_favorite.db$suffix");
+      if (file.existsSync()) {
+        file.deleteSync();
+      }
+    }
     await init();
   }
 
@@ -1241,7 +1281,12 @@ class LocalFavoritesManager with ChangeNotifier {
   }
 
   void close() {
-    _db.dispose();
+    _generation++;
+    final wasInitialized = isInitialized;
+    resetInitState();
+    if (wasInitialized) {
+      _db.dispose();
+    }
   }
 
   void notifyChanges() {

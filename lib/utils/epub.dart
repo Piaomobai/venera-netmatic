@@ -24,13 +24,23 @@ class EpubData {
   });
 }
 
+String _escapeXml(String text) => text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&apos;');
+
 Future<File> createEpubComic(
     EpubData data, String cacheDir, String outFilePath) async {
-  final workingDir = Directory(FilePath.join(cacheDir, 'epub'));
+  final workingDir = Directory(
+    FilePath.join(cacheDir, 'epub_${DateTime.now().microsecondsSinceEpoch}'),
+  );
   if (workingDir.existsSync()) {
     workingDir.deleteSync(recursive: true);
   }
   workingDir.createSync(recursive: true);
+  try {
 
   // mimetype
   workingDir.joinFile('mimetype').writeAsStringSync('application/epub+zip');
@@ -74,17 +84,18 @@ Future<File> createEpubComic(
       images.add('images/img$imgIndex.$ext');
       var mime = FileType.fromExtension(ext).mime;
       manifestStrBuilder.writeln(
-          '        <item id="img$imgIndex" href="OEBPS/images/img$imgIndex$ext" media-type="$mime"/>');
+          '        <item id="img$imgIndex" href="OEBPS/images/img$imgIndex.$ext" media-type="$mime"/>');
       imgIndex++;
     }
     var html =
         File(FilePath.join(workingDir.path, 'OEBPS', '$chapterIndex.html'));
+    final escapedChapter = _escapeXml(chapter);
     html.writeAsStringSync('''
 <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" 
     "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">
 <html xmlns="http://www.w3.org/1999/xhtml">
 <head>
-    <title>$chapter</title>
+    <title>$escapedChapter</title>
     <style type="text/css">
         img { 
             max-width: 100%;
@@ -97,7 +108,7 @@ Future<File> createEpubComic(
     </style>
 </head>
 <body>
-    <h1>$chapter</h1>
+    <h1>$escapedChapter</h1>
     <div>
 ${images.map((e) => '        <img src="$e" alt="$e"/>').join('\n')}
     </div>
@@ -123,8 +134,8 @@ ${images.map((e) => '        <img src="$e" alt="$e"/>').join('\n')}
     xmlns="http://www.idpf.org/2007/opf"
     xmlns:dc="http://purl.org/dc/elements/1.1/">
     <metadata>
-        <dc:title>${data.title}</dc:title>
-        <dc:creator>${data.author}</dc:creator>
+        <dc:title>${_escapeXml(data.title)}</dc:title>
+        <dc:creator>${_escapeXml(data.author)}</dc:creator>
         <dc:identifier id="book_id">urn:uuid:$uuid</dc:identifier>
         <meta name="cover" content="cover_image"/>
     </metadata>
@@ -146,7 +157,7 @@ ${spineStrBuilder.toString()}
     navMapStrBuilder
         .writeln('        <navPoint id="chapter$i" playOrder="$playOrder">');
     navMapStrBuilder.writeln(
-        '            <navLabel><text>${chapterNames[i]}</text></navLabel>');
+        '            <navLabel><text>${_escapeXml(chapterNames[i])}</text></navLabel>');
     navMapStrBuilder.writeln('            <content src="OEBPS/$i.html"/>');
     navMapStrBuilder.writeln('        </navPoint>');
     playOrder++;
@@ -163,7 +174,7 @@ ${spineStrBuilder.toString()}
         <meta name="dtb:maxPageNumber" content="0"/>
     </head>
     <docTitle>
-        <text>${data.title}</text>
+        <text>${_escapeXml(data.title)}</text>
     </docTitle>
     <navMap>
 ${navMapStrBuilder.toString()}
@@ -173,9 +184,10 @@ ${navMapStrBuilder.toString()}
 
   ZipFile.compressFolder(workingDir.path, outFilePath);
 
-  workingDir.deleteSync(recursive: true);
-
   return File(outFilePath);
+  } finally {
+    workingDir.deleteIgnoreError(recursive: true);
+  }
 }
 
 Future<File> createEpubWithLocalComic(

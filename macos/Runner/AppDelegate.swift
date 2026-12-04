@@ -27,18 +27,21 @@ class AppDelegate: FlutterAppDelegate {
   var directoryPath: URL!
 
   override func applicationDidFinishLaunching(_ notification: Notification) {
+      super.applicationDidFinishLaunching(notification)
       let controller: FlutterViewController = mainFlutterWindow?.contentViewController as! FlutterViewController
       let methodChannel = FlutterMethodChannel(name: "venera/method_channel", binaryMessenger: controller.engine.binaryMessenger)
 
       methodChannel.setMethodCallHandler { (call, result) in
         switch call.method {
         case "getProxy":
-            if let proxySettings = CFNetworkCopySystemProxySettings()?.takeUnretainedValue() as NSDictionary? {
-                if let httpProxy = proxySettings[kCFNetworkProxiesHTTPProxy] as? String,
+            if let proxySettings = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as NSDictionary? {
+                if (proxySettings[kCFNetworkProxiesHTTPEnable] as? Int ?? 0) != 0,
+                   let httpProxy = proxySettings[kCFNetworkProxiesHTTPProxy] as? String,
                    let httpPort = proxySettings[kCFNetworkProxiesHTTPPort] as? Int {
                     let proxyConfig = "\(httpProxy):\(httpPort)"
                     result(proxyConfig)
-                } else if let socksProxy = proxySettings[kCFNetworkProxiesSOCKSProxy] as? String,
+                } else if (proxySettings[kCFNetworkProxiesSOCKSEnable] as? Int ?? 0) != 0,
+                          let socksProxy = proxySettings[kCFNetworkProxiesSOCKSProxy] as? String,
                           let socksPort = proxySettings[kCFNetworkProxiesSOCKSPort] as? Int {
                     let proxyConfig = "\(socksProxy):\(socksPort)"
                     result(proxyConfig)
@@ -128,11 +131,6 @@ private final class HeadlessApplicationDelegate: FlutterAppDelegate {
     project.dartEntrypointArguments = Array(CommandLine.arguments.dropFirst())
     let engine = FlutterEngine(name: "Venera headless", project: project, allowHeadlessExecution: true)
     self.engine = engine
-    guard engine.run(withEntrypoint: nil) else {
-      let failure = "{\"protocolVersion\":1,\"status\":\"error\",\"code\":\"engine_start_failed\",\"message\":\"Could not start the headless engine.\",\"data\":null}\n"
-      FileHandle.standardOutput.write(Data(failure.utf8))
-      exit(1)
-    }
     PathProviderPlugin.register(with: engine.registrar(forPlugin: "PathProviderPlugin"))
     Sqlite3FlutterLibsPlugin.register(with: engine.registrar(forPlugin: "Sqlite3FlutterLibsPlugin"))
     DartSmb2Plugin.register(with: engine.registrar(forPlugin: "DartSmb2Plugin"))
@@ -144,19 +142,27 @@ private final class HeadlessApplicationDelegate: FlutterAppDelegate {
         result(FlutterError(code: "interaction_required", message: "This operation requires the desktop interface.", details: nil))
         return
       }
-      guard let settings = CFNetworkCopySystemProxySettings()?.takeUnretainedValue() as? [String: Any] else {
+      guard let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any] else {
         result("")
         return
       }
-      if let host = settings[kCFNetworkProxiesHTTPProxy as String] as? String,
+      if (settings[kCFNetworkProxiesHTTPEnable as String] as? Int ?? 0) != 0,
+         let host = settings[kCFNetworkProxiesHTTPProxy as String] as? String,
          let port = settings[kCFNetworkProxiesHTTPPort as String] as? Int {
         result("\(host):\(port)")
-      } else if let host = settings[kCFNetworkProxiesSOCKSProxy as String] as? String,
+      } else if (settings[kCFNetworkProxiesSOCKSEnable as String] as? Int ?? 0) != 0,
+                let host = settings[kCFNetworkProxiesSOCKSProxy as String] as? String,
                 let port = settings[kCFNetworkProxiesSOCKSPort as String] as? Int {
         result("\(host):\(port)")
       } else {
         result("")
       }
+    }
+
+    guard engine.run(withEntrypoint: nil) else {
+      let failure = "{\"protocolVersion\":1,\"status\":\"error\",\"code\":\"engine_start_failed\",\"message\":\"Could not start the headless engine.\",\"data\":null}\n"
+      FileHandle.standardOutput.write(Data(failure.utf8))
+      exit(1)
     }
   }
 

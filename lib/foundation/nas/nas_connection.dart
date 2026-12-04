@@ -115,13 +115,17 @@ class NasConnection {
 }
 
 String normalizeRemotePath(String path) {
+  final trimmed = path.trimLeft();
+  if (trimmed.startsWith('//') || trimmed.startsWith(r'\\')) {
+    throw const FormatException('Remote path cannot be a UNC path');
+  }
   final parts = path
       .replaceAll('\\', '/')
       .split('/')
       .where((part) => part.isNotEmpty && part != '.')
       .toList();
-  if (parts.any((part) => part == '..')) {
-    throw const FormatException('Remote path cannot contain ..');
+  if (parts.any((part) => part == '..' || part.contains(':'))) {
+    throw const FormatException('Remote path contains forbidden segment');
   }
   return parts.join('/');
 }

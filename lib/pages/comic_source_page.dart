@@ -1293,15 +1293,22 @@ class _LoginPageState extends State<_LoginPage> {
   // for linux
   void loginWithWebview2() async {
     if (!await DesktopWebview.isAvailable()) {
-      context.showMessage(message: "Webview is not available".tl);
+      if (mounted) {
+        context.showMessage(message: "Webview is not available".tl);
+      }
+      return;
     }
 
     var url = widget.config.loginWebsite!;
     var title = '';
     bool success = false;
+    bool closed = false;
+    bool validating = false;
 
     void onClose() {
-      if (success) {
+      if (closed) return;
+      closed = true;
+      if (success && mounted) {
         widget.source.data['account'] = 'ok';
         widget.source.saveData();
         context.pop();
@@ -1309,35 +1316,44 @@ class _LoginPageState extends State<_LoginPage> {
     }
 
     void validate(DesktopWebview webview) async {
-      if (widget.config.checkLoginStatus != null &&
-          widget.config.checkLoginStatus!(url, title)) {
-        var cookiesMap = await webview.getCookies(url);
-        var cookies = <io.Cookie>[];
-        cookiesMap.forEach((key, value) {
-          cookies.add(io.Cookie(key, value));
-        });
-        SingleInstanceCookieJar.instance?.saveFromResponse(
-          Uri.parse(url),
-          cookies,
-        );
-        var localStorageJson = await webview.evaluateJavascript(
-          "JSON.stringify(window.localStorage);",
-        );
-        var localStorage = <String, dynamic>{};
-        try {
-          var decoded = jsonDecode(localStorageJson ?? '');
-          if (decoded is Map<String, dynamic>) {
-            localStorage = decoded;
+      if (validating || success) return;
+      validating = true;
+      try {
+        if (widget.config.checkLoginStatus != null &&
+            widget.config.checkLoginStatus!(url, title)) {
+          var cookiesMap = await webview.getCookies(url);
+          var cookies = <io.Cookie>[];
+          cookiesMap.forEach((key, value) {
+            cookies.add(io.Cookie(key, value));
+          });
+          SingleInstanceCookieJar.instance?.saveFromResponse(
+            Uri.parse(url),
+            cookies,
+          );
+          var localStorageJson = await webview.evaluateJavascript(
+            "JSON.stringify(window.localStorage);",
+          );
+          var localStorage = <String, dynamic>{};
+          try {
+            var decoded = jsonDecode(localStorageJson ?? '');
+            if (decoded is Map<String, dynamic>) {
+              localStorage = decoded;
+            }
+          } catch (e) {
+            Log.error(
+              "ComicSourcePage",
+              "Failed to parse localStorage JSON\n$e",
+            );
           }
-        } catch (e) {
-          Log.error("ComicSourcePage", "Failed to parse localStorage JSON\n$e");
+          widget.source.data['_localStorage'] = localStorage;
+          await widget.source.saveData();
+          success = true;
+          widget.config.onLoginWithWebviewSuccess?.call();
+          webview.close();
+          onClose();
         }
-        widget.source.data['_localStorage'] = localStorage;
-        await widget.source.saveData();
-        success = true;
-        widget.config.onLoginWithWebviewSuccess?.call();
-        webview.close();
-        onClose();
+      } finally {
+        validating = false;
       }
     }
 

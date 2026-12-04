@@ -60,6 +60,7 @@ class SchedulerEngine with ChangeNotifier {
   bool _disposed = false;
 
   bool _isExecuting = false;
+  bool _isBatchRunning = false;
 
   String? _activeTaskId;
 
@@ -95,7 +96,7 @@ class SchedulerEngine with ChangeNotifier {
 
   bool get isExecuting => _isExecuting;
 
-  bool get isBusy => _isExecuting;
+  bool get isBusy => _isExecuting || _isBatchRunning;
 
   /// Whether a stop has been requested for the active run.
   bool get isCancelRequested => _cancelRequested;
@@ -413,7 +414,7 @@ class SchedulerEngine with ChangeNotifier {
     String id, {
     Future<TaskRunOutcome> Function(TaskDefinition, TaskRunOutcome)? settle,
   }) async {
-    if (_isExecuting || _activeTaskId != null) {
+    if (isBusy || _activeTaskId != null) {
       return;
     }
     final task = findTask(id);
@@ -431,43 +432,48 @@ class SchedulerEngine with ChangeNotifier {
     void Function()? checkCancelled,
     Future<TaskRunOutcome> Function(TaskDefinition, TaskRunOutcome)? settle,
   }) async {
-    if (_isExecuting) throw StateError('Scheduler is busy');
+    if (isBusy) throw StateError('Scheduler is busy');
     if (maxTasks < 1) throw ArgumentError.value(maxTasks, 'maxTasks');
-    final now = DateTime.now();
-    final due =
-        _tasks
-            .where(
-              (t) =>
-                  t.enabled &&
-                  t.nextRunAt != null &&
-                  !t.nextRunAt!.isAfter(now),
-            )
-            .toList()
-          ..sort((a, b) {
-            if (deferNas) {
-              // NAS may wait behind scans/download planning, but overdue NAS
-              // tasks regain normal ordering after five minutes.
-              int rank(TaskDefinition task) =>
-                  task.typeKey == 'nasSync' &&
-                      now.difference(task.nextRunAt!) <
-                          const Duration(minutes: 5)
-                  ? 1
-                  : 0;
-              final priority = rank(a).compareTo(rank(b));
-              if (priority != 0) return priority;
-            }
-            final order = a.nextRunAt!.compareTo(b.nextRunAt!);
-            return order == 0 ? a.sortOrder.compareTo(b.sortOrder) : order;
-          });
-    final executed = <String>[];
-    for (final item in due.take(maxTasks)) {
-      checkCancelled?.call();
-      final current = findTask(item.id);
-      if (current == null || !current.enabled) continue;
-      await _execute(current, manual: false, settle: settle);
-      executed.add(current.id);
+    _isBatchRunning = true;
+    try {
+      final now = DateTime.now();
+      final due =
+          _tasks
+              .where(
+                (t) =>
+                    t.enabled &&
+                    t.nextRunAt != null &&
+                    !t.nextRunAt!.isAfter(now),
+              )
+              .toList()
+            ..sort((a, b) {
+              if (deferNas) {
+                // NAS may wait behind scans/download planning, but overdue NAS
+                // tasks regain normal ordering after five minutes.
+                int rank(TaskDefinition task) =>
+                    task.typeKey == 'nasSync' &&
+                        now.difference(task.nextRunAt!) <
+                            const Duration(minutes: 5)
+                    ? 1
+                    : 0;
+                final priority = rank(a).compareTo(rank(b));
+                if (priority != 0) return priority;
+              }
+              final order = a.nextRunAt!.compareTo(b.nextRunAt!);
+              return order == 0 ? a.sortOrder.compareTo(b.sortOrder) : order;
+            });
+      final executed = <String>[];
+      for (final item in due.take(maxTasks)) {
+        checkCancelled?.call();
+        final current = findTask(item.id);
+        if (current == null || !current.enabled) continue;
+        await _execute(current, manual: false, settle: settle);
+        executed.add(current.id);
+      }
+      return executed;
+    } finally {
+      _isBatchRunning = false;
     }
-    return executed;
   }
 
   /// Requests cancellation of the active run.
@@ -486,7 +492,7 @@ class SchedulerEngine with ChangeNotifier {
 
   /// Finds and runs the next due task, if the engine is idle.
   Future<void> runDueTasks() async {
-    if (_isExecuting) {
+    if (isBusy) {
       return;
     }
     final now = DateTime.now();
@@ -510,7 +516,7 @@ class SchedulerEngine with ChangeNotifier {
   }
 
   void _tick() {
-    if (!_started || _isExecuting) {
+    if (!_started || isBusy) {
       return;
     }
     // Deliberately not awaited: the tick must not queue up. _isExecuting
@@ -546,127 +552,151 @@ class SchedulerEngine with ChangeNotifier {
     _activeProgress = null;
     _activeMessage = 'Starting...';
 
-    var run = TaskRunRecord(taskId: task.id, startedAt: startedAt);
-    if (_store.isOpen) {
-      try {
-        run = run.copyWith(rowId: _store.insertRun(run));
-      } catch (e, s) {
-        Log.error('Scheduler', 'Failed to record run start: $e', s);
-      }
-    }
-    _activeRun = run;
-
-    _replace(
-      task.copyWith(
-        lastRunAt: startedAt,
-        lastState: TaskRunState.running,
-        clearLastError: true,
-      ),
-      persist: true,
-    );
-    _appendLog(task.id, 'Run started${manual ? ' (manual)' : ''}');
-    Log.info('Scheduler', 'Running task "${task.name}"');
-    _notify();
-
-    TaskRunOutcome outcome;
-    var cancelled = false;
+    var persistedTerminalState = false;
     try {
-      outcome = await runner.run(_buildContext(task));
-      if (settle != null) outcome = await settle(task, outcome);
-    } on TaskCancelledException {
-      cancelled = true;
-      outcome = const TaskRunOutcome(
-        success: false,
-        error: 'Cancelled',
-        message: 'Stopped by the user',
-      );
-    } catch (e, s) {
-      Log.error('Scheduler', 'Task "${task.name}" threw: $e', s);
-      outcome = TaskRunOutcome.failed(e.toString());
-    }
-
-    final finishedAt = DateTime.now();
-    // A cancellation is either thrown by the runner or requested through the
-    // engine; both must be recorded as cancelled rather than failed.
-    final wasCancelled = cancelled || _cancelRequested;
-    final state = outcome.success
-        ? (outcome.skipped ? TaskRunState.skipped : TaskRunState.success)
-        : (wasCancelled ? TaskRunState.cancelled : TaskRunState.failed);
-
-    run = run.copyWith(
-      finishedAt: finishedAt,
-      state: state,
-      message: outcome.message,
-      error: outcome.error,
-      summary: outcome.summary,
-    );
-    if (_store.isOpen) {
-      try {
-        _store.finishRun(run);
-        _store.pruneRuns(keepPerTask: runsPerTask);
-      } catch (e, s) {
-        Log.error('Scheduler', 'Failed to record run result: $e', s);
+      var run = TaskRunRecord(taskId: task.id, startedAt: startedAt);
+      if (_store.isOpen) {
+        try {
+          run = run.copyWith(rowId: _store.insertRun(run));
+        } catch (e, s) {
+          Log.error('Scheduler', 'Failed to record run start: $e', s);
+        }
       }
-    }
+      _activeRun = run;
 
-    // Bookkeeping: consecutive failures drive the retry backoff.
-    // The user can delete a task while its runner is still active. Its run is
-    // allowed to finish, but the result must never recreate the deleted task.
-    final current = findTask(task.id);
-    if (current == null) {
+      _replace(
+        task.copyWith(
+          lastRunAt: startedAt,
+          lastState: TaskRunState.running,
+          clearLastError: true,
+        ),
+        persist: true,
+      );
+      _appendLog(task.id, 'Run started${manual ? ' (manual)' : ''}');
+      Log.info('Scheduler', 'Running task "${task.name}"');
+      try {
+        _notify();
+      } catch (e, s) {
+        Log.error('Scheduler', 'Listener error on start: $e', s);
+      }
+
+      TaskRunOutcome outcome;
+      var cancelled = false;
+      try {
+        outcome = await runner.run(_buildContext(task));
+        if (settle != null) outcome = await settle(task, outcome);
+      } on TaskCancelledException {
+        cancelled = true;
+        outcome = const TaskRunOutcome(
+          success: false,
+          error: 'Cancelled',
+          message: 'Stopped by the user',
+        );
+      } catch (e, s) {
+        Log.error('Scheduler', 'Task "${task.name}" threw: $e', s);
+        outcome = TaskRunOutcome.failed(e.toString());
+      }
+
+      final finishedAt = DateTime.now();
+      // A cancellation is either thrown by the runner or requested through the
+      // engine; both must be recorded as cancelled rather than failed.
+      final wasCancelled = cancelled || _cancelRequested;
+      final state = outcome.success
+          ? (outcome.skipped ? TaskRunState.skipped : TaskRunState.success)
+          : (wasCancelled ? TaskRunState.cancelled : TaskRunState.failed);
+
+      run = run.copyWith(
+        finishedAt: finishedAt,
+        state: state,
+        message: outcome.message,
+        error: outcome.error,
+        summary: outcome.summary,
+      );
+      if (_store.isOpen) {
+        try {
+          _store.finishRun(run);
+          _store.pruneRuns(keepPerTask: runsPerTask);
+        } catch (e, s) {
+          Log.error('Scheduler', 'Failed to record run result: $e', s);
+        }
+      }
+
+      // Bookkeeping: consecutive failures drive the retry backoff.
+      // The user can delete a task while its runner is still active. Its run is
+      // allowed to finish, but the result must never recreate the deleted task.
+      final current = findTask(task.id);
+      if (current == null) {
+        persistedTerminalState = true;
+        return;
+      }
+      final failures = outcome.success ? 0 : current.consecutiveFailures + 1;
+      var updated = current.copyWith(
+        lastState: state,
+        consecutiveFailures: failures,
+        lastError: outcome.error,
+        lastSummary: outcome.summary,
+        clearLastSummary: outcome.summary == null,
+      );
+
+      DateTime? next;
+      if (!outcome.success && outcome.requestRetry) {
+        next = updated.computeRetryRun(finishedAt);
+      }
+      if (next == null) {
+        // A manual run must not push back an already-scheduled calendar slot.
+        final pending = updated.nextRunAt;
+        final keepPending =
+            manual &&
+            pending != null &&
+            pending.isAfter(finishedAt) &&
+            updated.schedule.type != ScheduleType.interval;
+        next = keepPending ? pending : updated.computeNextRun(finishedAt);
+      }
+      updated = updated.copyWith(
+        nextRunAt: updated.enabled ? next : null,
+        clearNextRunAt: !updated.enabled,
+      );
+      _replace(updated, persist: true);
+      persistedTerminalState = true;
+
+      _appendLog(
+        task.id,
+        'Run finished: ${state.name}'
+        '${outcome.message == null ? '' : ' - ${outcome.message}'}'
+        '${outcome.error == null ? '' : ' - ${outcome.error}'}',
+      );
+      Log.info('Scheduler', 'Task "${task.name}" finished: ${state.name}');
+    } catch (e, s) {
+      Log.error('Scheduler', 'Unexpected post-run error for "${task.name}": $e', s);
+      if (!persistedTerminalState) {
+        final current = findTask(task.id);
+        if (current != null && current.lastState == TaskRunState.running) {
+          _replace(
+            current.copyWith(
+              lastState: TaskRunState.failed,
+              lastError: e.toString(),
+              nextRunAt: current.enabled
+                  ? current.computeNextRun(DateTime.now())
+                  : null,
+              clearNextRunAt: !current.enabled,
+            ),
+            persist: true,
+          );
+        }
+      }
+    } finally {
       _isExecuting = false;
       _activeTaskId = null;
       _activeRun = null;
       _activeProgress = null;
       _activeMessage = null;
       _cancelRequested = false;
-      _notify();
-      return;
+      try {
+        _notify();
+      } catch (e, s) {
+        Log.error('Scheduler', 'Listener error on finish: $e', s);
+      }
     }
-    final failures = outcome.success ? 0 : current.consecutiveFailures + 1;
-    var updated = current.copyWith(
-      lastState: state,
-      consecutiveFailures: failures,
-      lastError: outcome.error,
-      lastSummary: outcome.summary,
-      clearLastSummary: outcome.summary == null,
-    );
-
-    DateTime? next;
-    if (!outcome.success && outcome.requestRetry) {
-      next = updated.computeRetryRun(finishedAt);
-    }
-    if (next == null) {
-      // A manual run must not push back an already-scheduled calendar slot.
-      final pending = updated.nextRunAt;
-      final keepPending =
-          manual &&
-          pending != null &&
-          pending.isAfter(finishedAt) &&
-          updated.schedule.type != ScheduleType.interval;
-      next = keepPending ? pending : updated.computeNextRun(finishedAt);
-    }
-    updated = updated.copyWith(
-      nextRunAt: updated.enabled ? next : null,
-      clearNextRunAt: !updated.enabled,
-    );
-    _replace(updated, persist: true);
-
-    _appendLog(
-      task.id,
-      'Run finished: ${state.name}'
-      '${outcome.message == null ? '' : ' - ${outcome.message}'}'
-      '${outcome.error == null ? '' : ' - ${outcome.error}'}',
-    );
-    Log.info('Scheduler', 'Task "${task.name}" finished: ${state.name}');
-
-    _isExecuting = false;
-    _activeTaskId = null;
-    _activeRun = null;
-    _activeProgress = null;
-    _activeMessage = null;
-    _cancelRequested = false;
-    _notify();
   }
 
   TaskRunContext _buildContext(TaskDefinition task) {

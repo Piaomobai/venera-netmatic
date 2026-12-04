@@ -313,10 +313,10 @@ class CliRequest {
   }
 
   List<String> toArguments() => [
-    for (final option in options.entries) ...[
-      '--${option.key}',
-      if (!_flags.contains(option.key)) option.value,
-    ],
+    for (final option in options.entries)
+      _flags.contains(option.key)
+          ? '--${option.key}'
+          : '--${option.key}=${option.value}',
     '--',
     ...command.split(' '),
     ...arguments,

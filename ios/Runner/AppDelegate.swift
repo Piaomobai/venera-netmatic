@@ -24,10 +24,10 @@ import Foundation // 添加此行
     let methodChannel = FlutterMethodChannel(name: "venera/method_channel", binaryMessenger: controller.binaryMessenger)
     methodChannel.setMethodCallHandler { (call, result) in
       if call.method == "getProxy" {
-        if let proxySettings = CFNetworkCopySystemProxySettings()?.takeUnretainedValue() as NSDictionary?,
-          let dict = proxySettings.object(forKey: kCFNetworkProxiesHTTPProxy) as? NSDictionary,
-          let host = dict.object(forKey: kCFNetworkProxiesHTTPProxy) as? String,
-          let port = dict.object(forKey: kCFNetworkProxiesHTTPPort) as? Int {
+        if let proxySettings = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as NSDictionary?,
+          (proxySettings.object(forKey: kCFNetworkProxiesHTTPEnable) as? Int ?? 0) != 0,
+          let host = proxySettings.object(forKey: kCFNetworkProxiesHTTPProxy) as? String,
+          let port = proxySettings.object(forKey: kCFNetworkProxiesHTTPPort) as? Int {
           let proxyConfig = "\(host):\(port)"
           result(proxyConfig)
         } else {
@@ -66,6 +66,8 @@ import Foundation // 添加此行
 
     if let rootViewController = window?.rootViewController {
       rootViewController.present(documentPicker, animated: true, completion: nil)
+    } else {
+      flutterResult?(nil)
     }
   }
 

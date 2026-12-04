@@ -164,7 +164,7 @@ class RHttpAdapter implements HttpClientAdapter {
       proxySettings: proxy == null
           ? const rhttp.ProxySettings.noProxy()
           : rhttp.ProxySettings.proxy(proxy),
-      redirectSettings: const rhttp.RedirectSettings.limited(5),
+      redirectSettings: const rhttp.RedirectSettings.none(),
       timeoutSettings: const rhttp.TimeoutSettings(
         connectTimeout: Duration(seconds: 15),
         keepAliveTimeout: Duration(seconds: 60),
@@ -209,53 +209,121 @@ class RHttpAdapter implements HttpClientAdapter {
       options.headers['User-Agent'] = "venera/v${App.version}";
     }
 
-    final token = rhttp.CancelToken();
-    cancelFuture?.then((_) => unawaited(token.cancel()));
-    final response = rhttp.Rhttp.request(
-      cancelToken: token,
-      method: rhttp.HttpMethod(options.method),
-      url: options.uri.toString(),
-      settings: await settings,
-      expectBody: rhttp.HttpExpectBody.stream,
-      body: requestStream == null ? null : rhttp.HttpBody.stream(requestStream),
-      headers: rhttp.HttpHeaders.rawMap(
-        Map.fromEntries(
-          options.headers.entries.map(
-            (e) => MapEntry(e.key, e.value.toString().trim()),
-          ),
-        ),
+    final clientSettings = await settings;
+    final maxRedirects = options.followRedirects ? options.maxRedirects : 0;
+    final redirects = <RedirectRecord>[];
+    var currentUri = options.uri;
+    var currentMethod = options.method;
+    var hasStreamBody = requestStream != null;
+    final currentHeaders = Map<String, String>.fromEntries(
+      options.headers.entries.map(
+        (e) => MapEntry(e.key, e.value.toString().trim()),
       ),
     );
-    // A header deadline on requests with a body would also time the upload.
-    // Receive-stream idle limits remain Dio's responsibility.
-    final res = await (requestStream == null
-        ? response.timeout(
-            options.receiveTimeout ?? const Duration(seconds: 15),
-            onTimeout: () {
-              unawaited(token.cancel());
-              throw DioException.receiveTimeout(
-                timeout: options.receiveTimeout ?? const Duration(seconds: 15),
-                requestOptions: options,
-              );
-            },
-          )
-        : response);
-    if (res is! rhttp.HttpStreamResponse) {
-      throw Exception("Invalid response type: ${res.runtimeType}");
+    final sourceKey = options.extra['source_key'] as String?;
+
+    while (true) {
+      final token = rhttp.CancelToken();
+      cancelFuture?.then((_) => unawaited(token.cancel()));
+      final response = rhttp.Rhttp.request(
+        cancelToken: token,
+        method: rhttp.HttpMethod(currentMethod),
+        url: currentUri.toString(),
+        settings: clientSettings,
+        expectBody: rhttp.HttpExpectBody.stream,
+        body: hasStreamBody ? rhttp.HttpBody.stream(requestStream!) : null,
+        headers: rhttp.HttpHeaders.rawMap(Map<String, String>.from(currentHeaders)),
+      );
+      // A header deadline on requests with a body would also time the upload.
+      // Receive-stream idle limits remain Dio's responsibility.
+      final res = await (!hasStreamBody
+          ? response.timeout(
+              options.receiveTimeout ?? const Duration(seconds: 15),
+              onTimeout: () {
+                unawaited(token.cancel());
+                throw DioException.receiveTimeout(
+                  timeout: options.receiveTimeout ?? const Duration(seconds: 15),
+                  requestOptions: options,
+                );
+              },
+            )
+          : response);
+      if (res is! rhttp.HttpStreamResponse) {
+        throw Exception("Invalid response type: ${res.runtimeType}");
+      }
+      var headers = <String, List<String>>{};
+      for (var entry in res.headers) {
+        var key = entry.$1.toLowerCase();
+        headers[key] ??= [];
+        headers[key]!.add(entry.$2);
+      }
+
+      final location = headers['location']?.firstOrNull;
+      final isRedirectStatus = const {301, 302, 303, 307, 308}.contains(res.statusCode);
+      if (isRedirectStatus && location != null && redirects.length < maxRedirects) {
+        final setCookies = headers['set-cookie'];
+        if (setCookies != null && setCookies.isNotEmpty) {
+          SingleInstanceCookieJar.instance?.saveFromResponseCookieHeader(
+            currentUri,
+            setCookies,
+            sourceKey: sourceKey,
+          );
+        }
+        final nextUri = currentUri.resolve(location);
+        final nextMethod =
+            (res.statusCode == 303 ||
+                ((res.statusCode == 301 || res.statusCode == 302) &&
+                    currentMethod.toUpperCase() == 'POST'))
+            ? 'GET'
+            : currentMethod;
+        if (nextMethod != 'GET' && hasStreamBody) {
+          return ResponseBody(
+            res.body,
+            res.statusCode,
+            statusMessage: _getStatusMessage(res.statusCode),
+            isRedirect: redirects.isNotEmpty,
+            redirects: redirects,
+            headers: headers,
+          );
+        }
+        try {
+          await res.body.listen((_) {}).cancel();
+        } catch (_) {}
+        if (nextMethod == 'GET') {
+          hasStreamBody = false;
+        }
+        final crossOrigin =
+            nextUri.scheme != currentUri.scheme ||
+            nextUri.host.toLowerCase() != currentUri.host.toLowerCase() ||
+            nextUri.port != currentUri.port;
+        if (crossOrigin) {
+          currentHeaders.removeWhere((k, _) {
+            final lower = k.toLowerCase();
+            return lower == 'authorization' || lower == 'cookie';
+          });
+        } else {
+          currentHeaders.removeWhere((k, _) => k.toLowerCase() == 'cookie');
+        }
+        final jarCookies = SingleInstanceCookieJar.instance
+            ?.loadForRequestCookieHeader(nextUri, sourceKey: sourceKey);
+        if (jarCookies != null && jarCookies.isNotEmpty) {
+          currentHeaders['cookie'] = jarCookies;
+        }
+        redirects.add(RedirectRecord(res.statusCode, currentMethod, nextUri));
+        currentMethod = nextMethod;
+        currentUri = nextUri;
+        continue;
+      }
+
+      return ResponseBody(
+        res.body,
+        res.statusCode,
+        statusMessage: _getStatusMessage(res.statusCode),
+        isRedirect: redirects.isNotEmpty,
+        redirects: redirects,
+        headers: headers,
+      );
     }
-    var headers = <String, List<String>>{};
-    for (var entry in res.headers) {
-      var key = entry.$1.toLowerCase();
-      headers[key] ??= [];
-      headers[key]!.add(entry.$2);
-    }
-    return ResponseBody(
-      res.body,
-      res.statusCode,
-      statusMessage: _getStatusMessage(res.statusCode),
-      isRedirect: false,
-      headers: headers,
-    );
   }
 
   static String _getStatusMessage(int statusCode) {

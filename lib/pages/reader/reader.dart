@@ -141,7 +141,7 @@ class _ReaderState extends State<Reader>
   /// This is used for display purposes and history recording.
   @override
   int get maxPage {
-    if (images == null) return 1;
+    if (images == null || images!.isEmpty) return 1;
     return !showSingleImageOnFirstPage()
         ? (images!.length / imagesPerPage).ceil()
         : 1 + ((images!.length - 1) / imagesPerPage).ceil();

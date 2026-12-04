@@ -42,19 +42,67 @@ class CookieJarSql {
     )''');
   }
 
+  static const _multiTenantSuffixes = {
+    'github.io',
+    'githubusercontent.com',
+    'pages.dev',
+    'workers.dev',
+    'vercel.app',
+    'netlify.app',
+    'herokuapp.com',
+    'appspot.com',
+    'web.app',
+    'firebaseapp.com',
+    'cloudfront.net',
+    'azurewebsites.net',
+    'blogspot.com',
+    's3.amazonaws.com',
+  };
+
   void saveFromResponse(Uri uri, List<Cookie> cookies, {String? sourceKey}) {
+    final host = uri.host.toLowerCase();
+    final isIp = InternetAddress.tryParse(host) != null;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
     for (var cookie in cookies) {
-      final host = uri.host.toLowerCase();
-      final domain = (cookie.domain ?? host).toLowerCase().replaceFirst(
+      final rawDomain = cookie.domain?.toLowerCase().replaceFirst(
         RegExp(r'^\.'),
         '',
       );
-      if (domain.isEmpty ||
-          (host != domain && !host.endsWith('.$domain')) ||
-          _isPublicSuffix(domain)) {
-        continue;
+      final domain = rawDomain ?? host;
+      if (domain.isEmpty) continue;
+      String storedDomain;
+      if (isIp) {
+        if (rawDomain != null && rawDomain != host) continue;
+        storedDomain = host;
+      } else {
+        if ((host != domain && !host.endsWith('.$domain')) ||
+            _isPublicSuffix(domain)) {
+          continue;
+        }
+        storedDomain = cookie.domain == null ? host : '.$domain';
       }
-      cookie.domain = cookie.domain == null ? host : '.$domain';
+      final storedPath = cookie.path ?? '/';
+      int? expiresMs;
+      if (cookie.maxAge != null) {
+        if (cookie.maxAge! <= 0) {
+          _db.execute(
+            'DELETE FROM cookies WHERE name = ? AND domain = ? AND path = ?;',
+            [cookie.name, storedDomain, storedPath],
+          );
+          continue;
+        }
+        expiresMs = nowMs + cookie.maxAge! * 1000;
+      } else if (cookie.expires != null) {
+        expiresMs = cookie.expires!.millisecondsSinceEpoch;
+        if (expiresMs <= nowMs) {
+          _db.execute(
+            'DELETE FROM cookies WHERE name = ? AND domain = ? AND path = ?;',
+            [cookie.name, storedDomain, storedPath],
+          );
+          continue;
+        }
+      }
+      cookie.domain = storedDomain;
       _db.execute(
         '''
         INSERT OR REPLACE INTO cookies (name, value, domain, path, expires, secure, httpOnly)
@@ -64,8 +112,8 @@ class CookieJarSql {
           cookie.name,
           cookie.value,
           cookie.domain,
-          cookie.path ?? "/",
-          cookie.expires?.millisecondsSinceEpoch,
+          storedPath,
+          expiresMs,
           cookie.secure ? 1 : 0,
           cookie.httpOnly ? 1 : 0,
         ],
@@ -96,9 +144,23 @@ class CookieJarSql {
   }
 
   bool _isPublicSuffix(String domain) {
+    if (InternetAddress.tryParse(domain) != null) return true;
+    if (_multiTenantSuffixes.contains(domain)) return true;
     final labels = domain.split('.');
     if (labels.length < 2) return true;
-    const commonSecondLevel = {'ac', 'co', 'com', 'edu', 'gov', 'net', 'org'};
+    const commonSecondLevel = {
+      'ac',
+      'co',
+      'com',
+      'edu',
+      'go',
+      'gov',
+      'mil',
+      'ne',
+      'net',
+      'or',
+      'org',
+    };
     return labels.length == 2 &&
         labels.last.length == 2 &&
         commonSecondLevel.contains(labels.first);
@@ -129,6 +191,9 @@ class CookieJarSql {
   }
 
   List<String> _getAcceptedDomains(String host) {
+    if (InternetAddress.tryParse(host) != null) {
+      return <String>[host];
+    }
     var acceptedDomains = <String>[host];
     var hostParts = host.split(".");
     for (var i = 0; i < hostParts.length - 1; i++) {
@@ -313,7 +378,7 @@ class CookieManagerSql extends Interceptor {
   @override
   void onResponse(Response response, ResponseInterceptorHandler handler) {
     cookieJar.saveFromResponseCookieHeader(
-      response.requestOptions.uri,
+      response.realUri,
       response.headers["set-cookie"] ?? [],
       sourceKey: response.requestOptions.extra['source_key'] as String?,
     );

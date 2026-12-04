@@ -393,26 +393,33 @@ class ImageFavoriteManager with ChangeNotifier {
   }
 
   static Future<ImageFavoritesComputed> computeImageFavorites() {
-    var token = ServicesBinding.rootIsolateToken!;
     var count = ImageFavoriteManager().length;
     if (count == 0) {
       return Future.value(ImageFavoritesComputed([], [], [], 0));
     } else if (count > 100) {
-      return Isolate.run(() async {
-        BackgroundIsolateBinaryMessenger.ensureInitialized(token);
-        await App.init();
-        await HistoryManager().init();
-        return _computeImageFavorites();
+      final dbPath = '${App.dataPath}/history.db';
+      return Isolate.run(() {
+        final db = sqlite3.open(dbPath, mode: OpenMode.readOnly);
+        try {
+          db.execute('PRAGMA busy_timeout = 5000;');
+          final res = db.select("select * from image_favorites;");
+          final comics = res.map((r) => ImageFavoritesComic.fromRow(r)).toList();
+          return _computeImageFavorites(comics);
+        } finally {
+          db.dispose();
+        }
       });
     } else {
       return Future.value(_computeImageFavorites());
     }
   }
 
-  static ImageFavoritesComputed _computeImageFavorites() {
+  static ImageFavoritesComputed _computeImageFavorites([
+    List<ImageFavoritesComic>? providedComics,
+  ]) {
     const maxLength = 20;
 
-    var comics = ImageFavoriteManager().getAll();
+    var comics = providedComics ?? ImageFavoriteManager().getAll();
     // 去掉这些没有意义的标签
     const List<String> exceptTags = [
       '連載中',

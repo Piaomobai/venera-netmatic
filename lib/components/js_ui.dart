@@ -31,9 +31,9 @@ mixin class JsUiApi {
       case 'showDialog':
         return _showDialog(message);
       case 'launchUrl':
-        var url = message['url'];
-        if (url.toString().isNotEmpty) {
-          launchUrlString(url.toString());
+        var uri = Uri.tryParse(message['url']?.toString() ?? '');
+        if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+          launchUrlString(uri.toString());
         }
       case 'showLoading':
         var onCancel = message['onCancel'];

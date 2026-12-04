@@ -109,11 +109,15 @@ class CliDownloadQueue {
       await jobs.update(id, 'running');
       final idle = Stopwatch()..start();
       var previousProgress = task.progress;
+      var previousActivity = task.activityToken;
       var stalled = false;
       void progress() {
-        if (task.speed > 0 || task.progress != previousProgress) {
+        if (task.speed > 0 ||
+            task.progress != previousProgress ||
+            task.activityToken != previousActivity) {
           idle.reset();
           previousProgress = task.progress;
+          previousActivity = task.activityToken;
         }
         if (idleTimeout != null && idle.elapsed >= idleTimeout) {
           stalled = true;

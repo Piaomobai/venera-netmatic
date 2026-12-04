@@ -5,7 +5,9 @@
 #include <gdk/gdkx.h>
 #endif
 
-#include <iostream>
+#include <climits>
+#include <cstdint>
+#include <cstring>
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -18,35 +20,80 @@ struct _MyApplication {
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
 static void handle_clipboard_call(FlMethodChannel* channel, FlMethodCall* call, gpointer user_data) {
-  if (strcmp(fl_method_call_get_name(call), "writeImageToClipboard") == 0) {
-    const auto args = fl_method_call_get_args(call);
-    const auto width = fl_value_get_int(fl_value_get_map_value(args, 0));
-    const auto height = fl_value_get_int(fl_value_get_map_value(args, 1));
-    const auto data = fl_value_get_uint8_list(fl_value_get_map_value(args, 2));
-
-    std::cout << width << " " << height << " " << data[0] << " " << data[1] << std::endl;
-
-    GBytes* bytes = g_bytes_new(data, width * height * 4);
-
-    GdkDisplay* display = gdk_display_get_default();
-    GtkClipboard* clipboard = gtk_clipboard_get_default(display);
-    GdkPixbuf* pixbuf = gdk_pixbuf_new_from_bytes(
-      bytes,
-      GDK_COLORSPACE_RGB,
-      true,
-      8,
-      width,
-      height,
-      width * 4
-    );
-    gtk_clipboard_set_image(clipboard, pixbuf);
-    fl_method_call_respond_success(call, fl_value_new_string("Ok"), nullptr);
+  if (strcmp(fl_method_call_get_name(call), "writeImageToClipboard") != 0) {
+    fl_method_call_respond_not_implemented(call, nullptr);
+    return;
   }
+
+  FlValue* args = fl_method_call_get_args(call);
+  if (args == nullptr || fl_value_get_type(args) != FL_VALUE_TYPE_MAP) {
+    fl_method_call_respond_error(call, "INVALID_ARGUMENTS", "Expected a map of arguments", nullptr, nullptr);
+    return;
+  }
+
+  FlValue* width_val = fl_value_lookup_string(args, "width");
+  FlValue* height_val = fl_value_lookup_string(args, "height");
+  FlValue* data_val = fl_value_lookup_string(args, "data");
+  if (width_val == nullptr || fl_value_get_type(width_val) != FL_VALUE_TYPE_INT ||
+      height_val == nullptr || fl_value_get_type(height_val) != FL_VALUE_TYPE_INT ||
+      data_val == nullptr || fl_value_get_type(data_val) != FL_VALUE_TYPE_UINT8_LIST) {
+    fl_method_call_respond_error(call, "INVALID_ARGUMENTS", "Expected width, height, and data", nullptr, nullptr);
+    return;
+  }
+
+  const int64_t width64 = fl_value_get_int(width_val);
+  const int64_t height64 = fl_value_get_int(height_val);
+  if (width64 <= 0 || height64 <= 0 ||
+      width64 > INT_MAX / 4 || height64 > INT_MAX ||
+      static_cast<size_t>(width64) > SIZE_MAX / 4 / static_cast<size_t>(height64)) {
+    fl_method_call_respond_error(call, "INVALID_IMAGE", "Invalid image dimensions", nullptr, nullptr);
+    return;
+  }
+
+  const int width = static_cast<int>(width64);
+  const int height = static_cast<int>(height64);
+  const size_t expected_bytes = static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
+  if (fl_value_get_length(data_val) < expected_bytes) {
+    fl_method_call_respond_error(call, "INVALID_IMAGE", "Image buffer is smaller than width * height * 4", nullptr, nullptr);
+    return;
+  }
+
+  GdkDisplay* display = gdk_display_get_default();
+  if (display == nullptr) {
+    fl_method_call_respond_error(call, "NO_DISPLAY", "No display available", nullptr, nullptr);
+    return;
+  }
+
+  const uint8_t* data = fl_value_get_uint8_list(data_val);
+  GBytes* bytes = g_bytes_new(data, expected_bytes);
+  GdkPixbuf* pixbuf = gdk_pixbuf_new_from_bytes(
+    bytes,
+    GDK_COLORSPACE_RGB,
+    true,
+    8,
+    width,
+    height,
+    width * 4
+  );
+  if (pixbuf == nullptr) {
+    g_bytes_unref(bytes);
+    fl_method_call_respond_error(call, "INVALID_IMAGE", "Failed to build pixbuf", nullptr, nullptr);
+    return;
+  }
+
+  GtkClipboard* clipboard = gtk_clipboard_get_default(display);
+  gtk_clipboard_set_image(clipboard, pixbuf);
+  g_object_unref(pixbuf);
+  g_bytes_unref(bytes);
+  fl_method_call_respond_success(call, fl_value_new_string("Ok"), nullptr);
 }
 
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
+  const gboolean is_headless =
+      self->dart_entrypoint_arguments != nullptr &&
+      g_strv_contains((const gchar* const*)self->dart_entrypoint_arguments, "--headless");
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
 
@@ -58,8 +105,8 @@ static void my_application_activate(GApplication* application) {
   // If running on Wayland assume the header bar will work (may need changing
   // if future cases occur).
   gboolean use_header_bar = TRUE;
-#ifdef GDK_WINDOWING_X11
   GdkScreen* screen = gtk_window_get_screen(window);
+#ifdef GDK_WINDOWING_X11
   if (GDK_IS_X11_SCREEN(screen)) {
     const gchar* wm_name = gdk_x11_screen_get_window_manager_name(screen);
     if (g_strcmp0(wm_name, "GNOME Shell") != 0) {
@@ -81,11 +128,13 @@ static void my_application_activate(GApplication* application) {
   GdkVisual* visual;
   gtk_widget_set_app_paintable(GTK_WIDGET(window), TRUE);
   gtk_window_set_decorated(window, FALSE);
-  visual = gdk_screen_get_rgba_visual(screen);
+  visual = screen != nullptr ? gdk_screen_get_rgba_visual(screen) : nullptr;
   if (visual != NULL && gdk_screen_is_composited(screen)) {
     gtk_widget_set_visual(GTK_WIDGET(window), visual);
   }
-  gtk_widget_show(GTK_WIDGET(window));
+  if (!is_headless) {
+    gtk_widget_show(GTK_WIDGET(window));
+  }
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(project, self->dart_entrypoint_arguments);
@@ -105,7 +154,9 @@ static void my_application_activate(GApplication* application) {
 
   gtk_widget_hide(GTK_WIDGET(window));
 
-  gtk_widget_grab_focus(GTK_WIDGET(view));
+  if (!is_headless) {
+    gtk_widget_grab_focus(GTK_WIDGET(view));
+  }
 }
 
 // Implements GApplication::local_command_line.

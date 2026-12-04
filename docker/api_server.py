@@ -14,6 +14,8 @@ from urllib.parse import urlsplit
 from ipc_client import call_worker
 
 MAX_BODY = 256 * 1024
+MAX_CONCURRENT_REQUESTS = 32
+MAX_KEEPALIVE_REQUESTS = 16
 
 def normalize_tag(tag):
     return unicodedata.normalize('NFKC', tag).strip().casefold()
@@ -67,6 +69,8 @@ class Gateway(http.server.BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(data)))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
+        if getattr(self, 'close_connection', False):
+            self.send_header('Connection', 'close')
         self.end_headers()
         self.wfile.write(data)
 
@@ -98,7 +102,24 @@ class Gateway(http.server.BaseHTTPRequestHandler):
             return False
         return True
 
+    def handle(self):
+        self._request_count = 0
+        super().handle()
+
+    def handle_one_request(self):
+        self._request_count = getattr(self, '_request_count', 0) + 1
+        super().handle_one_request()
+        if self._request_count >= MAX_KEEPALIVE_REQUESTS:
+            self.close_connection = True
+
     def do_GET(self):
+        if 'transfer-encoding' in self.headers:
+            self.close_connection = True
+            return self.reply(400, {'ok': False, 'code': 'invalid_body'})
+        cl_values = self.headers.get_all('Content-Length')
+        if cl_values and cl_values != ['0']:
+            self.close_connection = True
+            return self.reply(400, {'ok': False, 'code': 'invalid_body'})
         path = urlsplit(self.path).path
         if path == '/healthz':
             try:
@@ -120,18 +141,28 @@ class Gateway(http.server.BaseHTTPRequestHandler):
         if not self.authorized():
             return
         # Refuse ambiguous/chunked bodies and cap allocations before parsing.
-        if self.headers.get('Transfer-Encoding'):
+        if 'transfer-encoding' in self.headers:
             self.close_connection = True
             return self.reply(400, {'ok': False, 'code': 'invalid_body'})
+        cl_values = self.headers.get_all('Content-Length')
+        if not cl_values:
+            self.close_connection = True
+            return self.reply(411, {'ok': False, 'code': 'length_required'})
+        if len(cl_values) != 1 or not (cl_values[0].isascii() and cl_values[0].isdigit()):
+            self.close_connection = True
+            return self.reply(400, {'ok': False, 'code': 'invalid_body'})
+        length = int(cl_values[0])
+        if length > MAX_BODY:
+            self.close_connection = True
+            return self.reply(413, {'ok': False, 'code': 'body_too_large'})
         try:
-            length = int(self.headers.get('Content-Length', '-1'))
-            if length < 0 or length > MAX_BODY:
-                self.close_connection = True
-                return self.reply(413, {'ok': False, 'code': 'body_too_large'})
-            body = json.loads(self.rfile.read(length))
+            raw = self.rfile.read(length)
+            if len(raw) != length:
+                raise ValueError('truncated body')
+            body = json.loads(raw)
             if not isinstance(body, dict):
                 raise ValueError()
-        except (ValueError, OSError):
+        except (ValueError, OSError, RecursionError):
             self.close_connection = True
             return self.reply(400, {'ok': False, 'code': 'invalid_json'})
         path = urlsplit(self.path).path
@@ -150,10 +181,24 @@ class Gateway(http.server.BaseHTTPRequestHandler):
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 32
+    _concurrency = threading.BoundedSemaphore(MAX_CONCURRENT_REQUESTS)
+
     def get_request(self):
         connection, address = super().get_request()
         connection.settimeout(10)
         return connection, address
+
+    def process_request(self, request, client_address):
+        if not self._concurrency.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._concurrency.release()
 
 def main():
     parser = argparse.ArgumentParser()

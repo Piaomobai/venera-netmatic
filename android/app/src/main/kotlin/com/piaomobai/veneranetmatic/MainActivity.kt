@@ -167,8 +167,8 @@ class MainActivity : FlutterFragmentActivity() {
 
         val selectFileChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "venera/select_file")
         selectFileChannel.setMethodCallHandler { req, res ->
-            val mimeType = req.arguments<String>()
-            openFile(res, mimeType!!)
+            val mimeType = req.arguments<String>() ?: "*/*"
+            openFile(res, mimeType)
         }
 
         val shareTextChannel = EventChannel(flutterEngine.dartExecutor.binaryMessenger, "venera/text_share")
@@ -219,6 +219,16 @@ class MainActivity : FlutterFragmentActivity() {
         return super.onKeyDown(keyCode, event)
     }
 
+    private fun sanitizeSegment(name: String?, fallback: String = "unnamed"): String {
+        if (name.isNullOrBlank()) return fallback
+        val sanitized = name.replace('/', '_').replace('\\', '_').replace('\u0000', '_')
+        return if (sanitized == "." || sanitized == ".." || sanitized.isBlank()) {
+            fallback
+        } else {
+            sanitized
+        }
+    }
+
     /// Ensure that the directory is accessible by dart:io
     private fun onPickedDirectory(uri: Uri, result: MethodChannel.Result) {
         if (hasStoragePermission()) {
@@ -230,15 +240,19 @@ class MainActivity : FlutterFragmentActivity() {
             if(plain.startsWith(externalStoragePrefix)) {
                 val path = plain.substring(externalStoragePrefix.length)
                 result.success(Environment.getExternalStorageDirectory().absolutePath + "/" + path)
+                return
             }
             // The uri cannot be parsed to plain path, use copy method
         }
         // dart:io cannot access the directory without permission.
         // so we need to copy the directory to cache directory
         val contentResolver = contentResolver
-        var tmp = cacheDir
-        var dirName = DocumentFile.fromTreeUri(this, uri)?.name
-        tmp = File(tmp, dirName!!)
+        val dirName = sanitizeSegment(DocumentFile.fromTreeUri(this, uri)?.name, "picked_dir")
+        val tmp = File(cacheDir, dirName)
+        if (!tmp.canonicalPath.startsWith(cacheDir.canonicalPath + File.separator)) {
+            result.error("invalid path", "Invalid directory name", null)
+            return
+        }
         if(tmp.exists()) {
             tmp.deleteRecursively()
         }
@@ -246,10 +260,10 @@ class MainActivity : FlutterFragmentActivity() {
         Thread {
             try {
                 copyDirectory(contentResolver, uri, tmp)
-                result.success(tmp.absolutePath)
+                runOnUiThread { result.success(tmp.absolutePath) }
             }
             catch (e: Exception) {
-                result.error("copy error", e.message, null)
+                runOnUiThread { result.error("copy error", e.message, null) }
             }
         }.start()
 
@@ -257,13 +271,18 @@ class MainActivity : FlutterFragmentActivity() {
 
     private fun copyDirectory(resolver: ContentResolver, srcUri: Uri, destDir: File) {
         val src = DocumentFile.fromTreeUri(this, srcUri) ?: return
+        val destCanonical = destDir.canonicalPath + File.separator
         for (file in src.listFiles()) {
+            val rawName = file.name ?: continue
+            val safeName = sanitizeSegment(rawName)
             if (file.isDirectory) {
-                val newDir = File(destDir, file.name!!)
+                val newDir = File(destDir, safeName)
+                if (!newDir.canonicalPath.startsWith(destCanonical)) continue
                 newDir.mkdir()
                 copyDirectory(resolver, file.uri, newDir)
             } else {
-                val newFile = File(destDir, file.name!!)
+                val newFile = File(destDir, safeName)
+                if (!newFile.canonicalPath.startsWith(destCanonical)) continue
                 resolver.openInputStream(file.uri)?.use { input ->
                     FileOutputStream(newFile).use { output ->
                         input.copyTo(output, bufferSize = DEFAULT_BUFFER_SIZE)
@@ -380,12 +399,17 @@ class MainActivity : FlutterFragmentActivity() {
                     // ignore
                 }
             }
+            val safeFileName = sanitizeSegment(fileName, "picked_file")
             // use copy method
-            val tmp = File(cacheDir, fileName)
+            val tmp = File(cacheDir, safeFileName)
+            if (!tmp.canonicalPath.startsWith(cacheDir.canonicalPath + File.separator)) {
+                result.error("invalid path", "Invalid file name", null)
+                return@startContractForResult
+            }
             if(tmp.exists()) {
                 tmp.delete()
             }
-            Log.i("Venera", "copy file (${fileName}) to ${tmp.absolutePath}")
+            Log.i("Venera", "copy file (${safeFileName}) to ${tmp.absolutePath}")
             Thread {
                 try {
                     contentResolver.openInputStream(uri)?.use { input ->
@@ -394,10 +418,10 @@ class MainActivity : FlutterFragmentActivity() {
                             output.flush()
                         }
                     }
-                    result.success(tmp.absolutePath)
+                    runOnUiThread { result.success(tmp.absolutePath) }
                 }
                 catch (e: Exception) {
-                    result.error("copy error", e.message, null)
+                    runOnUiThread { result.error("copy error", e.message, null) }
                 }
             }.start()
         }

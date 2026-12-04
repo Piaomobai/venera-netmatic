@@ -330,8 +330,11 @@ class ImportComic {
           // Rename the old directory to avoid conflicts.
           Log.info("Import Comic",
               "Directory already exists: ${source.name}\nRenaming the old directory.");
-          dest.renameSync(
-              findValidDirectoryName(dest.parent.path, "${dest.path}_old"));
+          final backupName = findValidDirectoryName(
+            dest.parent.path,
+            "${dest.name}_old",
+          );
+          dest.renameSync(FilePath.join(dest.parent.path, backupName));
         }
         dest.createSync();
         await copyDirectory(source, dest);

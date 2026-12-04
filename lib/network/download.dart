@@ -6,6 +6,7 @@ import 'package:venera_netmatic/foundation/async_control.dart';
 
 import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show protected;
 import 'package:flutter/widgets.dart' show ChangeNotifier;
 import 'package:flutter_saf/flutter_saf.dart';
 import 'package:venera_netmatic/foundation/app.dart';
@@ -26,6 +27,17 @@ import 'package:path/path.dart' as path_util;
 import 'file_downloader.dart';
 
 abstract class DownloadTask with ChangeNotifier {
+  int _activityToken = 0;
+
+  /// Monotonically advances across non-byte-rate phases (chapter enumeration,
+  /// archive extraction, NAS upload) so idle stall detection does not abort them.
+  int get activityToken => _activityToken;
+
+  @protected
+  void markActivity() {
+    _activityToken++;
+  }
+
   /// Completes only after all writes and optional NAS finalization settle.
   Future<void> get settled => Future<void>.value();
 
@@ -121,32 +133,52 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
   @override
   void cancel() {
     _isRunning = false;
+    _resumeRequested = false;
+    _coverCancellation?.cancel();
+    stopRecorder();
+    final pendingTasks = tasks.values.toList();
+    for (final t in pendingTasks) {
+      if (!t.isComplete) {
+        t.cancel();
+      }
+    }
+    for (final t in _inFlightImages.toList()) {
+      t.cancel();
+    }
     LocalManager().removeTask(this);
-    var local = LocalManager().find(id, comicType);
-    if (path != null) {
-      if (local == null) {
-        Future.sync(() async {
-          var tasks = this.tasks.values.toList();
-          for (var i = 0; i < tasks.length; i++) {
-            if (!tasks[i].isComplete) {
-              tasks[i].cancel();
-              await tasks[i].wait();
-            }
-          }
+    final targetPath = path;
+    final local = LocalManager().find(id, comicType);
+    final chs = chapters;
+    if (targetPath != null) {
+      Future.sync(() async {
+        await Future.wait(pendingTasks.map((t) => t.wait()));
+        await Future.wait(_inFlightImages.toList().map((t) => t.wait()));
+        await settled;
+        if (local == null) {
           try {
-            await Directory(path!).delete(recursive: true);
+            await Directory(targetPath).delete(recursive: true);
           } catch (e) {
             Log.error("Download", "Failed to delete directory: $e");
           }
-        });
-      } else if (chapters != null) {
-        for (var c in chapters!) {
-          var dir = Directory(FilePath.join(path!, c));
-          if (dir.existsSync()) {
-            dir.deleteSync(recursive: true);
+        } else if (chs != null) {
+          final canonicalRoot = path_util.canonicalize(targetPath);
+          for (var c in chs) {
+            final safeName = LocalManager.getChapterDirectoryName(c);
+            if (safeName.isEmpty || safeName == '.' || safeName == '..') {
+              continue;
+            }
+            final chapterPath = FilePath.join(targetPath, safeName);
+            final canonicalChapter = path_util.canonicalize(chapterPath);
+            if (!path_util.isWithin(canonicalRoot, canonicalChapter)) {
+              continue;
+            }
+            var dir = Directory(chapterPath);
+            if (dir.existsSync()) {
+              dir.deleteSync(recursive: true);
+            }
           }
         }
-      }
+      });
     }
   }
 
@@ -159,9 +191,11 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
   @override
   void pause() {
     if (isPaused) {
+      _resumeRequested = false;
       return;
     }
     _isRunning = false;
+    _resumeRequested = false;
     _coverCancellation?.cancel();
     _message = "Paused";
     _currentSpeed = 0;
@@ -183,6 +217,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
   double get progress => _totalCount == 0 ? 0 : _downloadedCount / _totalCount;
 
   bool _isRunning = false;
+  bool _resumeRequested = false;
   CancelToken? _coverCancellation;
 
   bool _isError = false;
@@ -265,7 +300,12 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
 
   @override
   void resume() {
-    if (_activeRun != null || _isRunning) return;
+    if (_isRunning) return;
+    if (_activeRun != null) {
+      _resumeRequested = true;
+      return;
+    }
+    _resumeRequested = false;
     _activeRun = _resume()
         .catchError((Object error, StackTrace stack) {
           Log.error('Download', error, stack);
@@ -278,6 +318,10 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
           }
           await Future.wait(pending.map((image) => image.wait()));
           _activeRun = null;
+          if (_resumeRequested) {
+            _resumeRequested = false;
+            resume();
+          }
         });
   }
 
@@ -436,6 +480,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
             continue;
           }
           _message = "Fetching image list ($cpCount/$totalCpCount)...";
+          markActivity();
           notifyListeners();
           var res = await _runWithRetry(() async {
             var r = await source.loadComicPages!(comicId, i);
@@ -455,6 +500,8 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
           } else {
             _images![i] = res.data;
             _totalCount += _images![i]!.length;
+            cpCount++;
+            markActivity();
           }
         }
       }
@@ -482,6 +529,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
         _index++;
         _downloadedCount++;
         _message = "$_downloadedCount/$_totalCount";
+        markActivity();
         await LocalManager().saveCurrentDownloadingTasks();
       }
       _index = 0;
@@ -497,6 +545,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
   Future<bool> _uploadToNasIfNeeded() async {
     if (nasConnectionId == null) return true;
     _message = 'Uploading to NAS...';
+    markActivity();
     notifyListeners();
     try {
       await NasManager.instance.uploadComicDirectory(
@@ -509,9 +558,11 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
           _message =
               'Uploading to NAS: '
               '${bytesToReadableString(sent)}/${bytesToReadableString(total)}';
+          markActivity();
           notifyListeners();
         },
       );
+      markActivity();
       return true;
     } catch (e, s) {
       Log.error('NAS', 'Failed to upload downloaded comic: $e', s);
@@ -805,6 +856,8 @@ class ArchiveDownloadTask extends DownloadTask {
 
   bool _isRunning = false;
 
+  bool _resumeRequested = false;
+
   bool _isError = false;
 
   void _setError(String message) {
@@ -818,6 +871,7 @@ class ArchiveDownloadTask extends DownloadTask {
   @override
   void cancel() async {
     _isRunning = false;
+    _resumeRequested = false;
     _runGeneration++;
     await _pendingStop;
     try {
@@ -828,10 +882,7 @@ class ArchiveDownloadTask extends DownloadTask {
     if (_downloader != null) {
       await _downloader!.deletePartial();
     } else {
-      final archive = _archiveFile;
-      if (await archive.exists()) await archive.delete();
-      final status = File('${archive.path}.download');
-      if (await status.exists()) await status.delete();
+      await FileDownloader.deletePartialFiles(_archiveFile.path);
     }
     if (path != null) {
       final existing = LocalManager().find(id, comicType);
@@ -870,6 +921,7 @@ class ArchiveDownloadTask extends DownloadTask {
   @override
   void pause() {
     _isRunning = false;
+    _resumeRequested = false;
     _runGeneration++;
     _message = "Paused";
     _pendingStop = () async {
@@ -889,13 +941,24 @@ class ArchiveDownloadTask extends DownloadTask {
 
   @override
   void resume() {
-    if (_activeRun != null || _isRunning) return;
+    if (_isRunning) return;
+    if (_activeRun != null) {
+      _resumeRequested = true;
+      return;
+    }
+    _resumeRequested = false;
     _activeRun = _resume()
         .catchError((Object error, StackTrace stack) {
           Log.error('Download', error, stack);
           _setError('Error: $error');
         })
-        .whenComplete(() => _activeRun = null);
+        .whenComplete(() {
+          _activeRun = null;
+          if (_resumeRequested) {
+            _resumeRequested = false;
+            resume();
+          }
+        });
   }
 
   Future<void> _resume() async {
@@ -952,6 +1015,7 @@ class ArchiveDownloadTask extends DownloadTask {
             "${bytesToReadableString(_currentBytes)}/${bytesToReadableString(_expectedBytes)}";
         _speed = status.bytesPerSecond;
         isDownloaded = status.isFinished;
+        markActivity();
         notifyListeners();
       }
     } catch (e) {
@@ -984,7 +1048,9 @@ class ArchiveDownloadTask extends DownloadTask {
     NasFileInstall? install;
     var committed = false;
     try {
+      markActivity();
       await _extractArchive(archiveFile.path, staging.path);
+      markActivity();
       if (!_isRunning || generation != _runGeneration) return;
 
       final files = <String>[];
@@ -1002,9 +1068,10 @@ class ArchiveDownloadTask extends DownloadTask {
         throw const FormatException('The archive contains no comic images');
       }
       install = await NasFileInstall.begin(staging, Directory(path!), files);
+      markActivity();
       if (!_isRunning || generation != _runGeneration) return;
 
-      if (!await _uploadToNasIfNeeded()) return;
+      if (!await _uploadToNasIfNeeded(generation)) return;
       if (!_isRunning || generation != _runGeneration) return;
 
       await LocalManager().completeTask(this);
@@ -1023,21 +1090,29 @@ class ArchiveDownloadTask extends DownloadTask {
     }
   }
 
-  Future<bool> _uploadToNasIfNeeded() async {
+  Future<bool> _uploadToNasIfNeeded(int generation) async {
     if (nasConnectionId == null) return true;
     _message = 'Uploading to NAS...';
+    markActivity();
     notifyListeners();
     try {
       await NasManager.instance.uploadComicDirectory(
         nasConnectionId!,
         toLocalComic(),
+        checkCancelled: () {
+          if (!_isRunning || generation != _runGeneration) {
+            throw StateError('Download paused');
+          }
+        },
         onProgress: (sent, total) {
           _message =
               'Uploading to NAS: '
               '${bytesToReadableString(sent)}/${bytesToReadableString(total)}';
+          markActivity();
           notifyListeners();
         },
       );
+      markActivity();
       return true;
     } catch (e, s) {
       Log.error('NAS', 'Failed to upload downloaded archive: $e', s);

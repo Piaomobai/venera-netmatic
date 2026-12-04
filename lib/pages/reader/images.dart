@@ -38,20 +38,41 @@ class _ReaderImagesState extends State<_ReaderImages> {
   void load() async {
     if (inProgress) return;
     inProgress = true;
+    void applyLoadedImages(List<String> loaded) {
+      if (loaded.isEmpty) {
+        error = "No images found in this chapter";
+        reader.images = const [];
+        reader.isLoading = false;
+        inProgress = false;
+        return;
+      }
+      reader.images = loaded;
+      reader.isLoading = false;
+      inProgress = false;
+      _handleJumpToLastPage();
+      Future.microtask(() {
+        reader.updateHistory();
+      });
+    }
+
     if (reader.widget.externalImageListLoader != null) {
       try {
         final chapterId = reader.widget.chapters?.ids.elementAtOrNull(
           reader.chapter - 1,
         );
         final images = await reader.widget.externalImageListLoader!(chapterId);
-        setState(() {
-          reader.images = images;
-          reader.isLoading = false;
+        if (!mounted) {
           inProgress = false;
-          _handleJumpToLastPage();
-          Future.microtask(reader.updateHistory);
+          return;
+        }
+        setState(() {
+          applyLoadedImages(images);
         });
       } catch (e) {
+        if (!mounted) {
+          inProgress = false;
+          return;
+        }
         setState(() {
           error = e.toString();
           reader.isLoading = false;
@@ -71,16 +92,18 @@ class _ReaderImagesState extends State<_ReaderImages> {
           reader.type,
           reader.chapter,
         );
-        setState(() {
-          reader.images = images;
-          reader.isLoading = false;
+        if (!mounted) {
           inProgress = false;
-          _handleJumpToLastPage();
-          Future.microtask(() {
-            reader.updateHistory();
-          });
+          return;
+        }
+        setState(() {
+          applyLoadedImages(images);
         });
       } catch (e) {
+        if (!mounted) {
+          inProgress = false;
+          return;
+        }
         setState(() {
           error = e.toString();
           reader.isLoading = false;
@@ -88,30 +111,45 @@ class _ReaderImagesState extends State<_ReaderImages> {
         });
       }
     } else {
-      var cp = reader.widget.chapters?.ids.elementAtOrNull(reader.chapter - 1);
-      var res = await reader.type.comicSource!.loadComicPages!(
-        reader.widget.cid,
-        cp,
-      );
-      if (res.error) {
-        setState(() {
-          error = res.errorMessage;
-          reader.isLoading = false;
+      try {
+        var cp = reader.widget.chapters?.ids.elementAtOrNull(
+          reader.chapter - 1,
+        );
+        final loader = reader.type.comicSource?.loadComicPages;
+        if (loader == null) {
+          throw StateError('Comic source unavailable');
+        }
+        var res = await loader(reader.widget.cid, cp);
+        if (!mounted) {
           inProgress = false;
-        });
-      } else {
-        setState(() {
-          reader.images = res.data;
-          reader.isLoading = false;
-          inProgress = false;
-          _handleJumpToLastPage();
-          Future.microtask(() {
-            reader.updateHistory();
+          return;
+        }
+        if (res.error) {
+          setState(() {
+            error = res.errorMessage;
+            reader.isLoading = false;
+            inProgress = false;
           });
+        } else {
+          setState(() {
+            applyLoadedImages(res.data);
+          });
+        }
+      } catch (e) {
+        if (!mounted) {
+          inProgress = false;
+          return;
+        }
+        setState(() {
+          error = e.toString();
+          reader.isLoading = false;
+          inProgress = false;
         });
       }
     }
-    context.readerScaffold.update();
+    if (mounted) {
+      context.readerScaffold.update();
+    }
   }
 
   @override

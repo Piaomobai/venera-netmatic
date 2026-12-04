@@ -11,6 +11,7 @@ import 'package:venera_netmatic/network/app_dio.dart';
 import 'package:venera_netmatic/utils/data.dart';
 import 'package:venera_netmatic/utils/ext.dart';
 import 'package:webdav_client/webdav_client.dart' hide File;
+import 'package:webdav_client/webdav_client.dart' as webdav show File;
 import 'package:venera_netmatic/utils/translations.dart';
 
 import 'io.dart';
@@ -31,7 +32,7 @@ class DataSync with ChangeNotifier {
   }
 
   void onDataChanged() {
-    if (isEnabled) {
+    if (isEnabled && !_isDownloading) {
       uploadData();
     }
   }
@@ -70,7 +71,8 @@ class DataSync with ChangeNotifier {
 
   bool get isUploading => _isUploading;
 
-  bool _haveWaitingTask = false;
+  bool _waitingUpload = false;
+  bool _waitingDownload = false;
 
   String? _lastError;
 
@@ -97,14 +99,37 @@ class DataSync with ChangeNotifier {
     return List.from(config);
   }
 
+  static (int day, int version)? _parseBackupVersion(String? name) {
+    if (name == null) return null;
+    final match = RegExp(r'^(\d+)-(\d+)\.venera$').firstMatch(name);
+    if (match == null) return null;
+    final day = int.tryParse(match.group(1)!);
+    final version = int.tryParse(match.group(2)!);
+    if (day == null || version == null) return null;
+    return (day, version);
+  }
+
+  static int _compareBackupAsc(webdav.File a, webdav.File b) {
+    final pa = _parseBackupVersion(a.name);
+    final pb = _parseBackupVersion(b.name);
+    if (pa != null && pb != null) {
+      final dayCmp = pa.$1.compareTo(pb.$1);
+      if (dayCmp != 0) return dayCmp;
+      return pa.$2.compareTo(pb.$2);
+    }
+    if (pa != null) return -1;
+    if (pb != null) return 1;
+    return (a.name ?? '').compareTo(b.name ?? '');
+  }
+
   Future<Res<bool>> uploadData() async {
     if (isDownloading) return const Res(true);
-    if (_haveWaitingTask) return const Res(true);
-    while (isUploading) {
-      _haveWaitingTask = true;
+    if (_waitingUpload) return const Res(true);
+    while (isUploading || isDownloading) {
+      _waitingUpload = true;
       await Future.delayed(const Duration(milliseconds: 100));
     }
-    _haveWaitingTask = false;
+    _waitingUpload = false;
     _isUploading = true;
     _lastError = null;
     notifyListeners();
@@ -128,36 +153,65 @@ class DataSync with ChangeNotifier {
         adapter: RHttpAdapter(),
       );
 
+      File? data;
       try {
-        appdata.settings['dataVersion']++;
+        final nextVersion = (appdata.settings['dataVersion'] as int? ?? 0) + 1;
         await appdata.saveData(false);
-        var data = await exportAppData(
-          appdata.settings['disableSyncFields'].toString().isNotEmpty,
-        );
+        data = await exportAppData(true);
         var time = (DateTime.now().millisecondsSinceEpoch ~/ 86400000)
             .toString();
-        var filename = time;
-        filename += '-';
-        filename += appdata.settings['dataVersion'].toString();
-        filename += '.venera';
+        var filename = '$time-$nextVersion.venera';
         var files = await client.readDir('/');
-        files = files.where((e) => e.name!.endsWith('.venera')).toList();
-        var old = files.firstWhereOrNull((e) => e.name!.startsWith("$time-"));
-        if (old != null) {
-          await client.remove(old.name!);
+        files = files
+            .where((e) => (e.name ?? '').endsWith('.venera'))
+            .toList();
+
+        final bytes = await data.readAsBytes();
+        final tempName = '$filename.uploading';
+        try {
+          await client.write(tempName, bytes);
+          await client.rename('/$tempName', '/$filename', true);
+        } catch (_) {
+          try {
+            await client.remove(tempName);
+          } catch (_) {}
+          await client.write(filename, bytes);
         }
-        if (files.length >= 10) {
-          files.sort((a, b) => a.name!.compareTo(b.name!));
-          await client.remove(files.first.name!);
+
+        appdata.settings['dataVersion'] = nextVersion;
+        await appdata.saveData(false);
+
+        final toRemove = <String>{};
+        final old = files.firstWhereOrNull(
+          (e) => (e.name ?? '').startsWith('$time-'),
+        );
+        if (old?.name != null && old!.name != filename) {
+          toRemove.add(old.name!);
         }
-        await client.write(filename, await data.readAsBytes());
-        data.deleteIgnoreError();
+        final remaining = files
+            .where((e) => e.name != null && !toRemove.contains(e.name))
+            .toList()
+          ..sort(_compareBackupAsc);
+        while (remaining.length >= 10) {
+          final oldest = remaining.removeAt(0);
+          if (oldest.name != null && oldest.name != filename) {
+            toRemove.add(oldest.name!);
+          }
+        }
+        for (final name in toRemove) {
+          try {
+            await client.remove(name);
+          } catch (_) {}
+        }
+
         Log.info("Upload Data", "Data uploaded successfully");
         return const Res(true);
       } catch (e, s) {
         Log.error("Upload Data", e, s);
         _lastError = e.toString();
         return Res.error(e.toString());
+      } finally {
+        data?.deleteIgnoreError();
       }
     } finally {
       _isUploading = false;
@@ -166,12 +220,12 @@ class DataSync with ChangeNotifier {
   }
 
   Future<Res<bool>> downloadData() async {
-    if (_haveWaitingTask) return const Res(true);
+    if (_waitingDownload) return const Res(true);
     while (isDownloading || isUploading) {
-      _haveWaitingTask = true;
+      _waitingDownload = true;
       await Future.delayed(const Duration(milliseconds: 100));
     }
-    _haveWaitingTask = false;
+    _waitingDownload = false;
     _isDownloading = true;
     _lastError = null;
     notifyListeners();
@@ -195,11 +249,15 @@ class DataSync with ChangeNotifier {
         adapter: RHttpAdapter(),
       );
 
+      File? localFile;
       try {
         var files = await client.readDir('/');
-        files.sort((a, b) => b.name!.compareTo(a.name!));
-        var file = files.firstWhereOrNull((e) => e.name!.endsWith('.venera'));
-        if (file == null) {
+        files = files
+            .where((e) => (e.name ?? '').endsWith('.venera'))
+            .toList()
+          ..sort((a, b) => _compareBackupAsc(b, a));
+        var file = files.firstOrNull;
+        if (file == null || file.name == null) {
           throw 'No data file found';
         }
         var version = file.name!
@@ -215,16 +273,22 @@ class DataSync with ChangeNotifier {
           }
         }
         Log.info("Data Sync", "Downloading data from WebDAV server");
-        var localFile = File(FilePath.join(App.cachePath, file.name!));
+        localFile = File(
+          FilePath.join(
+            App.cachePath,
+            'webdav_sync_${DateTime.now().microsecondsSinceEpoch}.venera',
+          ),
+        );
         await client.read2File(file.name!, localFile.path);
         await importAppData(localFile, true);
-        await localFile.delete();
         Log.info("Data Sync", "Data downloaded successfully");
         return const Res(true);
       } catch (e, s) {
         Log.error("Data Sync", e, s);
         _lastError = e.toString();
         return Res.error(e.toString());
+      } finally {
+        localFile?.deleteIgnoreError();
       }
     } finally {
       _isDownloading = false;

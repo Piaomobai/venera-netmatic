@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/network/cache.dart';
@@ -9,9 +10,11 @@ import 'credentials.dart';
 /// completion. We await mutating JS even after cancellation, then roll it back:
 /// releasing its queue slot early could let an old login overwrite a new one.
 class SourceAuth {
-  SourceAuth(this.source, this.control);
+  SourceAuth(this.source, this.control, {this.timeout});
   final ComicSource source;
   final CliControl control;
+  final Duration? timeout;
+  Duration get _timeout => timeout ?? const Duration(seconds: 60);
 
   static Map<String, dynamic> describe(ComicSource source) {
     final account = source.account;
@@ -261,10 +264,27 @@ class SourceAuth {
         'No reusable password credentials. Submit a new login.',
       );
     }
-    return login(
-      SourceCredentials.parse({'username': saved[0], 'password': saved[1]}),
-      replace: true,
-    );
+    final savedCredentials = <String>[saved[0] as String, saved[1] as String];
+    try {
+      return await login(
+        SourceCredentials.parse({
+          'username': savedCredentials[0],
+          'password': savedCredentials[1],
+        }),
+        replace: true,
+      );
+    } on CliException catch (error) {
+      if (error.code != 'authentication_failed' &&
+          error.code != 'invalid_credentials' &&
+          !source.accountCleanupFailed) {
+        source.data['account'] = savedCredentials;
+        source.data['__headlessAuth'] = {'state': 'unverified'};
+        try {
+          await source.saveData();
+        } catch (_) {}
+      }
+      rethrow;
+    }
   }
 
   Future<CliResult> verify() async {
@@ -284,9 +304,12 @@ class SourceAuth {
     }
     bool valid;
     try {
-      valid = await validate();
+      valid = await control.wait(validate(), timeout: _timeout);
     } catch (error) {
       control.check();
+      if (error is TimeoutException) {
+        throw const CliException('timeout', 'Session verification timed out.');
+      }
       throw _failure(error);
     }
     control.check();

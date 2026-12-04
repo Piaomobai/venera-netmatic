@@ -420,16 +420,37 @@ class HeadlessCommands {
           return await SourceAuth(
             s,
             control,
+            timeout: Duration(
+              seconds: request.integer('timeout', 60, min: 1, max: 86400),
+            ),
           ).login(credentials, replace: request.options.containsKey('replace'));
         } finally {
           request.credentials = null;
         }
       case 'sources logout':
-        return SourceAuth(await source(args[0]), control).logout();
+        return SourceAuth(
+          await source(args[0]),
+          control,
+          timeout: Duration(
+            seconds: request.integer('timeout', 60, min: 1, max: 86400),
+          ),
+        ).logout();
       case 'sources verify':
-        return SourceAuth(await source(args[0]), control).verify();
+        return SourceAuth(
+          await source(args[0]),
+          control,
+          timeout: Duration(
+            seconds: request.integer('timeout', 60, min: 1, max: 86400),
+          ),
+        ).verify();
       case 'sources reauth':
-        return SourceAuth(await source(args[0]), control).reauthenticate();
+        return SourceAuth(
+          await source(args[0]),
+          control,
+          timeout: Duration(
+            seconds: request.integer('timeout', 60, min: 1, max: 86400),
+          ),
+        ).reauthenticate();
       case 'ranking options':
       case 'ranking get':
         final s = await source(args[0]);
@@ -813,9 +834,11 @@ class HeadlessCommands {
           );
         }
         return transferJob(request.command, {}, () async {
-          final result = request.command == 'webdav up'
-              ? await DataSync().uploadData()
-              : await DataSync().downloadData();
+          final result = await network(
+            request.command == 'webdav up'
+                ? DataSync().uploadData()
+                : DataSync().downloadData(),
+          );
           if (result.error) {
             throw CliException('sync_failed', result.errorMessage!);
           }
@@ -875,8 +898,13 @@ class HeadlessCommands {
         message: 'Requested chapters are already downloaded.',
       );
     }
+    final targetId = plan.comicId;
     final existing = local.downloadingTasks
-        .where((t) => t.id == args[1] && t.comicType.sourceKey == s.key)
+        .where(
+          (t) =>
+              (t.id == targetId || t.id == args[1]) &&
+              t.comicType.sourceKey == s.key,
+        )
         .firstOrNull;
     if (existing != null) {
       // Do not silently discard new chapters or a different NAS destination.
@@ -893,9 +921,20 @@ class HeadlessCommands {
       );
     }
     await local.flushDownloadingTasks();
-    final task = local.downloadingTasks.firstWhere(
-      (t) => t.id == args[1] && t.comicType.sourceKey == s.key,
-    );
+    final task = local.downloadingTasks
+        .where(
+          (t) =>
+              (t.id == targetId || t.id == args[1]) &&
+              t.comicType.sourceKey == s.key,
+        )
+        .firstOrNull;
+    if (task == null) {
+      return CliResult(
+        {'comicId': targetId, 'sourceKey': s.key},
+        status: 'completed',
+        message: 'Download completed while queueing.',
+      );
+    }
     final jobId = await queue.jobFor(task);
     if (request.options.containsKey('enqueue-only') ||
         downloadSession?.enabled == true ||
@@ -951,7 +990,7 @@ class HeadlessCommands {
         continue;
       }
       try {
-        await ComicSourcePage.update(s, false);
+        await network(ComicSourcePage.update(s, false));
         updated++;
       } catch (_) {
         failed.add(key);
@@ -991,7 +1030,7 @@ class HeadlessCommands {
     var updated = 0;
     for (var i = 0; i < comics.length; i++) {
       control.check();
-      final result = await updateComic(comics[i], folder);
+      final result = await network(updateComic(comics[i], folder));
       if (result.errorMessage != null) errors++;
       if (result.updated) updated++;
       report({

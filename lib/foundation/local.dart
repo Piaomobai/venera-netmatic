@@ -3,6 +3,7 @@ import 'dart:isolate';
 
 import 'package:flutter/widgets.dart' show ChangeNotifier;
 import 'package:flutter_saf/flutter_saf.dart';
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
@@ -226,6 +227,12 @@ class LocalManager with ChangeNotifier {
     var newDir = Directory(newPath);
     if (!await newDir.exists()) {
       return "Directory does not exist";
+    }
+    final currCanon = p.canonicalize(directory.absolute.path);
+    final nextCanon = p.canonicalize(newDir.absolute.path);
+    if (currCanon == nextCanon ||
+        nextCanon.startsWith('$currCanon${Platform.pathSeparator}')) {
+      return "Cannot move library inside itself";
     }
     if (!await newDir.list().isEmpty) {
       return "Directory is not empty";

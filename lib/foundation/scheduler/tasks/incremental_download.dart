@@ -107,7 +107,14 @@ class IncrementalDownloadRunner extends SchedulableRunner {
     var upToDate = 0;
     var failures = 0;
 
-    for (final target in targets) {
+    final prevCursor = (context.task.lastSummary?['nextCursor'] as num?)?.toInt() ?? 0;
+    final startCursor = ((prevCursor % targets.length) + targets.length) % targets.length;
+    final orderedTargets = [
+      ...targets.sublist(startCursor),
+      ...targets.sublist(0, startCursor),
+    ];
+
+    for (final target in orderedTargets) {
       if (checked >= maxComics) {
         break;
       }
@@ -192,6 +199,7 @@ class IncrementalDownloadRunner extends SchedulableRunner {
         'chaptersQueued': chaptersQueued,
         'failures': failures,
         'remaining': remaining,
+        'nextCursor': (startCursor + checked) % targets.length,
       },
     );
   }

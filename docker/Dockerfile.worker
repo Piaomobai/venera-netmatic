@@ -13,9 +13,19 @@ ENV PATH="/opt/flutter/bin:/root/.cargo/bin:${PATH}" \
     FLUTTER_SUPPRESS_ANALYTICS=true CI=true
 RUN flutter config --no-analytics --enable-linux-desktop && flutter precache --linux
 ARG RUST_VERSION=1.85.1
-RUN curl --proto '=https' --tlsv1.2 --fail --retry 3 https://sh.rustup.rs -o /tmp/rustup-init.sh \
-    && sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain "${RUST_VERSION}" \
-    && rm /tmp/rustup-init.sh
+ARG RUSTUP_VERSION=1.28.2
+RUN set -eux; \
+    dpkgArch="$(dpkg --print-architecture)"; \
+    case "${dpkgArch}" in \
+      amd64) rustArch='x86_64-unknown-linux-gnu'; rustupSha256='20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c' ;; \
+      arm64) rustArch='aarch64-unknown-linux-gnu'; rustupSha256='e3853c5a252fca15252d07cb23a1bdd9377a8c6f3efa01531109281ae47f841c' ;; \
+      *) echo >&2 "unsupported architecture: ${dpkgArch}"; exit 1 ;; \
+    esac; \
+    curl --proto '=https' --tlsv1.2 --fail --retry 3 -sSfL "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/${rustArch}/rustup-init" -o /tmp/rustup-init; \
+    echo "${rustupSha256} */tmp/rustup-init" | sha256sum -c -; \
+    chmod +x /tmp/rustup-init; \
+    /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain "${RUST_VERSION}"; \
+    rm /tmp/rustup-init
 WORKDIR /src
 COPY pubspec.yaml pubspec.lock ./
 RUN flutter pub get
@@ -38,6 +48,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN useradd --create-home --uid 10001 venera \
     && mkdir -p /data /run/venera /tmp/.X11-unix /opt/venera \
     && chmod 1777 /tmp/.X11-unix \
+    && chmod 700 /data /run/venera \
     && chown venera:venera /data /run/venera
 COPY --from=builder /out/ /opt/venera/bundle/
 COPY docker/entrypoint.py docker/ipc_client.py docker/api_server.py /opt/venera/

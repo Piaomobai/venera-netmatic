@@ -20,7 +20,10 @@ import 'init.dart';
 
 void main(List<String> args) {
   if (args.contains('--headless')) {
-    runHeadlessMode(args);
+    runHeadlessMode(args).catchError((Object error) {
+      stderr.writeln(error);
+      exit(1);
+    });
     return;
   }
   if (runWebViewTitleBarWidget(args)) return;

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:isolate';
 
+import 'package:path/path.dart' as path_util;
 import 'package:sqlite3/sqlite3.dart';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
@@ -10,112 +11,284 @@ import 'package:venera_netmatic/foundation/favorites.dart';
 import 'package:venera_netmatic/foundation/history.dart';
 import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/network/cookie_jar.dart';
+import 'package:venera_netmatic/network/download.dart';
 import 'package:venera_netmatic/utils/ext.dart';
 import 'package:zip_flutter/zip_flutter.dart';
 
 import 'io.dart';
 
-Future<File> exportAppData([bool sync = true]) async {
-  var time = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-  var cacheFilePath = FilePath.join(App.cachePath, '$time.venera');
-  var cacheFile = File(cacheFilePath);
-  var dataPath = App.dataPath;
+void _snapshotDatabase(String srcPath, String dstPath) {
+  final srcFile = File(srcPath);
+  if (!srcFile.existsSync()) return;
+  final dstFile = File(dstPath);
+  if (dstFile.existsSync()) dstFile.deleteSync();
+  final db = sqlite3.open(srcPath, mode: OpenMode.readOnly);
+  try {
+    db.execute('PRAGMA busy_timeout = 5000;');
+    db.execute('VACUUM INTO ?;', [dstPath]);
+  } finally {
+    db.dispose();
+  }
+}
+
+void _verifyDatabaseIntegrity(String dbPath) {
+  final db = sqlite3.open(dbPath, mode: OpenMode.readOnly);
+  try {
+    db.execute('PRAGMA busy_timeout = 5000;');
+    final res = db.select('PRAGMA quick_check;');
+    if (res.isEmpty || res.first.values.first?.toString().toLowerCase() != 'ok') {
+      throw FormatException('Database integrity check failed: $dbPath');
+    }
+  } finally {
+    db.dispose();
+  }
+}
+
+void _backupDatabaseWithSidecars(
+  String liveDbPath,
+  String backupPrefix,
+  List<({String live, String backup})> backups,
+) {
+  for (final suffix in ['', '-wal', '-shm']) {
+    final src = File('$liveDbPath$suffix');
+    if (src.existsSync()) {
+      final bak = '$backupPrefix$suffix';
+      File(bak).deleteIfExistsSync();
+      src.renameSync(bak);
+      backups.add((live: '$liveDbPath$suffix', backup: bak));
+    }
+  }
+}
+
+Future<File> exportAppData([
+  bool sync = true,
+  bool includeCookies = true,
+]) async {
+  final stamp = DateTime.now().microsecondsSinceEpoch;
+  final cacheFilePath = FilePath.join(App.cachePath, '$stamp.venera');
+  final cacheFile = File(cacheFilePath);
+  final stagingDir = Directory(FilePath.join(App.cachePath, 'export_$stamp'));
+  final dataPath = App.dataPath;
   if (await cacheFile.exists()) {
     await cacheFile.delete();
   }
-  await Isolate.run(() {
-    var zipFile = ZipFile.open(cacheFilePath);
-    var historyFile = FilePath.join(dataPath, "history.db");
-    var localFavoriteFile = FilePath.join(dataPath, "local_favorite.db");
-    var appdata = FilePath.join(
-      dataPath,
-      sync ? "syncdata.json" : "appdata.json",
-    );
-    var cookies = FilePath.join(dataPath, "cookie.db");
-    zipFile.addFile("history.db", historyFile);
-    zipFile.addFile("local_favorite.db", localFavoriteFile);
-    zipFile.addFile("appdata.json", appdata);
-    zipFile.addFile("cookie.db", cookies);
-    for (var file in Directory(
-      FilePath.join(dataPath, "comic_source"),
-    ).listSync()) {
-      if (file is File) {
-        zipFile.addFile("comic_source/${file.name}", file.path);
-      }
+  await stagingDir.create(recursive: true);
+  try {
+    if (sync && !File(FilePath.join(dataPath, 'syncdata.json')).existsSync()) {
+      await appdata.saveData(false);
     }
-    zipFile.close();
-  });
-  return cacheFile;
+    await Isolate.run(() {
+      _snapshotDatabase(
+        FilePath.join(dataPath, 'history.db'),
+        FilePath.join(stagingDir.path, 'history.db'),
+      );
+      _snapshotDatabase(
+        FilePath.join(dataPath, 'local_favorite.db'),
+        FilePath.join(stagingDir.path, 'local_favorite.db'),
+      );
+      if (includeCookies) {
+        _snapshotDatabase(
+          FilePath.join(dataPath, 'cookie.db'),
+          FilePath.join(stagingDir.path, 'cookie.db'),
+        );
+      }
+
+      final zipFile = ZipFile.open(cacheFilePath);
+      try {
+        for (final dbName in [
+          'history.db',
+          'local_favorite.db',
+          if (includeCookies) 'cookie.db',
+        ]) {
+          final stagedDb = File(FilePath.join(stagingDir.path, dbName));
+          if (stagedDb.existsSync()) {
+            zipFile.addFile(dbName, stagedDb.path);
+          }
+        }
+        final appdataPath = FilePath.join(
+          dataPath,
+          sync ? 'syncdata.json' : 'appdata.json',
+        );
+        if (File(appdataPath).existsSync()) {
+          zipFile.addFile('appdata.json', appdataPath);
+        }
+        final sourceDir = Directory(FilePath.join(dataPath, 'comic_source'));
+        if (sourceDir.existsSync()) {
+          for (var file in sourceDir.listSync()) {
+            if (file is File) {
+              zipFile.addFile('comic_source/${file.name}', file.path);
+            }
+          }
+        }
+      } finally {
+        zipFile.close();
+      }
+    });
+    return cacheFile;
+  } catch (_) {
+    cacheFile.deleteIgnoreError();
+    rethrow;
+  } finally {
+    await stagingDir.deleteIgnoreError(recursive: true);
+  }
 }
 
 Future<void> importAppData(File file, [bool checkVersion = false]) async {
-  var cacheDirPath = FilePath.join(App.cachePath, 'temp_data');
+  final stamp = DateTime.now().microsecondsSinceEpoch;
+  var cacheDirPath = FilePath.join(App.cachePath, 'temp_data_$stamp');
   var cacheDir = Directory(cacheDirPath);
   if (cacheDir.existsSync()) {
     cacheDir.deleteSync(recursive: true);
   }
-  cacheDir.createSync();
+  cacheDir.createSync(recursive: true);
   try {
-    await Isolate.run(() {
-      ZipFile.openAndExtract(file.path, cacheDirPath);
-    });
+    await Isolate.run(() => extractComicArchive(file.path, cacheDirPath));
     var historyFile = cacheDir.joinFile("history.db");
     var localFavoriteFile = cacheDir.joinFile("local_favorite.db");
     var appdataFile = cacheDir.joinFile("appdata.json");
     var cookieFile = cacheDir.joinFile("cookie.db");
-    if (checkVersion && appdataFile.existsSync()) {
-      var data = jsonDecode(await appdataFile.readAsString());
-      var version = data["settings"]["dataVersion"];
-      if (version is int && version <= appdata.settings["dataVersion"]) {
-        return;
+
+    Map<String, dynamic>? parsedAppdata;
+    if (appdataFile.existsSync()) {
+      final decoded = jsonDecode(await appdataFile.readAsString());
+      if (decoded is! Map) {
+        throw const FormatException('Invalid appdata.json in backup');
       }
-    }
-    if (await historyFile.exists()) {
-      HistoryManager().close();
-      File(FilePath.join(App.dataPath, "history.db")).deleteIfExistsSync();
-      historyFile.renameSync(FilePath.join(App.dataPath, "history.db"));
-      await HistoryManager().init();
-    }
-    if (await localFavoriteFile.exists()) {
-      LocalFavoritesManager().close();
-      File(
-        FilePath.join(App.dataPath, "local_favorite.db"),
-      ).deleteIfExistsSync();
-      localFavoriteFile.renameSync(
-        FilePath.join(App.dataPath, "local_favorite.db"),
-      );
-      await LocalFavoritesManager().init();
-    }
-    if (await appdataFile.exists()) {
-      var content = await appdataFile.readAsString();
-      var data = jsonDecode(content);
-      appdata.syncData(data);
-    }
-    if (await cookieFile.exists()) {
-      SingleInstanceCookieJar.instance?.dispose();
-      File(FilePath.join(App.dataPath, "cookie.db")).deleteIfExistsSync();
-      cookieFile.renameSync(FilePath.join(App.dataPath, "cookie.db"));
-      SingleInstanceCookieJar.instance = SingleInstanceCookieJar(
-        FilePath.join(App.dataPath, "cookie.db"),
-      )..init();
-    }
-    var comicSourceDir = FilePath.join(cacheDirPath, "comic_source");
-    if (Directory(comicSourceDir).existsSync()) {
-      Directory(
-        FilePath.join(App.dataPath, "comic_source"),
-      ).deleteIfExistsSync(recursive: true);
-      Directory(FilePath.join(App.dataPath, "comic_source")).createSync();
-      for (var file in Directory(comicSourceDir).listSync()) {
-        if (file is File) {
-          var targetFile = FilePath.join(
-            App.dataPath,
-            "comic_source",
-            file.name,
-          );
-          await file.copy(targetFile);
+      parsedAppdata = Map<String, dynamic>.from(decoded);
+      if (checkVersion) {
+        final settings = parsedAppdata['settings'];
+        final version = settings is Map ? settings['dataVersion'] : null;
+        if (version is int && version <= (appdata.settings['dataVersion'] as int? ?? 0)) {
+          return;
         }
       }
-      await ComicSourceManager().reload();
+    }
+
+    for (final dbFile in [historyFile, localFavoriteFile, cookieFile]) {
+      if (await dbFile.exists()) {
+        _verifyDatabaseIntegrity(dbFile.path);
+      }
+    }
+
+    var comicSourceDir = Directory(FilePath.join(cacheDirPath, "comic_source"));
+    final stagedSources = <File>[];
+    if (comicSourceDir.existsSync()) {
+      for (final entity in comicSourceDir.listSync(followLinks: false)) {
+        if (entity is Link) {
+          throw FormatException('Unsafe symlink in comic_source: ${entity.path}');
+        }
+        if (entity is File) {
+          final name = entity.name;
+          if (name.isEmpty ||
+              name == '.' ||
+              name == '..' ||
+              name.contains('/') ||
+              name.contains('\\')) {
+            throw FormatException('Unsafe comic_source file name: $name');
+          }
+          stagedSources.add(entity);
+        }
+      }
+    }
+
+    final hasHistory = await historyFile.exists();
+    final hasFavorites = await localFavoriteFile.exists();
+    final hasCookie = await cookieFile.exists();
+
+    final liveHistory = FilePath.join(App.dataPath, 'history.db');
+    final liveFavorites = FilePath.join(App.dataPath, 'local_favorite.db');
+    final liveCookie = FilePath.join(App.dataPath, 'cookie.db');
+
+    final tmpHistory = '$liveHistory.importing_$stamp';
+    final tmpFavorites = '$liveFavorites.importing_$stamp';
+    final tmpCookie = '$liveCookie.importing_$stamp';
+
+    if (hasHistory) await historyFile.copy(tmpHistory);
+    if (hasFavorites) await localFavoriteFile.copy(tmpFavorites);
+    if (hasCookie) await cookieFile.copy(tmpCookie);
+
+    final backups = <({String live, String backup})>[];
+    var installed = false;
+    try {
+      if (hasHistory) await HistoryManager().closeAsync();
+      if (hasFavorites) LocalFavoritesManager().close();
+      if (hasCookie) SingleInstanceCookieJar.instance?.dispose();
+
+      if (hasHistory) {
+        _backupDatabaseWithSidecars(liveHistory, '$liveHistory.bak_$stamp', backups);
+        File(tmpHistory).renameSync(liveHistory);
+      }
+      if (hasFavorites) {
+        _backupDatabaseWithSidecars(liveFavorites, '$liveFavorites.bak_$stamp', backups);
+        File(tmpFavorites).renameSync(liveFavorites);
+      }
+      if (hasCookie) {
+        _backupDatabaseWithSidecars(liveCookie, '$liveCookie.bak_$stamp', backups);
+        File(tmpCookie).renameSync(liveCookie);
+      }
+      installed = true;
+    } catch (_) {
+      for (final p in [tmpHistory, tmpFavorites, tmpCookie]) {
+        File(p).deleteIfExistsSync();
+      }
+      for (final entry in backups.reversed) {
+        try {
+          if (File(entry.live).existsSync()) {
+            File(entry.live).deleteSync();
+          }
+          if (File(entry.backup).existsSync()) {
+            File(entry.backup).renameSync(entry.live);
+          }
+        } catch (_) {}
+      }
+      rethrow;
+    } finally {
+      if (installed) {
+        for (final entry in backups) {
+          File(entry.backup).deleteIfExistsSync();
+        }
+      }
+      if (hasHistory) await HistoryManager().init();
+      if (hasFavorites) await LocalFavoritesManager().init();
+      if (hasCookie) {
+        SingleInstanceCookieJar.instance = SingleInstanceCookieJar(liveCookie)..init();
+      }
+    }
+
+    if (parsedAppdata != null) {
+      appdata.syncData(parsedAppdata);
+    }
+
+    if (comicSourceDir.existsSync()) {
+      final targetSourceDir = Directory(FilePath.join(App.dataPath, "comic_source"));
+      final backupSourceDir = Directory(
+        FilePath.join(App.dataPath, "comic_source.bak_$stamp"),
+      );
+      final hadOldSources = targetSourceDir.existsSync();
+      if (hadOldSources) {
+        targetSourceDir.renameSync(backupSourceDir.path);
+      }
+      try {
+        targetSourceDir.createSync(recursive: true);
+        final canonicalTarget = path_util.canonicalize(targetSourceDir.path);
+        for (var file in stagedSources) {
+          var targetFile = FilePath.join(targetSourceDir.path, file.name);
+          if (!path_util.isWithin(canonicalTarget, path_util.canonicalize(targetFile))) {
+            throw FormatException('Unsafe comic_source target: ${file.name}');
+          }
+          await file.copy(targetFile);
+        }
+        await ComicSourceManager().reload();
+        if (hadOldSources) {
+          backupSourceDir.deleteIgnoreError(recursive: true);
+        }
+      } catch (_) {
+        targetSourceDir.deleteIgnoreError(recursive: true);
+        if (hadOldSources && backupSourceDir.existsSync()) {
+          backupSourceDir.renameSync(targetSourceDir.path);
+        }
+        rethrow;
+      }
     }
   } finally {
     cacheDir.deleteIgnoreError(recursive: true);
@@ -123,16 +296,15 @@ Future<void> importAppData(File file, [bool checkVersion = false]) async {
 }
 
 Future<void> importPicaData(File file) async {
-  var cacheDirPath = FilePath.join(App.cachePath, 'temp_data');
+  final stamp = DateTime.now().microsecondsSinceEpoch;
+  var cacheDirPath = FilePath.join(App.cachePath, 'temp_data_$stamp');
   var cacheDir = Directory(cacheDirPath);
   if (cacheDir.existsSync()) {
     cacheDir.deleteSync(recursive: true);
   }
-  cacheDir.createSync();
+  cacheDir.createSync(recursive: true);
   try {
-    await Isolate.run(() {
-      ZipFile.openAndExtract(file.path, cacheDirPath);
-    });
+    await Isolate.run(() => extractComicArchive(file.path, cacheDirPath));
     var localFavoriteFile = cacheDir.joinFile("local_favorite.db");
     if (localFavoriteFile.existsSync()) {
       var db = sqlite3.open(localFavoriteFile.path);

@@ -36,6 +36,22 @@ void main() {
         () => normalizeRemotePath('Comics/../private'),
         throwsFormatException,
       );
+      expect(
+        () => normalizeRemotePath('C:/Users/secret'),
+        throwsFormatException,
+      );
+      expect(
+        () => normalizeRemotePath('C:secret'),
+        throwsFormatException,
+      );
+      expect(
+        () => normalizeRemotePath('//server/share/comic'),
+        throwsFormatException,
+      );
+      expect(
+        () => normalizeRemotePath(r'\\server\share\comic'),
+        throwsFormatException,
+      );
     });
 
     test('requires an absolute WebDAV URL and an SMB share', () {

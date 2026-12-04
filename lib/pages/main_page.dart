@@ -6,6 +6,7 @@ import 'package:venera_netmatic/pages/scheduler/scheduler_page.dart';
 import 'package:venera_netmatic/pages/search_page.dart';
 import 'package:venera_netmatic/pages/settings/settings_page.dart';
 import 'package:venera_netmatic/pages/storage_manager_page.dart';
+import 'package:venera_netmatic/utils/app_links.dart';
 import 'package:venera_netmatic/utils/translations.dart';
 
 import '../components/components.dart';
@@ -43,7 +44,9 @@ class _MainPageState extends State<MainPage> {
     _observer = NaviObserver();
     _navigatorKey = GlobalKey();
     App.mainNavigatorKey = _navigatorKey;
-    index = int.tryParse(appdata.settings['initialPage'].toString()) ?? 0;
+    final rawIndex = int.tryParse(appdata.settings['initialPage'].toString()) ?? 0;
+    index = rawIndex.clamp(0, _pages.length - 1);
+    WidgetsBinding.instance.addPostFrameCallback((_) => flushPendingAppLink());
     super.initState();
   }
 

@@ -8,7 +8,7 @@ import 'package:venera_netmatic/foundation/log.dart';
 class JSPool {
   static final int _maxInstances = 4;
   final List<IsolateJsEngine> _instances = [];
-  bool _isInitializing = false;
+  Future<void>? _initFuture;
 
   static final JSPool _singleton = JSPool._internal();
   factory JSPool() {
@@ -16,15 +16,19 @@ class JSPool {
   }
   JSPool._internal();
 
-  Future<void> init() async {
-    if (_isInitializing) return;
-    _isInitializing = true;
-    var jsInitBuffer = await rootBundle.load("assets/init.js");
-    var jsInit = jsInitBuffer.buffer.asUint8List();
-    for (int i = 0; i < _maxInstances; i++) {
-      _instances.add(IsolateJsEngine(jsInit));
+  Future<void> init() => _initFuture ??= _doInit();
+
+  Future<void> _doInit() async {
+    try {
+      var jsInitBuffer = await rootBundle.load("assets/init.js");
+      var jsInit = jsInitBuffer.buffer.asUint8List();
+      for (int i = 0; i < _maxInstances; i++) {
+        _instances.add(IsolateJsEngine(jsInit));
+      }
+    } catch (_) {
+      _initFuture = null;
+      rethrow;
     }
-    _isInitializing = false;
   }
 
   Future<dynamic> execute(String jsFunction, List<dynamic> args) async {
@@ -52,6 +56,9 @@ class IsolateJsEngine {
 
   SendPort? _sendPort;
   ReceivePort? _receivePort;
+  ReceivePort? _errorPort;
+  ReceivePort? _exitPort;
+  final Completer<SendPort> _ready = Completer<SendPort>();
 
   int _counter = 0;
   final Map<int, Completer<dynamic>> _tasks = {};
@@ -62,13 +69,49 @@ class IsolateJsEngine {
 
   IsolateJsEngine(Uint8List jsInit) {
     _receivePort = ReceivePort();
+    _errorPort = ReceivePort();
+    _exitPort = ReceivePort();
     _receivePort!.listen(_onMessage);
-    Isolate.spawn(_run, _IsolateJsEngineInitParam(_receivePort!.sendPort, jsInit));
+    _errorPort!.listen((message) {
+      final err = Exception('Isolate error: $message');
+      if (!_ready.isCompleted) _ready.completeError(err);
+      _failPendingTasks(err);
+      close();
+    });
+    _exitPort!.listen((_) {
+      final err = StateError('IsolateJsEngine exited unexpectedly.');
+      if (!_ready.isCompleted) _ready.completeError(err);
+      _failPendingTasks(err);
+    });
+    Isolate.spawn(
+      _run,
+      _IsolateJsEngineInitParam(_receivePort!.sendPort, jsInit),
+      onError: _errorPort!.sendPort,
+      onExit: _exitPort!.sendPort,
+    ).then((isolate) {
+      if (_isClosed) {
+        isolate.kill(priority: Isolate.immediate);
+      } else {
+        _isolate = isolate;
+      }
+    }, onError: (Object e, StackTrace s) {
+      if (!_ready.isCompleted) _ready.completeError(e, s);
+      _failPendingTasks(e);
+      close();
+    });
+  }
+
+  void _failPendingTasks(Object error) {
+    for (var completer in _tasks.values) {
+      if (!completer.isCompleted) completer.completeError(error);
+    }
+    _tasks.clear();
   }
 
   void _onMessage(dynamic message) {
     if (message is SendPort) {
       _sendPort = message;
+      if (!_ready.isCompleted) _ready.complete(message);
     } else if (message is TaskResult) {
       final completer = _tasks.remove(message.id);
       if (completer != null) {
@@ -80,10 +123,8 @@ class IsolateJsEngine {
       }
     } else if (message is Exception) {
       Log.error("IsolateJsEngine", message.toString());
-      for (var completer in _tasks.values) {
-        completer.completeError(message);
-      }
-      _tasks.clear();
+      if (!_ready.isCompleted) _ready.completeError(message);
+      _failPendingTasks(message);
       close();
     }
   }
@@ -96,23 +137,34 @@ class IsolateJsEngine {
     try {
       JsEngine.cacheJsInit(params.jsInit);
       await engine.init();
-    }
-    catch(e, s) {
+    } catch (e, s) {
       sendPort.send(Exception("Failed to initialize JS engine: $e\n$s"));
+      port.close();
       return;
     }
     await for (final message in port) {
+      if (message == null) {
+        engine.dispose();
+        port.close();
+        break;
+      }
       if (message is Task) {
+        JSInvokable? jsFunc;
         try {
-          final jsFunc = engine.runCode(message.jsFunction);
-          if (jsFunc is! JSInvokable) {
+          final evaluated = engine.runCode(message.jsFunction);
+          if (evaluated is! JSInvokable) {
             throw Exception("The provided code does not evaluate to a function.");
           }
-          final result = jsFunc.invoke(message.args);
-          jsFunc.free();
+          jsFunc = evaluated;
+          var result = jsFunc.invoke(message.args);
+          if (result is Future) {
+            result = await result;
+          }
           sendPort.send(TaskResult(message.id, result, null));
         } catch (e) {
           sendPort.send(TaskResult(message.id, null, e.toString()));
+        } finally {
+          jsFunc?.free();
         }
       }
     }
@@ -122,24 +174,32 @@ class IsolateJsEngine {
     if (_isClosed) {
       throw Exception("IsolateJsEngine is closed.");
     }
-    while (_sendPort == null) {
-      await Future.delayed(const Duration(milliseconds: 10));
+    final port = _sendPort ?? await _ready.future;
+    if (_isClosed) {
+      throw Exception("IsolateJsEngine is closed.");
     }
     final completer = Completer<dynamic>();
     final taskId = _counter++;
     _tasks[taskId] = completer;
     final task = Task(taskId, jsFunction, args);
-    _sendPort?.send(task);
+    port.send(task);
     return completer.future;
   }
 
   void close() async {
     if (!_isClosed) {
       _isClosed = true;
+      if (!_ready.isCompleted) {
+        _ready.completeError(StateError("IsolateJsEngine is closed."));
+      }
       while (_tasks.isNotEmpty) {
         await Future.delayed(const Duration(milliseconds: 100));
       }
+      _sendPort?.send(null);
+      _sendPort = null;
       _receivePort?.close();
+      _errorPort?.close();
+      _exitPort?.close();
       _isolate?.kill(priority: Isolate.immediate);
       _isolate = null;
     }
