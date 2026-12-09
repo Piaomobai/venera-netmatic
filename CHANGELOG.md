@@ -1,5 +1,10 @@
 # 更新记录
 
+## 2.3.3+15 — 2026-12-09
+
+- 修复 2.1.3 起所有平台恢复 `.venera` 备份（WebDAV 下载、手动导入数据）会报 `Truncated archive entry` 失败的问题：备份由 zip_flutter 写入 Zip64 数据描述符，archive 4.0.7 读错文件大小，导致完好的文件被误判为截断。现改为按中央目录校验大小，并新增回归测试。
+- Headless 冒烟测试的模拟 WebDAV 服务器在注入上传失败时，也拦截先上传的 `.uploading` 临时文件，与 2.1.3 起的“先上传临时文件再改名”流程一致。Headless Docker 检查恢复全绿。
+
 ## 2.3.2+14 — 2026-12-09
 
 - 修复 Windows 测试版构建失败：GitHub `windows-2025` 镜像的 Git Bash 不再自带 `unzip`，构建前先检查并通过 Chocolatey 安装，Flutter SDK 可以正常解压。
