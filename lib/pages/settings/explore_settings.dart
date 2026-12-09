@@ -79,6 +79,10 @@ class _ExploreSettingsState extends State<ExploreSettings> {
             }()),
           },
         ).toSliver(),
+        _PopupWindowSetting(
+          title: "Multi-tag search synonyms".tl,
+          builder: () => const MultiTagSynonymsManager(),
+        ).toSliver(),
         SelectSetting(
           title: "Auto Language Filters".tl,
           settingKey: "autoAddLanguageFilter",

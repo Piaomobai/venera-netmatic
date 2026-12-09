@@ -144,10 +144,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Current search'), findsOneWidget);
       expect(find.text('连裤丝袜'), findsOneWidget);
-      expect(
-        find.text('Custom synonyms (applies to every search)'),
-        findsOneWidget,
-      );
+      expect(find.text('Manage custom synonyms'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
@@ -166,6 +163,60 @@ void main() {
       expect(find.text('Multi-tag Fuzzy Search'), findsOneWidget);
       expect(find.text('Matching'), findsOneWidget);
       expect(find.text('Queries per tag'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final size in sizes) {
+    testWidgets('synonym manager add/edit/delete at ${size.width.toInt()}px', (
+      tester,
+    ) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      appdata.settings['multiTagSearchSynonyms'] = '';
+      await tester.runAsync(() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            navigatorKey: App.rootNavigatorKey,
+            home: const Scaffold(body: MultiTagSynonymsManager()),
+          ),
+        );
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('No custom synonyms yet'), findsOneWidget);
+
+      Future<void> submit(String text) async {
+        await tester.enterText(find.byType(TextField).last, text);
+        await tester.runAsync(() async {
+          await tester.tap(find.text('Save'));
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        });
+        await tester.pumpAndSettle();
+      }
+
+      await tester.tap(find.text('Add'));
+      await tester.pumpAndSettle();
+      await submit('only-one');
+      expect(find.text('Enter at least two words'), findsOneWidget);
+      await submit('全彩, 彩漫, 彩页');
+      expect(find.text('全彩 = 彩漫 = 彩页'), findsOneWidget);
+      expect(MultiTagSearchSettings.customGroups, [
+        ['全彩', '彩漫', '彩页'],
+      ]);
+
+      await tester.tap(find.byIcon(Icons.edit_outlined));
+      await tester.pumpAndSettle();
+      await submit('女仆, maid');
+      expect(find.text('女仆 = maid'), findsOneWidget);
+
+      await tester.runAsync(() async {
+        await tester.tap(find.byIcon(Icons.delete_outline));
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('No custom synonyms yet'), findsOneWidget);
+      expect(appdata.settings['multiTagSearchSynonyms'], '');
       expect(tester.takeException(), isNull);
     });
   }

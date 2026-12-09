@@ -5,6 +5,7 @@ import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/res.dart';
+import 'package:venera_netmatic/pages/settings/settings_page.dart';
 import 'package:venera_netmatic/utils/multi_tag_search.dart';
 import 'package:venera_netmatic/utils/translations.dart';
 
@@ -26,6 +27,13 @@ abstract class MultiTagSearchSettings {
 
   static set customSynonyms(String value) =>
       _set('multiTagSearchSynonyms', value);
+
+  /// 自定义同义词组；以“每行一组、逗号分隔”的文本保存，与 Headless 共用。
+  static List<List<String>> get customGroups =>
+      parseCustomSynonyms(customSynonyms);
+
+  static set customGroups(List<List<String>> groups) =>
+      customSynonyms = groups.map((g) => g.join(', ')).join('\n');
 
   static void _set(String key, Object value) {
     appdata.settings[key] = value;
@@ -143,22 +151,18 @@ class _MultiTagSearchOptionsViewState extends State<MultiTagSearchOptionsView> {
   }
 }
 
-/// 同义词对话框：上半部分展示当前输入的扩展结果（随输入变化），
-/// 下半部分是全局的自定义同义词表（保存后对之后所有多标签搜索生效）。
+/// 同义词对话框：只展示当前输入的扩展结果（随输入变化）。
+/// 自定义同义词在“设置 → 发现 → 多标签搜索同义词”中以列表方式管理。
 Future<void> showMultiTagSynonymsDialog(BuildContext context, String text) {
-  var controller = TextEditingController(
-    text: MultiTagSearchSettings.customSynonyms,
-  );
   return showDialog(
     context: context,
     builder: (context) {
       return StatefulBuilder(
         builder: (context, setState) {
-          var expander = MultiTagQueryExpander.forApp(
-            enableFuzzy: MultiTagSearchSettings.fuzzy,
-            customSynonyms: controller.text,
+          var groups = MultiTagSearchSettings.expander().expandAll(
+            splitMultiTagInput(text),
           );
-          var groups = expander.expandAll(splitMultiTagInput(text));
+          var custom = MultiTagSearchSettings.customGroups.length;
           return ContentDialog(
             title: "Synonyms".tl,
             content: Column(
@@ -178,42 +182,179 @@ Future<void> showMultiTagSynonymsDialog(BuildContext context, String text) {
                 else
                   for (var g in groups) MultiTagGroupPreview(group: g),
                 const Divider(height: 24),
-                Text(
-                  "Custom synonyms (applies to every search)".tl,
-                  style: ts.s16.copyWith(fontWeight: FontWeight.w600),
-                ).paddingBottom(4),
-                Text(
-                  "Saved list, not tied to the current tags. One group per line; words in a group are treated as the same tag. Built-in groups such as 连裤袜 = 连裤丝袜 = pantyhose are always included."
-                      .tl,
-                  style: ts.s12.copyWith(color: context.colorScheme.outline),
-                ).paddingBottom(8),
-                TextField(
-                  controller: controller,
-                  minLines: 4,
-                  maxLines: 8,
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    border: const OutlineInputBorder(),
-                    hintText: "全彩, 彩漫, 彩页\n女仆, 女佣, maid",
-                    hintStyle: TextStyle(color: context.colorScheme.outline),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.edit_note),
+                  title: Text("Manage custom synonyms".tl),
+                  subtitle: Text(
+                    "@n custom groups · Settings > Explore".tlParams({
+                      'n': custom,
+                    }),
                   ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () async {
+                    await context.to(() => const SettingsPage(initialPage: 0));
+                    setState(() {});
+                  },
                 ),
               ],
             ).paddingHorizontal(16),
-            actions: [
-              FilledButton(
-                onPressed: () {
-                  MultiTagSearchSettings.customSynonyms = controller.text;
-                  context.pop();
-                },
-                child: Text("Save".tl),
-              ),
-            ],
           );
         },
       );
     },
-  ).then((_) => controller.dispose());
+  );
+}
+
+/// 自定义同义词管理（设置 → 发现）。每组可单独新增、修改和删除；
+/// 下方列出内置同义词供参考。数据保存在 `multiTagSearchSynonyms`，
+/// 与 Headless 共用。
+class MultiTagSynonymsManager extends StatefulWidget {
+  const MultiTagSynonymsManager({super.key});
+
+  @override
+  State<MultiTagSynonymsManager> createState() =>
+      _MultiTagSynonymsManagerState();
+}
+
+class _MultiTagSynonymsManagerState extends State<MultiTagSynonymsManager> {
+  bool showBuiltin = false;
+
+  @override
+  Widget build(BuildContext context) {
+    var groups = MultiTagSearchSettings.customGroups;
+    return PopUpWidgetScaffold(
+      title: "Multi-tag search synonyms".tl,
+      tailing: [
+        TextButton.icon(
+          icon: const Icon(Icons.add),
+          label: Text("Add".tl),
+          onPressed: () => edit(null),
+        ),
+      ],
+      body: ListView(
+        children: [
+          Text(
+            "Words in the same group are treated as the same tag in multi-tag search. Built-in groups are always applied."
+                .tl,
+            style: ts.s12.copyWith(color: context.colorScheme.outline),
+          ).paddingHorizontal(16).paddingVertical(8),
+          if (groups.isEmpty)
+            ListTile(
+              title: Text("No custom synonyms yet".tl),
+              subtitle: Text("Tap Add to create a group".tl),
+            ),
+          for (var (i, g) in groups.indexed)
+            ListTile(
+              title: Text(g.join(' = ')),
+              onTap: () => edit(i),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Tooltip(
+                    message: "Edit".tl,
+                    child: IconButton(
+                      icon: const Icon(Icons.edit_outlined),
+                      onPressed: () => edit(i),
+                    ),
+                  ),
+                  Tooltip(
+                    message: "Delete".tl,
+                    child: IconButton(
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: () {
+                        var list = MultiTagSearchSettings.customGroups;
+                        list.removeAt(i);
+                        MultiTagSearchSettings.customGroups = list;
+                        setState(() {});
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          const Divider(),
+          ListTile(
+            title: Text("Built-in synonyms".tl),
+            subtitle: Text(
+              "@n groups, read only".tlParams({
+                'n': kBuiltinSearchSynonyms.length,
+              }),
+            ),
+            trailing: Icon(showBuiltin ? Icons.expand_less : Icons.expand_more),
+            onTap: () => setState(() => showBuiltin = !showBuiltin),
+          ),
+          if (showBuiltin)
+            for (var g in kBuiltinSearchSynonyms)
+              ListTile(
+                dense: true,
+                title: Text(
+                  g.join(' = '),
+                  style: TextStyle(color: context.colorScheme.outline),
+                ),
+              ),
+        ],
+      ),
+    );
+  }
+
+  void edit(int? index) {
+    var groups = MultiTagSearchSettings.customGroups;
+    var controller = TextEditingController(
+      text: index == null ? '' : groups[index].join(', '),
+    );
+    String? error;
+    showDialog(
+      context: App.rootContext,
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return ContentDialog(
+              title: index == null ? "Add synonyms".tl : "Edit synonyms".tl,
+              content: TextField(
+                controller: controller,
+                autofocus: true,
+                decoration: InputDecoration(
+                  border: const OutlineInputBorder(),
+                  labelText: "Words, separated by commas".tl,
+                  hintText: "全彩, 彩漫, 彩页",
+                  errorText: error,
+                ),
+                onChanged: (_) {
+                  if (error != null) setDialogState(() => error = null);
+                },
+              ).paddingHorizontal(12),
+              actions: [
+                FilledButton(
+                  onPressed: () {
+                    var words = parseCustomSynonyms(
+                      controller.text,
+                    ).firstOrNull;
+                    if (words == null) {
+                      setDialogState(
+                        () => error = "Enter at least two words".tl,
+                      );
+                      return;
+                    }
+                    var list = MultiTagSearchSettings.customGroups;
+                    if (index == null) {
+                      list.add(words);
+                    } else {
+                      list[index] = words;
+                    }
+                    MultiTagSearchSettings.customGroups = list;
+                    setState(() {});
+                    context.pop();
+                  },
+                  child: Text("Save".tl),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
 }
 
 /// 一个标签及其扩展词的预览。

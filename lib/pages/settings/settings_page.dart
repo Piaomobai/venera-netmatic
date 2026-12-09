@@ -15,6 +15,7 @@ import 'package:venera_netmatic/foundation/local.dart';
 import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/foundation/nas/nas_connection.dart';
 import 'package:venera_netmatic/foundation/nas/nas_manager.dart';
+import 'package:venera_netmatic/pages/multi_tag_search_page.dart';
 import 'package:venera_netmatic/pages/nas_sync_progress.dart';
 import 'package:venera_netmatic/network/app_dio.dart';
 import 'package:venera_netmatic/utils/data.dart';

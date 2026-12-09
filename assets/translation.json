@@ -637,7 +637,19 @@
     "Saved list, not tied to the current tags. One group per line; words in a group are treated as the same tag. Built-in groups such as 连裤袜 = 连裤丝袜 = pantyhose are always included.": "这里是保存下来的同义词表，不会随当前搜索的标签变化。每行一组，同组内的词视为同一个标签。内置同义词（如 连裤袜 = 连裤丝袜 = pantyhose）始终生效。",
     "Search several tags across sources, expanding synonyms and Traditional/Simplified forms": "同时搜索多个标签，自动扩展同义词与繁简写法",
     "No results for several keywords": "多个关键词没有搜索结果",
-    "This source may not support searching several tags at once. Try Multi-tag Fuzzy Search, which searches one tag and filters the rest locally.": "这个漫画源可能不支持同时搜索多个标签。可以改用多标签模糊搜索：先搜索一个标签，其余标签在本地筛选。"
+    "This source may not support searching several tags at once. Try Multi-tag Fuzzy Search, which searches one tag and filters the rest locally.": "这个漫画源可能不支持同时搜索多个标签。可以改用多标签模糊搜索：先搜索一个标签，其余标签在本地筛选。",
+    "Manage custom synonyms": "管理自定义同义词",
+    "@n custom groups · Settings > Explore": "已有 @n 组自定义同义词 · 设置 > 发现",
+    "Multi-tag search synonyms": "多标签搜索同义词",
+    "Words in the same group are treated as the same tag in multi-tag search. Built-in groups are always applied.": "同一组内的词在多标签搜索中视为同一个标签。内置同义词始终生效。",
+    "No custom synonyms yet": "还没有自定义同义词",
+    "Tap Add to create a group": "点击“添加”新建一组",
+    "Built-in synonyms": "内置同义词",
+    "@n groups, read only": "共 @n 组，只读",
+    "Add synonyms": "添加同义词",
+    "Edit synonyms": "编辑同义词",
+    "Words, separated by commas": "同义词，用逗号分隔",
+    "Enter at least two words": "请至少输入两个词"
   },
   "zh_TW": {
     "Home": "首頁",
@@ -1277,6 +1289,18 @@
     "Saved list, not tied to the current tags. One group per line; words in a group are treated as the same tag. Built-in groups such as 连裤袜 = 连裤丝袜 = pantyhose are always included.": "這裡是儲存下來的同義詞表，不會隨目前搜尋的標籤改變。每行一組，同組內的詞視為同一個標籤。內建同義詞（如 連褲襪 = 連褲絲襪 = pantyhose）始終生效。",
     "Search several tags across sources, expanding synonyms and Traditional/Simplified forms": "同時搜尋多個標籤，自動擴展同義詞與繁簡寫法",
     "No results for several keywords": "多個關鍵詞沒有搜尋結果",
-    "This source may not support searching several tags at once. Try Multi-tag Fuzzy Search, which searches one tag and filters the rest locally.": "這個漫畫源可能不支援同時搜尋多個標籤。可以改用多標籤模糊搜尋：先搜尋一個標籤，其餘標籤在本機篩選。"
+    "This source may not support searching several tags at once. Try Multi-tag Fuzzy Search, which searches one tag and filters the rest locally.": "這個漫畫源可能不支援同時搜尋多個標籤。可以改用多標籤模糊搜尋：先搜尋一個標籤，其餘標籤在本機篩選。",
+    "Manage custom synonyms": "管理自訂同義詞",
+    "@n custom groups · Settings > Explore": "已有 @n 組自訂同義詞 · 設定 > 探索",
+    "Multi-tag search synonyms": "多標籤搜尋同義詞",
+    "Words in the same group are treated as the same tag in multi-tag search. Built-in groups are always applied.": "同一組內的詞在多標籤搜尋中視為同一個標籤。內建同義詞始終生效。",
+    "No custom synonyms yet": "還沒有自訂同義詞",
+    "Tap Add to create a group": "點擊「新增」建立一組",
+    "Built-in synonyms": "內建同義詞",
+    "@n groups, read only": "共 @n 組，唯讀",
+    "Add synonyms": "新增同義詞",
+    "Edit synonyms": "編輯同義詞",
+    "Words, separated by commas": "同義詞，用逗號分隔",
+    "Enter at least two words": "請至少輸入兩個詞"
   }
 }
