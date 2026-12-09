@@ -234,6 +234,14 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v6
+      # windows-2025 镜像的 Git Bash 不再自带 unzip，flutter-action 解压 SDK 时需要它。
+      - name: Ensure unzip is available
+        shell: pwsh
+        run: |
+          if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
+            choco install unzip -y --no-progress
+          }
+          unzip -v | Select-Object -First 1
       - uses: subosito/flutter-action@v2
         with:
           channel: stable

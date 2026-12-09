@@ -1,5 +1,9 @@
 # 更新记录
 
+## 2.3.2+14 — 2026-12-09
+
+- 修复 Windows 测试版构建失败：GitHub `windows-2025` 镜像的 Git Bash 不再自带 `unzip`，构建前先检查并通过 Chocolatey 安装，Flutter SDK 可以正常解压。
+
 ## 2.3.1+13 — 2026-12-09
 
 - 修复 Linux / Docker 下 Headless 模式启动后卡住、所有命令无响应的问题：2.1.3 起 Headless 不再显示窗口，导致 Flutter 引擎从未启动。现在会在不显示窗口的前提下显式 realize 视图以启动引擎，Docker `--self-test` 恢复正常。
