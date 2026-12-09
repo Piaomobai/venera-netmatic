@@ -9,6 +9,7 @@ import 'package:venera_netmatic/foundation/res.dart';
 import 'package:venera_netmatic/pages/multi_tag_search_page.dart';
 import 'package:venera_netmatic/pages/search_page.dart';
 import 'package:venera_netmatic/utils/opencc.dart';
+import 'package:venera_netmatic/utils/request_throttle.dart';
 import 'package:venera_netmatic/utils/tags_translation.dart';
 import 'package:venera_netmatic/utils/translations.dart';
 
@@ -69,6 +70,9 @@ void main() {
     App.dataPath = temp.path;
     // 测试中不启动桌面窗口与云同步，只验证页面布局和搜索逻辑。
     App.isHeadless = true;
+    // 测试中不等待请求间隔，失败重试也只等 1 毫秒。
+    appdata.settings['sourceRequestInterval'] = 0;
+    SourceRequestThrottle.instance.retryDelay = const Duration(milliseconds: 1);
     ComicSourceManager().add(
       _FakeSource(
         SearchPageData(null, (query, page, options) async {
@@ -110,7 +114,9 @@ void main() {
       });
       await tester.pumpAndSettle();
       expect(find.text('Comic 1'), findsOneWidget);
-      expect(find.text('Comic 2'), findsNothing);
+      // Comic 2 只符合“连裤袜”，列在部分符合中，并以黄色标记。
+      expect(find.text('Comic 2'), findsOneWidget);
+      expect(find.text('Partial match 1/2'), findsOneWidget);
       // 只有一个漫画源时直接显示分页结果，并显示扫描进度。
       expect(find.textContaining('matched'), findsWidgets);
       expect(appdata.searchHistory.first, '連褲襪 全彩');

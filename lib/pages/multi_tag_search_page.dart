@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:shimmer_animation/shimmer_animation.dart';
-import 'package:sliver_tools/sliver_tools.dart';
 import 'package:venera_netmatic/components/components.dart';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
@@ -10,6 +9,7 @@ import 'package:venera_netmatic/pages/settings/settings_page.dart';
 import 'package:venera_netmatic/pages/tag_filter.dart';
 import 'package:venera_netmatic/utils/filtered_pager.dart';
 import 'package:venera_netmatic/utils/multi_tag_search.dart';
+import 'package:venera_netmatic/utils/request_throttle.dart';
 import 'package:venera_netmatic/utils/translations.dart';
 
 /// 多标签模糊搜索的设置读写，搜索页、结果页与设置对话框共用。
@@ -54,6 +54,58 @@ abstract class MultiTagSearchSettings {
       for (var key in settings)
         if (key is String && all.contains(key)) key,
     ];
+  }
+
+  /// 多标签搜索从哪个标签开始在线搜索（自动 / 按输入顺序）。
+  static MultiTagStartStrategy get startStrategy =>
+      MultiTagStartStrategy.parse(appdata.settings['multiTagStartStrategy']) ==
+          MultiTagStartStrategy.input
+      ? MultiTagStartStrategy.input
+      : MultiTagStartStrategy.auto;
+
+  static set startStrategy(MultiTagStartStrategy value) =>
+      _set('multiTagStartStrategy', value.name);
+
+  /// 标签页、分类页追加筛选时从哪里开始（目前页面 / 自动 / 按输入顺序）。
+  static MultiTagStartStrategy get filterStartStrategy =>
+      MultiTagStartStrategy.parse(appdata.settings['tagFilterStartStrategy']);
+
+  static set filterStartStrategy(MultiTagStartStrategy value) =>
+      _set('tagFilterStartStrategy', value.name);
+
+  static const scanPageOptions = [20, 50, 100];
+
+  /// 每次最多扫描的来源页数。
+  static int get scanPages {
+    var v = (appdata.settings['tagFilterScanPages'] as num?)?.toInt() ?? 20;
+    return v.clamp(1, 500);
+  }
+
+  static set scanPages(int value) => _set('tagFilterScanPages', value);
+
+  static bool get showPartial =>
+      appdata.settings['tagFilterShowPartial'] != false;
+
+  static set showPartial(bool value) => _set('tagFilterShowPartial', value);
+
+  static const requestIntervalOptions = [0, 300, 800, 1500];
+
+  /// 批量扫描时同一漫画源的请求间隔（毫秒）。
+  static int get requestInterval {
+    var v = (appdata.settings['sourceRequestInterval'] as num?)?.toInt() ?? 300;
+    return v.clamp(0, 10000);
+  }
+
+  static set requestInterval(int value) {
+    _set('sourceRequestInterval', value);
+    applyThrottle();
+  }
+
+  /// 把请求间隔设置应用到批量扫描的请求节流器。
+  static void applyThrottle() {
+    SourceRequestThrottle.instance.interval = Duration(
+      milliseconds: requestInterval,
+    );
   }
 
   static MultiTagQueryExpander expander() => MultiTagQueryExpander.forApp(
@@ -138,6 +190,33 @@ class _MultiTagSearchOptionsViewState extends State<MultiTagSearchOptionsView> {
         ),
         ListTile(
           contentPadding: EdgeInsets.zero,
+          title: Text("Start from".tl),
+          subtitle: Text(
+            "Auto searches the rarest tag online first and filters the rest locally"
+                .tl,
+          ),
+        ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (var v in const [
+              MultiTagStartStrategy.auto,
+              MultiTagStartStrategy.input,
+            ])
+              OptionChip(
+                text: startStrategyLabel(v),
+                isSelected: MultiTagSearchSettings.startStrategy == v,
+                onTap: () {
+                  MultiTagSearchSettings.startStrategy = v;
+                  changed();
+                },
+              ),
+          ],
+        ),
+        ScanOptionsView(onChanged: changed),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
           title: Text("Synonyms".tl),
           subtitle: Text(
             "View how the current tags are expanded and edit your synonym list"
@@ -150,6 +229,163 @@ class _MultiTagSearchOptionsViewState extends State<MultiTagSearchOptionsView> {
           },
         ),
       ],
+    );
+  }
+}
+
+String startStrategyLabel(MultiTagStartStrategy v) => switch (v) {
+  MultiTagStartStrategy.current => "Current page".tl,
+  MultiTagStartStrategy.auto => "Auto (rarest tag)".tl,
+  MultiTagStartStrategy.input => "Input order".tl,
+};
+
+/// 批量扫描的保护选项：每次扫描页数与请求间隔，多标签搜索与标签筛选共用。
+class ScanOptionsView extends StatefulWidget {
+  const ScanOptionsView({super.key, this.onChanged});
+
+  final VoidCallback? onChanged;
+
+  @override
+  State<ScanOptionsView> createState() => _ScanOptionsViewState();
+}
+
+class _ScanOptionsViewState extends State<ScanOptionsView> {
+  void changed() {
+    setState(() {});
+    widget.onChanged?.call();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text("Pages per scan".tl),
+          subtitle: Text(
+            "Scanning pauses after this many source pages; tap Continue to scan more"
+                .tl,
+          ),
+        ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (var i in MultiTagSearchSettings.scanPageOptions)
+              OptionChip(
+                text: '$i',
+                isSelected: MultiTagSearchSettings.scanPages == i,
+                onTap: () {
+                  MultiTagSearchSettings.scanPages = i;
+                  changed();
+                },
+              ),
+          ],
+        ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text("Request interval".tl),
+          subtitle: Text(
+            "Wait between requests to the same source to avoid errors or bans"
+                .tl,
+          ),
+        ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (var ms in MultiTagSearchSettings.requestIntervalOptions)
+              OptionChip(
+                text: ms == 0 ? "None".tl : '${ms / 1000}s',
+                isSelected: MultiTagSearchSettings.requestInterval == ms,
+                onTap: () {
+                  MultiTagSearchSettings.requestInterval = ms;
+                  changed();
+                },
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// “设置 → 发现 → 多标签搜索与标签筛选”：起点、部分符合、扫描页数与请求间隔。
+class MultiTagScanSettingsView extends StatefulWidget {
+  const MultiTagScanSettingsView({super.key});
+
+  @override
+  State<MultiTagScanSettingsView> createState() =>
+      _MultiTagScanSettingsViewState();
+}
+
+class _MultiTagScanSettingsViewState extends State<MultiTagScanSettingsView> {
+  @override
+  Widget build(BuildContext context) {
+    return PopUpWidgetScaffold(
+      title: "Multi-tag search and tag filter".tl,
+      body: ListView(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        children: [
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text("Multi-tag search starts from".tl),
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (var v in const [
+                MultiTagStartStrategy.auto,
+                MultiTagStartStrategy.input,
+              ])
+                OptionChip(
+                  text: startStrategyLabel(v),
+                  isSelected: MultiTagSearchSettings.startStrategy == v,
+                  onTap: () =>
+                      setState(() => MultiTagSearchSettings.startStrategy = v),
+                ),
+            ],
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text("Tag filter starts from".tl),
+            subtitle: Text(
+              "Current page keeps the current sort; Auto starts from the rarest tag; Input order starts from the first added tag"
+                  .tl,
+            ),
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (var v in MultiTagStartStrategy.values)
+                OptionChip(
+                  text: startStrategyLabel(v),
+                  isSelected: MultiTagSearchSettings.filterStartStrategy == v,
+                  onTap: () => setState(
+                    () => MultiTagSearchSettings.filterStartStrategy = v,
+                  ),
+                ),
+            ],
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text("Show partial matches".tl),
+            subtitle: Text(
+              "When scanning stops, also list comics that match only some tags"
+                  .tl,
+            ),
+            value: MultiTagSearchSettings.showPartial,
+            onChanged: (v) =>
+                setState(() => MultiTagSearchSettings.showPartial = v),
+          ),
+          const ScanOptionsView(),
+          const SizedBox(height: 24),
+        ],
+      ),
     );
   }
 }
@@ -409,13 +645,15 @@ class MultiTagGroupPreview extends StatelessWidget {
 
 /// 单个漫画源的多标签搜索抓取：每次读取各候选查询的同一来源页，
 /// 合并、去重并在本地校验后交给 [FilteredPager] 按固定数量分页。
+/// 第一次读取前按 [strategy] 决定从哪个标签开始在线搜索。
 class MultiTagSourceFetcher {
   MultiTagSourceFetcher({
     required this.adapter,
     required this.groups,
     required this.normalize,
     required this.maxQueries,
-    this.decorate,
+    this.strategy = MultiTagStartStrategy.input,
+    this.onStart,
   });
 
   final MultiTagSourceAdapter adapter;
@@ -426,17 +664,31 @@ class MultiTagSourceFetcher {
 
   final int maxQueries;
 
-  final Comic Function(Comic comic)? decorate;
+  final MultiTagStartStrategy strategy;
+
+  /// 确定起点标签后调用，参数为起点标签的原词。
+  final void Function(String term)? onStart;
+
+  List<MultiTagTermGroup>? _ordered;
 
   MultiTagSearchRunner? _runner;
+
+  bool _cancelled = false;
 
   /// 最近一次抓取时该源的状态。
   MultiTagSourceStatus? lastStatus;
 
   Future<Res<FilteredFetchResult>> call(int sourcePage) async {
+    if (_ordered == null) {
+      _ordered = await orderGroupsForSource(adapter, groups, strategy);
+      var start = _ordered!.where((g) => !g.excluded).firstOrNull;
+      if (start != null) onStart?.call(start.input);
+    }
+    if (_cancelled) return const Res(null, errorMessage: 'Cancelled');
+    var ordered = _ordered!;
     var runner = MultiTagSearchRunner(
       sources: [adapter],
-      groups: groups,
+      groups: ordered,
       normalize: normalize,
       options: MultiTagSearchOptions(
         maxQueriesPerTerm: maxQueries,
@@ -454,16 +706,24 @@ class MultiTagSourceFetcher {
     return Res(
       FilteredFetchResult(
         items: [
-          for (var r in runner.results) decorate?.call(r.comic) ?? r.comic,
+          for (var r in runner.results)
+            reorderMatchedTags(r.comic, ordered, normalize),
         ],
         rawCount: status.rawResults,
         hasMore: status.rawResults > 0,
         unverified: status.unverifiedSkipped,
+        partial: [
+          for (var (c, n) in runner.partial.values)
+            (reorderMatchedTags(c, ordered, normalize), n),
+        ],
       ),
     );
   }
 
-  void cancel() => _runner?.cancel();
+  void cancel() {
+    _cancelled = true;
+    _runner?.cancel();
+  }
 }
 
 /// 多标签模糊搜索结果页。
@@ -525,20 +785,31 @@ class _MultiTagSearchResultPageState extends State<MultiTagSearchResultPage> {
       p.dispose();
     }
     pagers.clear();
+    MultiTagSearchSettings.applyThrottle();
     expander = MultiTagSearchSettings.expander();
     groups = expander.expandAll(splitMultiTagInput(text));
     for (var key in sources) {
       var source = ComicSource.find(key);
       if (source?.searchPageData == null) continue;
+      late FilteredPager pager;
       var fetcher = MultiTagSourceFetcher(
         adapter: MultiTagSourceAdapter.fromComicSource(source!),
         groups: groups,
         normalize: expander.normalize,
         maxQueries: MultiTagSearchSettings.maxQueries,
-        decorate: decorate,
+        strategy: MultiTagSearchSettings.startStrategy,
+        onStart: (term) {
+          if (groups.where((g) => !g.excluded).length > 1) {
+            pager.startTerm = term;
+          }
+        },
       );
-      pagers[key] = FilteredPager(fetch: fetcher.call, maxEmptyStreak: 5)
-        ..onCancel = fetcher.cancel;
+      pager = FilteredPager(
+        fetch: fetcher.call,
+        scanLimit: MultiTagSearchSettings.scanPages,
+        termCount: groups.where((g) => !g.excluded).length,
+      )..onCancel = fetcher.cancel;
+      pagers[key] = pager;
     }
     generation++;
   }
@@ -552,23 +823,6 @@ class _MultiTagSearchResultPageState extends State<MultiTagSearchResultPage> {
       text = value;
       reset();
     });
-  }
-
-  /// 把命中的标签排到最前面，确保卡片上能看到。
-  Comic decorate(Comic comic) {
-    var tags = comic.tags;
-    if (tags == null || tags.isEmpty) return comic;
-    var matched = matchedTagsOf(comic, groups, expander.normalize);
-    if (matched.isEmpty) return comic;
-    var ordered = [
-      ...tags.where(matched.contains),
-      ...tags.where((t) => !matched.contains(t)),
-    ];
-    return Comic.fromJson({
-      ...comic.toJson(),
-      'tags': ordered,
-      'stars': comic.stars,
-    }, comic.sourceKey);
   }
 
   bool highlight(Comic comic, String tag) {
@@ -611,21 +865,15 @@ class _MultiTagSearchResultPageState extends State<MultiTagSearchResultPage> {
     }
     if (pagers.length == 1) {
       var pager = pagers.values.first;
-      return MultiTagSourceResultList(
+      return FilteredComicList(
         key: ValueKey('multi-tag-$generation'),
         pager: pager,
         highlight: highlight,
         leading: [
           SliverSearchBar(controller: controller, action: buildAction()),
-          SliverToBoxAdapter(child: buildTitle()),
         ],
-        errorLeading: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AppSearchBar(controller: controller, action: buildAction()),
-            buildTitle(),
-          ],
-        ),
+        errorTop: AppSearchBar(controller: controller, action: buildAction()),
+        header: buildTitle(),
       );
     }
     return SmoothCustomScrollView(
@@ -643,8 +891,9 @@ class _MultiTagSearchResultPageState extends State<MultiTagSearchResultPage> {
               pager: pagers[key]!,
               onTap: () => context.to(
                 () => MultiTagSourceResultPage(
-                  title: source.name,
-                  subtitle: groupsText,
+                  text: text,
+                  sourceKey: key,
+                  sourceName: source.name,
                   pager: pagers[key]!,
                   highlight: highlight,
                 ),
@@ -676,6 +925,8 @@ class _MultiTagSearchResultPageState extends State<MultiTagSearchResultPage> {
             MultiTagSearchSettings.fuzzy,
             MultiTagSearchSettings.maxQueries,
             MultiTagSearchSettings.customSynonyms,
+            MultiTagSearchSettings.startStrategy,
+            MultiTagSearchSettings.scanPages,
           ].join('|');
           var before = signature();
           await showDialog(
@@ -728,14 +979,31 @@ class _MultiTagSourcePreviewState extends State<_MultiTagSourcePreview>
 
   bool loading = true;
 
+  late int resumeCount = widget.pager.resumeCount;
+
   @override
   void initState() {
     super.initState();
+    widget.pager.addListener(onPagerChanged);
     load();
   }
 
+  @override
+  void dispose() {
+    widget.pager.removeListener(onPagerChanged);
+    super.dispose();
+  }
+
+  /// 在完整结果页中继续扫描后，预览也重新读取第一页。
+  void onPagerChanged() {
+    if (widget.pager.resumeCount != resumeCount) {
+      resumeCount = widget.pager.resumeCount;
+      if (mounted) load();
+    }
+  }
+
   Future<void> load() async {
-    if (error != null) {
+    if (error != null || !loading) {
       setState(() {
         loading = true;
         error = null;
@@ -841,7 +1109,7 @@ class _MultiTagSourcePreviewState extends State<_MultiTagSourcePreview>
           ListTile(
             mouseCursor: SystemMouseCursors.click,
             title: Text(widget.name),
-            subtitle: FilterProgressText(pager: widget.pager),
+            subtitle: FilterProgressText(pager: widget.pager, onResume: load),
             trailing: const Icon(Icons.chevron_right),
           ),
           content,
@@ -854,82 +1122,61 @@ class _MultiTagSourcePreviewState extends State<_MultiTagSourcePreview>
   bool get wantKeepAlive => true;
 }
 
-/// 单个漫画源的多标签搜索分页结果，可嵌入结果页或作为独立页面。
-class MultiTagSourceResultList extends StatelessWidget {
-  const MultiTagSourceResultList({
-    super.key,
-    required this.pager,
-    required this.highlight,
-    this.leading = const [],
-    this.errorLeading,
-  });
-
-  final FilteredPager pager;
-
-  final bool Function(Comic comic, String tag) highlight;
-
-  final List<Widget> leading;
-
-  final Widget? errorLeading;
-
-  @override
-  Widget build(BuildContext context) {
-    var progress = FilterProgressText(
-      pager: pager,
-    ).paddingHorizontal(16).paddingVertical(4);
-    return ComicList(
-      errorLeading: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [?errorLeading, progress],
-      ),
-      leadingSliver: MultiSliver(
-        children: [
-          ...leading,
-          SliverToBoxAdapter(child: progress),
-        ],
-      ),
-      trailingSliver: SliverToBoxAdapter(child: FilterEmptyView(pager: pager)),
-      loadPage: pager.loadPage,
-      highlightTag: highlight,
-    );
-  }
-}
-
 /// 从聚合样式点进某个漫画源后的完整结果页，与预览共用同一个分页器。
-class MultiTagSourceResultPage extends StatelessWidget {
+/// 样式与单源搜索结果页一致：顶部搜索栏，修改关键词后只在这个漫画源中重新搜索。
+class MultiTagSourceResultPage extends StatefulWidget {
   const MultiTagSourceResultPage({
     super.key,
-    required this.title,
-    required this.subtitle,
+    required this.text,
+    required this.sourceKey,
+    required this.sourceName,
     required this.pager,
     required this.highlight,
   });
 
-  final String title;
+  final String text;
 
-  final String subtitle;
+  final String sourceKey;
+
+  final String sourceName;
 
   final FilteredPager pager;
 
   final bool Function(Comic comic, String tag) highlight;
 
   @override
+  State<MultiTagSourceResultPage> createState() =>
+      _MultiTagSourceResultPageState();
+}
+
+class _MultiTagSourceResultPageState extends State<MultiTagSourceResultPage> {
+  late final SearchBarController controller = SearchBarController(
+    currentText: widget.text,
+    onSearch: (value) {
+      value = value.trim();
+      if (value.isEmpty) return;
+      context.toReplacement(
+        () =>
+            MultiTagSearchResultPage(text: value, sources: [widget.sourceKey]),
+      );
+    },
+  );
+
+  @override
   Widget build(BuildContext context) {
-    var topPadding = context.padding.top + 56.0;
-    var header = Text(
-      "${"Multi-tag Fuzzy Search".tl} · $subtitle",
+    var title = Text(
+      "${"Multi-tag Fuzzy Search".tl} · ${widget.sourceName}",
       style: ts.s12.copyWith(color: context.colorScheme.outline),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
     ).paddingHorizontal(16).paddingTop(4);
     return Scaffold(
-      extendBodyBehindAppBar: true,
-      appBar: Appbar(title: Text(title)),
-      body: MultiTagSourceResultList(
-        pager: pager,
-        highlight: highlight,
-        leading: [SliverToBoxAdapter(child: header.paddingTop(topPadding))],
-        errorLeading: header.paddingTop(topPadding),
+      body: FilteredComicList(
+        pager: widget.pager,
+        highlight: widget.highlight,
+        leading: [SliverSearchBar(controller: controller)],
+        errorTop: AppSearchBar(controller: controller),
+        header: title,
       ),
     );
   }

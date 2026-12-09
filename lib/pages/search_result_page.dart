@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:sliver_tools/sliver_tools.dart';
 import 'package:venera_netmatic/components/components.dart';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
@@ -9,7 +8,6 @@ import 'package:venera_netmatic/foundation/res.dart';
 import 'package:venera_netmatic/pages/multi_tag_search_page.dart';
 import 'package:venera_netmatic/pages/search_page.dart';
 import 'package:venera_netmatic/pages/tag_filter.dart';
-import 'package:venera_netmatic/utils/filtered_pager.dart';
 import 'package:venera_netmatic/utils/multi_tag_search.dart';
 import 'package:venera_netmatic/utils/ext.dart';
 import 'package:venera_netmatic/utils/tags_translation.dart';
@@ -228,55 +226,38 @@ class _SearchResultPageState extends State<SearchResultPage> {
   Widget buildFiltered(ComicSource source) {
     var data = source.searchPageData!;
     var pager = tagFilter.pagerFor(
-      '$sourceKey\u0000$text\u0000$options',
-      fetch: (filter) => data.loadPage != null
-          ? filteredFetchFromPages(
-              (i) => data.loadPage!(text, i, options),
-              filter,
-            )
-          : filteredFetchFromCursor(
-              (c) => data.loadNext!(text, c, options),
-              filter,
-            ),
+      key: '$sourceKey\u0000$text\u0000$options',
+      sourceKey: sourceKey,
+      baseTerms: baseTerms,
+      loadPage: data.loadPage == null
+          ? null
+          : (i) => data.loadPage!(text, i, options),
+      loadNext: data.loadNext == null
+          ? null
+          : (c) => data.loadNext!(text, c, options),
     );
-    var bar = TagFilterBar(
-      filters: tagFilter.filters,
+    return FilteredComicList(
       pager: pager,
-      onEdit: openTagFilter,
-      onRemove: (tag) => setState(() => tagFilter.filters.remove(tag)),
-    );
-    return ComicList(
-      key: ValueKey(pager),
-      errorLeading: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          AppSearchBar(controller: controller, action: buildAction()),
-          bar,
-        ],
-      ),
-      leadingSliver: MultiSliver(
-        children: [
-          SliverSearchBar(
-            controller: controller,
-            onChanged: onChanged,
-            action: buildAction(),
-          ),
-          SliverToBoxAdapter(child: bar),
-        ],
-      ),
-      trailingSliver: SliverToBoxAdapter(
-        child: FilterEmptyView(
-          pager: pager,
-          fallback: multiTagFallback(
-            context,
-            sourceKey: sourceKey,
-            baseTerms: baseTerms,
-            filters: tagFilter.filters,
-          ),
+      leading: [
+        SliverSearchBar(
+          controller: controller,
+          onChanged: onChanged,
+          action: buildAction(),
         ),
+      ],
+      errorTop: AppSearchBar(controller: controller, action: buildAction()),
+      header: TagFilterBar(
+        filters: tagFilter.filters,
+        onEdit: openTagFilter,
+        onRemove: (tag) => setState(() => tagFilter.filters.remove(tag)),
       ),
-      loadPage: pager.loadPage,
-      highlightTag: tagFilter.highlight,
+      highlight: tagFilter.highlight,
+      fallback: multiTagFallback(
+        context,
+        sourceKey: sourceKey,
+        baseTerms: baseTerms,
+        filters: tagFilter.filters,
+      ),
     );
   }
 

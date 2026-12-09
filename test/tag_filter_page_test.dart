@@ -11,6 +11,7 @@ import 'package:venera_netmatic/pages/category_comics_page.dart';
 import 'package:venera_netmatic/pages/multi_tag_search_page.dart';
 import 'package:venera_netmatic/pages/search_result_page.dart';
 import 'package:venera_netmatic/utils/opencc.dart';
+import 'package:venera_netmatic/utils/request_throttle.dart';
 import 'package:venera_netmatic/utils/tags_translation.dart';
 import 'package:venera_netmatic/utils/translations.dart';
 
@@ -129,6 +130,9 @@ void main() {
     temp = await Directory.systemTemp.createTemp('tag-filter-');
     App.dataPath = temp.path;
     App.isHeadless = true;
+    // 测试中不等待请求间隔，失败重试也只等 1 毫秒。
+    appdata.settings['sourceRequestInterval'] = 0;
+    SourceRequestThrottle.instance.retryDelay = const Duration(milliseconds: 1);
     ComicSourceManager().add(a);
     ComicSourceManager().add(b);
     appdata.settings['comicListDisplayMode'] = 'paging';
@@ -244,9 +248,10 @@ void main() {
       // 点进某个漫画源查看分页结果。
       await tester.tap(find.text('SourceB'));
       await settle(tester);
-      expect(find.text('SourceB'), findsWidgets);
+      // 完整结果页与单源搜索结果页一样使用搜索栏。
+      expect(find.textContaining('SourceB'), findsWidgets);
+      expect(find.text('全彩 連褲絲襪'), findsWidgets);
       expect(find.text('Comic 0'), findsOneWidget);
-      expect(find.text('Comic 1'), findsNothing);
       expect(tester.takeException(), isNull);
       await dispose(tester);
     });
@@ -276,8 +281,9 @@ void main() {
     await tester.tap(find.text('Back').first);
     await settle(tester);
     expect(find.text('Page 1 / 2'), findsWidgets);
-    // 第一个 1 来自加筛选前的原始结果；返回上一页直接使用缓存，不再请求。
-    expect(a.requested, [1, 1, 2, 3, 4, 5, 6]);
+    // 依次为：加筛选前的原始结果、自动模式比较当前列表与“連褲絲襪”的结果量
+    // （各读第一页），之后按页扫描；返回上一页直接使用缓存，不再请求。
+    expect(a.requested, [1, 1, 1, 2, 3, 4, 5, 6]);
     await dispose(tester);
   });
 
@@ -375,7 +381,7 @@ void main() {
       await settle(tester);
     }
     expect(find.text('Comic 58'), findsOneWidget);
-    expect(a.requested, [1, 2, 3, 4, 5, 6]);
+    expect(a.requested, [1, 1, 2, 3, 4, 5, 6]);
     expect(
       find.textContaining('Scanned all 6 pages, 30 matched'),
       findsWidgets,
@@ -383,4 +389,124 @@ void main() {
     expect(tester.takeException(), isNull);
     await dispose(tester);
   });
+
+  testWidgets('removing a filter reuses pages already fetched', (tester) async {
+    appdata.settings['tagFilterStartStrategy'] = 'current';
+    addTearDown(() => appdata.settings['tagFilterStartStrategy'] = 'auto');
+    await pumpPage(tester, SearchResultPage(text: '全彩', sourceKey: a.key));
+    await addFilter(tester, '連褲絲襪 -ntr');
+    var before = a.requested.length;
+    await tester.tap(find.byTooltip('Remove').last);
+    await settle(tester);
+    expect(find.text('連褲絲襪'), findsWidgets);
+    expect(a.requested.length, before, reason: '修改筛选词后直接用已抓取的页重新筛选');
+    await dispose(tester);
+  });
+
+  testWidgets('scanning pauses at the limit and continues on demand', (
+    tester,
+  ) async {
+    appdata.settings['tagFilterStartStrategy'] = 'current';
+    appdata.settings['tagFilterScanPages'] = 2;
+    addTearDown(() {
+      appdata.settings['tagFilterStartStrategy'] = 'auto';
+      appdata.settings['tagFilterScanPages'] = 20;
+    });
+    a.pages = 10;
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpPage(tester, SearchResultPage(text: '全彩', sourceKey: a.key));
+    a.requested.clear();
+    await addFilter(tester, '連褲絲襪');
+    // 每次最多扫描 2 页：先显示已找到的 10 本，并提示暂停。
+    expect(a.requested, [1, 2]);
+    expect(find.text('Comic 0'), findsOneWidget);
+    expect(find.textContaining('Paused after scanning 2 pages'), findsWidgets);
+    expect(find.text('Continue scanning'), findsWidgets);
+    await tester.tap(find.text('Continue scanning').first);
+    await settle(tester);
+    expect(a.requested, [1, 2, 3, 4]);
+    // 第一页补满 20 本，暂停提示消失。
+    expect(find.textContaining('Paused after scanning'), findsNothing);
+    expect(find.textContaining('20 matched'), findsWidgets);
+    expect(tester.takeException(), isNull);
+    await dispose(tester);
+  });
+
+  testWidgets('input order starts the online search from the filter tag', (
+    tester,
+  ) async {
+    appdata.settings['tagFilterStartStrategy'] = 'input';
+    addTearDown(() => appdata.settings['tagFilterStartStrategy'] = 'auto');
+    await pumpPage(
+      tester,
+      CategoryComicsPage(category: '全彩', categoryKey: '${a.key}-category'),
+    );
+    await addFilter(tester, '連褲絲襪');
+    expect(find.textContaining('Searching from 連褲絲襪'), findsWidgets);
+    expect(find.text('Comic 0'), findsOneWidget);
+    expect(find.text('Comic 1'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await dispose(tester);
+  });
+
+  for (final size in sizes) {
+    testWidgets(
+      'filter dialog keeps Confirm in place at ${size.width.toInt()}px',
+      (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await pumpPage(tester, SearchResultPage(text: '全彩', sourceKey: a.key));
+        await tester.tap(find.byIcon(Icons.filter_alt_outlined).first);
+        await tester.pumpAndSettle();
+        var before = tester.getCenter(find.text('Confirm'));
+        await tester.enterText(find.byType(TextField).last, '連褲絲襪 處女 -全彩');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pumpAndSettle();
+        expect(tester.getCenter(find.text('Confirm')), before);
+        expect(find.text('Start from'), findsWidgets);
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.text('Confirm'));
+        await settle(tester);
+        await dispose(tester);
+      },
+    );
+
+    testWidgets('scan settings page at ${size.width.toInt()}px', (
+      tester,
+    ) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      addTearDown(() {
+        appdata.settings['tagFilterScanPages'] = 20;
+        appdata.settings['sourceRequestInterval'] = 0;
+      });
+      await pumpPage(tester, const MultiTagScanSettingsView());
+      // 设置写入使用真实文件 IO，需要在真实异步环境中点击。
+      Future<void> tapReal(String text) async {
+        await tester.scrollUntilVisible(find.text(text), 100);
+        await tester.drag(find.byType(Scrollable).first, const Offset(0, -80));
+        await tester.pumpAndSettle();
+        await tester.runAsync(() async {
+          await tester.tap(find.text(text));
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        });
+        await tester.pumpAndSettle();
+      }
+
+      await tapReal('50');
+      expect(appdata.settings['tagFilterScanPages'], 50);
+      await tapReal('0.8s');
+      expect(appdata.settings['sourceRequestInterval'], 800);
+      expect(
+        SourceRequestThrottle.instance.interval,
+        const Duration(milliseconds: 800),
+      );
+      expect(tester.takeException(), isNull);
+      await dispose(tester);
+    });
+  }
 }

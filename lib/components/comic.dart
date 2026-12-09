@@ -35,6 +35,7 @@ class ComicTile extends StatelessWidget {
     this.overlayBuilder,
     this.heroID,
     this.highlightTag,
+    this.badgeColor,
   });
 
   final Comic comic;
@@ -45,6 +46,9 @@ class ComicTile extends StatelessWidget {
   final bool enableLongPressed;
 
   final String? badge;
+
+  /// 标记的底色；为 null 时使用默认颜色。
+  final Color? badgeColor;
 
   final List<MenuEntry>? menuOptions;
 
@@ -263,6 +267,7 @@ class ComicTile extends StatelessWidget {
                     subtitle: comic.subtitle ?? '',
                     description: comic.description,
                     badge: badge ?? comic.language,
+                    badgeColor: badge == null ? null : badgeColor,
                     tags: comic.tags,
                     highlightTag: highlightTag,
                     maxLines: 2,
@@ -520,6 +525,7 @@ class _ComicDescription extends StatelessWidget {
     required this.description,
     required this.enableTranslate,
     this.badge,
+    this.badgeColor,
     this.maxLines = 2,
     this.tags,
     this.rating,
@@ -530,6 +536,7 @@ class _ComicDescription extends StatelessWidget {
   final String subtitle;
   final String description;
   final String? badge;
+  final Color? badgeColor;
   final List<String>? tags;
   final bool Function(String tag)? highlightTag;
   final int maxLines;
@@ -650,16 +657,20 @@ class _ComicDescription extends StatelessWidget {
               ),
             ),
             if (badge != null)
-              Container(
-                padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.tertiaryContainer,
-                  borderRadius: const BorderRadius.all(Radius.circular(8)),
-                ),
-                child: Center(
+              Flexible(
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
+                  decoration: BoxDecoration(
+                    color:
+                        badgeColor ??
+                        Theme.of(context).colorScheme.tertiaryContainer,
+                    borderRadius: const BorderRadius.all(Radius.circular(8)),
+                  ),
                   child: Text(
                     "${badge![0].toUpperCase()}${badge!.substring(1).toLowerCase()}",
                     style: const TextStyle(fontSize: 12),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
               ),
@@ -754,6 +765,7 @@ class SliverGridComics extends StatefulWidget {
     required this.comics,
     this.onLastItemBuild,
     this.badgeBuilder,
+    this.badgeColorBuilder,
     this.menuBuilder,
     this.onTap,
     this.onLongPressed,
@@ -771,6 +783,8 @@ class SliverGridComics extends StatefulWidget {
   final void Function()? onLastItemBuild;
 
   final String? Function(Comic)? badgeBuilder;
+
+  final Color? Function(Comic)? badgeColorBuilder;
 
   final List<MenuEntry> Function(Comic)? menuBuilder;
 
@@ -848,6 +862,7 @@ class _SliverGridComicsState extends State<SliverGridComics> {
       selection: widget.selections,
       onLastItemBuild: widget.onLastItemBuild,
       badgeBuilder: widget.badgeBuilder,
+      badgeColorBuilder: widget.badgeColorBuilder,
       menuBuilder: widget.menuBuilder,
       onTap: widget.onTap,
       onLongPressed: widget.onLongPressed,
@@ -863,6 +878,7 @@ class _SliverGridComics extends StatelessWidget {
     required this.heroIDs,
     this.onLastItemBuild,
     this.badgeBuilder,
+    this.badgeColorBuilder,
     this.menuBuilder,
     this.onTap,
     this.onLongPressed,
@@ -882,6 +898,8 @@ class _SliverGridComics extends StatelessWidget {
   final void Function()? onLastItemBuild;
 
   final String? Function(Comic)? badgeBuilder;
+
+  final Color? Function(Comic)? badgeColorBuilder;
 
   final List<MenuEntry> Function(Comic)? menuBuilder;
 
@@ -905,6 +923,7 @@ class _SliverGridComics extends StatelessWidget {
         var comic = ComicTile(
           comic: comics[index],
           badge: badge,
+          badgeColor: badgeColorBuilder?.call(comics[index]),
           menuOptions: menuBuilder?.call(comics[index]),
           onTap: onTap != null
               ? () => onTap!(comics[index], heroIDs[index])
@@ -982,11 +1001,19 @@ class ComicList extends StatefulWidget {
     this.enablePageStorage = false,
     this.badgeBuilder,
     this.highlightTag,
+    this.initialPage = 1,
+    this.loadingWidget,
   });
 
   final String? Function(Comic)? badgeBuilder;
 
   final bool Function(Comic comic, String tag)? highlightTag;
+
+  /// 分页模式下首次显示的页码。
+  final int initialPage;
+
+  /// 读取中显示的内容，替代默认的转圈；可用于先显示已找到的结果。
+  final Widget? loadingWidget;
 
   final Future<Res<List<Comic>>> Function(int page)? loadPage;
 
@@ -1015,7 +1042,7 @@ class ComicListState extends State<ComicList> {
 
   final Map<int, List<Comic>> _data = {};
 
-  int _page = 1;
+  late int _page = widget.initialPage < 1 ? 1 : widget.initialPage;
 
   String? _error;
 
@@ -1286,7 +1313,11 @@ class ComicListState extends State<ComicList> {
       return Column(
         children: [
           if (widget.errorLeading != null) widget.errorLeading!,
-          const Expanded(child: Center(child: CircularProgressIndicator())),
+          Expanded(
+            child:
+                widget.loadingWidget ??
+                const Center(child: CircularProgressIndicator()),
+          ),
         ],
       );
     }
@@ -1334,7 +1365,11 @@ class ComicListState extends State<ComicList> {
       return Column(
         children: [
           if (widget.errorLeading != null) widget.errorLeading!,
-          const Expanded(child: Center(child: CircularProgressIndicator())),
+          Expanded(
+            child:
+                widget.loadingWidget ??
+                const Center(child: CircularProgressIndicator()),
+          ),
         ],
       );
     }

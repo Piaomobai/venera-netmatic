@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/res.dart';
 import 'package:venera_netmatic/utils/multi_tag_search.dart';
+import 'package:venera_netmatic/utils/request_throttle.dart';
 
 const _t2s = {'連': '连', '褲': '裤', '襪': '袜', '絲': '丝', '彩': '彩'};
 
@@ -225,5 +226,161 @@ void main() {
     var groups = _expander().expandAll(['連褲襪', '-ntr']);
     var comic = _comic('1', tags: ['連褲絲襪', 'NTR', '其他']);
     expect(matchedTagsOf(comic, groups, _expander().normalize), {'連褲絲襪'});
+  });
+
+  group('local verification', () {
+    test('ignores the description when the comic has tags', () {
+      var g = _expander().expand('全彩');
+      var described = Comic(
+        't',
+        '',
+        '1',
+        null,
+        ['黑白'],
+        '本作为全彩',
+        'src',
+        null,
+        null,
+      );
+      expect(comicMatchesGroup(described, g, _expander().normalize), isFalse);
+      var untagged = Comic(
+        't',
+        '',
+        '2',
+        null,
+        null,
+        '本作为全彩',
+        'src',
+        null,
+        null,
+      );
+      expect(comicMatchesGroup(untagged, g, _expander().normalize), isTrue);
+    });
+
+    test('excluding AI art also excludes AI generated titles', () {
+      var e = _expander();
+      var g = e.expand('-AI作画');
+      var titled = _comic('1', title: '[AI生成] 标题', tags: ['全彩']);
+      expect(comicMatchesGroup(titled, g, e.normalize), isTrue);
+      // 不会因为单独的 ai 字母误伤 maid 之类的标签。
+      var maid = _comic('2', tags: ['maid']);
+      expect(comicMatchesGroup(maid, g, e.normalize), isFalse);
+    });
+
+    test('the primary tag is verified and misses become partial', () async {
+      var e = _expander();
+      var runner = MultiTagSearchRunner(
+        sources: [
+          MultiTagSourceAdapter(
+            key: 's',
+            name: 's',
+            search: (keyword, page) async => Res([
+              _comic('1', tags: ['全彩', '连裤袜']),
+              // 只因简介提到“全彩”而被来源返回。
+              Comic('t', '', '2', null, ['黑白', '连裤袜'], '全彩', 's', null, null),
+              _comic('3'),
+            ]),
+          ),
+        ],
+        groups: e.expandAll(['全彩', '連褲襪']),
+        normalize: e.normalize,
+        options: const MultiTagSearchOptions(maxQueriesPerTerm: 1),
+      );
+      await runner.run();
+      // 3 没有标签，来自组合查询，按原规则保留。
+      expect(runner.results.map((r) => r.comic.id), ['1', '3']);
+      expect(runner.partial.values.map((p) => (p.$1.id, p.$2)), [('2', 1)]);
+    });
+
+    test('reorders matched tags first and removes duplicates', () {
+      var e = _expander();
+      var comic = _comic('1', tags: ['其他', '全彩', '連褲絲襪', '全彩']);
+      var r = reorderMatchedTags(comic, e.expandAll(['全彩']), e.normalize);
+      expect(r.tags, ['全彩', '其他', '連褲絲襪']);
+    });
+  });
+
+  group('start strategy', () {
+    test('pickRarest ignores unknown and empty sizes', () {
+      expect(pickRarest([100, 2, null, 0]), 1);
+      expect(pickRarest([null, 0]), isNull);
+    });
+
+    test('auto moves the rarest tag to the front', () async {
+      var e = _expander();
+      var groups = e.expandAll(['全彩', '連褲襪', '-ntr']);
+      var probed = <String>[];
+      var source = MultiTagSourceAdapter(
+        key: 's',
+        name: 's',
+        search: (keyword, page) async {
+          probed.add(keyword);
+          return Res([_comic('1')], subData: keyword == '全彩' ? 500 : 3);
+        },
+      );
+      var ordered = await orderGroupsForSource(
+        source,
+        groups,
+        MultiTagStartStrategy.auto,
+      );
+      expect(ordered.map((g) => g.input), ['連褲襪', '全彩', 'ntr']);
+      expect(probed, ['全彩', '連褲襪']);
+      var input = await orderGroupsForSource(
+        source,
+        groups,
+        MultiTagStartStrategy.input,
+      );
+      expect(input.first.input, '全彩');
+    });
+  });
+
+  group('SourceRequestThrottle', () {
+    test('spaces requests to the same source and retries errors', () async {
+      var throttle = SourceRequestThrottle.instance;
+      var oldInterval = throttle.interval;
+      var oldDelay = throttle.retryDelay;
+      addTearDown(() {
+        throttle.interval = oldInterval;
+        throttle.retryDelay = oldDelay;
+      });
+      throttle.interval = const Duration(milliseconds: 40);
+      throttle.retryDelay = const Duration(milliseconds: 1);
+      var starts = <DateTime>[];
+      Future<Res<int>> req() async {
+        starts.add(DateTime.now());
+        return const Res(1);
+      }
+
+      await Future.wait([
+        throttle.run('t', req),
+        throttle.run('t', req),
+        throttle.run('t', req),
+      ]);
+      for (var i = 1; i < starts.length; i++) {
+        expect(
+          starts[i].difference(starts[i - 1]).inMilliseconds,
+          greaterThanOrEqualTo(35),
+        );
+      }
+
+      throttle.interval = Duration.zero;
+      var calls = 0;
+      var res = await throttle.run('u', () async {
+        calls++;
+        return calls < 3
+            ? const Res<int>(null, errorMessage: '429')
+            : const Res(7);
+      });
+      expect(res.data, 7);
+      expect(calls, 3);
+
+      calls = 0;
+      res = await throttle.run('v', () async {
+        calls++;
+        return const Res<int>(null, errorMessage: 'CloudflareException');
+      });
+      expect(res.error, isTrue);
+      expect(calls, 1, reason: 'Cloudflare 验证需要用户操作，不重试');
+    });
   });
 }

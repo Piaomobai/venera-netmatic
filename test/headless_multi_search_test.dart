@@ -7,7 +7,9 @@ import 'package:venera_netmatic/foundation/res.dart';
 import 'package:venera_netmatic/headless/cli.dart';
 import 'package:venera_netmatic/headless/commands.dart';
 import 'package:venera_netmatic/headless/jobs.dart';
+import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/utils/opencc.dart';
+import 'package:venera_netmatic/utils/request_throttle.dart';
 import 'package:venera_netmatic/utils/tags_translation.dart';
 
 class _MultiSource implements ComicSource {
@@ -58,6 +60,9 @@ void main() {
   });
 
   setUp(() async {
+    // 测试中不等待请求间隔，失败重试也只等 1 毫秒。
+    appdata.settings['sourceRequestInterval'] = 0;
+    SourceRequestThrottle.instance.retryDelay = const Duration(milliseconds: 1);
     temp = await Directory.systemTemp.createTemp('headless-multi-');
     Log.isMuted = true;
     queries.clear();
@@ -128,6 +133,8 @@ void main() {
       '["multi-a","multi-b"]',
       '--max-queries',
       '3',
+      '--start',
+      'input',
     ]);
     expect(result.status, 'success', reason: result.message);
     final data = result.data as Map<String, dynamic>;
@@ -197,5 +204,49 @@ void main() {
     final bad = await run(['search', 'multi-a', 'x', '--filter', 'abc']);
     expect(bad.status, isNot('success'));
     expect(bad.message, contains('--filter'));
+  });
+
+  test('multi-search --start auto begins with the rarest tag', () async {
+    ComicSourceManager().add(
+      _MultiSource(
+        'multi-c',
+        SearchPageData(null, (query, page, options) async {
+          queries.add(query);
+          // “全彩”有 100 页结果，“连裤袜”只有 2 页。
+          final rare = query.contains('裤') || query.contains('褲');
+          if (query.contains(' ')) return const Res([]);
+          return Res([
+            _comic('1', 'multi-c', ['連褲絲襪', '全彩']),
+            _comic('2', 'multi-c', ['全彩']),
+          ], subData: rare ? 2 : 100);
+        }, null),
+      ),
+    );
+    addTearDown(() => ComicSourceManager().remove('multi-c'));
+    final result = await run([
+      'multi-search',
+      '全彩',
+      '連褲襪',
+      '--sources',
+      '["multi-c"]',
+      '--max-queries',
+      '1',
+      '--start',
+      'auto',
+      '--partial',
+    ]);
+    expect(result.status, 'success', reason: result.message);
+    final data = result.data as Map<String, dynamic>;
+    expect(data['options']['start'], 'auto');
+    final source = (data['sources'] as List).single;
+    expect(source['startTag'], '連褲襪');
+    expect((data['items'] as List).map((e) => e['id']), ['1']);
+    // 2 只有“全彩”，作为部分符合列出。
+    final partial = data['partial'] as List;
+    expect(partial.single['id'], '2');
+    expect(partial.single['matchedTags'], 1);
+
+    final bad = await run(['multi-search', '全彩', '--start', 'x']);
+    expect(bad.code, 'invalid_arguments');
   });
 }

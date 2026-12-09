@@ -60,6 +60,7 @@ class CliRequest {
     'credentials-stdin',
     'replace',
     'no-fuzzy',
+    'partial',
   };
   // command -> (minimum positional arguments, maximum, accepted options).
   static const specs = <String, (int, int, Set<String>)>{
@@ -87,6 +88,9 @@ class CliRequest {
         'synonyms',
         'offset',
         'limit',
+        'start',
+        'partial',
+        'request-interval',
       },
     ),
     'ranking options': (1, 1, {}),

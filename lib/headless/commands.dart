@@ -20,6 +20,7 @@ import 'package:venera_netmatic/pages/comic_source_page.dart';
 import 'package:venera_netmatic/utils/data_sync.dart';
 import 'package:venera_netmatic/utils/filtered_pager.dart';
 import 'package:venera_netmatic/utils/multi_tag_search.dart';
+import 'package:venera_netmatic/utils/request_throttle.dart';
 import 'cli.dart';
 import 'download_queue.dart';
 import 'download_session.dart';
@@ -325,6 +326,10 @@ class HeadlessCommands {
         'matched': result.items.length,
         'unverified': result.unverified,
         'untagged': result.untagged,
+        'partial': [
+          for (final (comic, n) in result.partial)
+            {...comic.toJson(), 'matchedTags': n},
+        ],
       },
     };
   }
@@ -470,30 +475,92 @@ class HeadlessCommands {
       min: 1,
       max: 3,
     );
-    final runner = MultiTagSearchRunner(
-      sources: sources,
-      groups: groups,
-      normalize: expander.normalize,
-      options: MultiTagSearchOptions(
-        maxQueriesPerTerm: maxQueries,
-        pagesPerQuery: pages,
-        requestTimeout: const Duration(seconds: 60),
+    final startOption =
+        request.options['start'] ??
+        appdata.settings['multiTagStartStrategy'] ??
+        'auto';
+    if (!['auto', 'input'].contains(startOption)) {
+      throw const CliException(
+        'invalid_arguments',
+        '--start must be auto or input.',
+        exitCode: 2,
+      );
+    }
+    final start = MultiTagStartStrategy.parse(startOption);
+    SourceRequestThrottle.instance.interval = Duration(
+      milliseconds: request.integer(
+        'request-interval',
+        ((appdata.settings['sourceRequestInterval'] as num?) ?? 300).toInt(),
+        min: 0,
+        max: 10000,
       ),
     );
+    final searchOptions = MultiTagSearchOptions(
+      maxQueriesPerTerm: maxQueries,
+      pagesPerQuery: pages,
+      requestTimeout: const Duration(seconds: 60),
+    );
+    // 自动模式下每个源各自估算结果量，从最少见的标签开始搜索。
+    final runners = <MultiTagSearchRunner>[];
+    final startTerms = <String, String>{};
+    Future<void> runAll() async {
+      if (start == MultiTagStartStrategy.auto &&
+          groups.where((g) => !g.excluded).length > 1) {
+        await Future.wait(
+          sources.map((source) async {
+            final ordered = await orderGroupsForSource(
+              source,
+              groups,
+              start,
+              options: searchOptions,
+            );
+            startTerms[source.key] = ordered
+                .firstWhere((g) => !g.excluded)
+                .input;
+            final runner = MultiTagSearchRunner(
+              sources: [source],
+              groups: ordered,
+              normalize: expander.normalize,
+              options: searchOptions,
+            );
+            runners.add(runner);
+            await runner.run();
+          }),
+        );
+      } else {
+        final runner = MultiTagSearchRunner(
+          sources: sources,
+          groups: groups,
+          normalize: expander.normalize,
+          options: searchOptions,
+        );
+        runners.add(runner);
+        await runner.run();
+      }
+    }
+
     try {
       await control.wait(
-        runner.run(),
+        runAll(),
         timeout: Duration(
           seconds: request.integer('timeout', 300, min: 1, max: 86400),
         ),
       );
     } catch (_) {
-      runner.cancel();
+      for (final r in runners) {
+        r.cancel();
+      }
       rethrow;
     }
 
-    final statuses = runner.statuses.values.toList();
-    final results = runner.results;
+    final statuses = [
+      for (final key in keys)
+        for (final r in runners)
+          if (r.statuses[key] != null) r.statuses[key]!,
+    ];
+    final results = [for (final r in runners) ...r.results];
+    final partial = [for (final r in runners) ...r.partial.values]
+      ..sort((a, b) => b.$2.compareTo(a.$2));
     if (results.isEmpty &&
         statuses.every((s) => s.state == MultiTagSourceState.error)) {
       // 所有源均失败时沿用单源搜索的错误分类（登录、网络等）。
@@ -526,11 +593,14 @@ class HeadlessCommands {
         'maxQueries': maxQueries,
         'pages': pages,
         'fuzzy': fuzzy,
+        'start': start.name,
       },
       'sources': [
         for (final s in statuses)
           {
             'sourceKey': s.source.key,
+            if (startTerms[s.source.key] != null)
+              'startTag': startTerms[s.source.key],
             'state': s.state.name,
             'requests': s.totalRequests,
             'finishedRequests': s.finishedRequests,
@@ -548,6 +618,11 @@ class HeadlessCommands {
           {...r.comic.toJson(), 'hits': r.hits, 'fromCombined': r.fromCombined},
       ],
       'nextOffset': offset + limit < results.length ? offset + limit : null,
+      if (request.options.containsKey('partial'))
+        'partial': [
+          for (final (comic, n) in partial.take(limit))
+            {...comic.toJson(), 'matchedTags': n},
+        ],
     });
   }
 

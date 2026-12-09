@@ -3,6 +3,9 @@
 /// 来源只知道自己有几页，不知道筛选后还剩多少本，因此采用“边看边抓”：
 /// 读取第 N 页时，从来源按顺序抓取，直到筛选结果足够填满第 N 页或来源到底。
 /// 来源到底前总页数未知（[ComicList] 显示为 “?”），到底后返回确定的总页数。
+///
+/// 为避免一次请求过多，每次读取最多扫描 [FilteredPager.scanLimit] 个来源页，
+/// 仍不够时暂停（[FilteredPager.paused]），由用户选择“继续扫描”。
 library;
 
 import 'dart:async';
@@ -20,6 +23,7 @@ class FilteredFetchResult {
     required this.hasMore,
     this.unverified = 0,
     this.untagged = 0,
+    this.partial = const [],
   });
 
   /// 筛选后保留的漫画。
@@ -36,37 +40,67 @@ class FilteredFetchResult {
 
   /// 没有任何标签信息的漫画数量。
   final int untagged;
+
+  /// 未全部符合、但命中部分正向标签的漫画及命中数。
+  final List<(Comic, int)> partial;
 }
 
 typedef FilteredFetch =
     Future<Res<FilteredFetchResult>> Function(int sourcePage);
 
+/// 暂停扫描的原因。
+enum FilterPauseReason {
+  /// 达到单次扫描页数上限。
+  scanLimit,
+
+  /// 用户手动停止。
+  user,
+
+  /// 漫画源连续出错（已重试），稍后再继续。
+  error,
+}
+
 class FilteredPager extends ChangeNotifier {
   FilteredPager({
     required this.fetch,
     this.pageSize = 20,
-    this.maxEmptyStreak = 20,
+    this.scanLimit = 20,
+    this.maxPartial = 200,
+    this.termCount = 0,
   });
+
+  /// 正向标签数量，用于显示“部分符合 n/总数”。
+  final int termCount;
+
+  /// 实际在线搜索的起点标签；为 null 表示沿用当前列表。
+  String? startTerm;
 
   final FilteredFetch fetch;
 
   final int pageSize;
 
-  /// 连续这么多个来源页都没有符合的结果时停止抓取，视为到底，避免无限请求。
-  final int maxEmptyStreak;
+  /// 每次读取最多扫描的来源页数，超过后暂停。
+  final int scanLimit;
+
+  /// 最多保留的“部分符合”结果数量。
+  final int maxPartial;
 
   final List<Comic> _buffer = [];
 
   final Set<String> _seen = {};
 
-  int _nextSourcePage = 1;
+  final Map<String, (Comic, int)> _partial = {};
 
-  int _emptyStreak = 0;
+  int _nextSourcePage = 1;
 
   bool exhausted = false;
 
-  /// 是否因为连续空页而提前停止。
-  bool stoppedEarly = false;
+  /// 暂停中：不再自动抓取，需调用 [resume]。
+  FilterPauseReason? pauseReason;
+
+  bool get paused => pauseReason != null;
+
+  bool _stopRequested = false;
 
   bool cancelled = false;
 
@@ -76,23 +110,26 @@ class FilteredPager extends ChangeNotifier {
   /// 取消时额外执行的操作，例如中止正在进行的请求。
   void Function()? onCancel;
 
-  void cancel() {
-    if (cancelled) return;
-    cancelled = true;
-    onCancel?.call();
-  }
-
-  /// 正在从来源抓取。
-  bool loading = false;
-
-  /// 最近一次抓取失败的错误信息。
-  String? lastError;
-
   int scannedPages = 0;
 
   int rawTotal = 0;
 
   int unverified = 0;
+
+  /// 正在从来源抓取。
+  bool loading = false;
+
+  /// 正在读取的页（从 1 开始）。
+  int? loadingPage;
+
+  /// 最近一次请求读取的页。
+  int lastRequestedPage = 1;
+
+  /// 每次 [resume] 递增，界面据此重建列表。
+  int resumeCount = 0;
+
+  /// 最近一次抓取失败的错误信息。
+  String? lastError;
 
   /// 当前已筛选出的数量。
   int get matched => _buffer.length;
@@ -100,6 +137,53 @@ class FilteredPager extends ChangeNotifier {
   /// 来源到底后才确定的总页数。
   int? get totalPages =>
       exhausted ? math.max(1, (_buffer.length / pageSize).ceil()) : null;
+
+  /// 部分符合的结果，按命中数从多到少排列。
+  List<(Comic, int)> get partialResults {
+    var list = _partial.values.toList();
+    var order = {for (var (i, k) in _partial.keys.indexed) k: i};
+    list.sort((a, b) {
+      var c = b.$2.compareTo(a.$2);
+      if (c != 0) return c;
+      return order[_key(a.$1)]!.compareTo(order[_key(b.$1)]!);
+    });
+    return list;
+  }
+
+  /// 第 [page] 页目前已找到的漫画，读取中也可先显示。
+  List<Comic> itemsForPage(int page) {
+    var start = math.min((page - 1) * pageSize, _buffer.length);
+    var end = math.min(start + pageSize, _buffer.length);
+    return _buffer.sublist(start, end);
+  }
+
+  static String _key(Comic c) => '${c.sourceKey}\u0000${c.id}';
+
+  /// 停止当前扫描；已找到的结果保留，可再 [resume]。
+  void stop() {
+    if (loading) {
+      _stopRequested = true;
+    } else if (!exhausted) {
+      pauseReason = FilterPauseReason.user;
+    }
+    _notify();
+  }
+
+  /// 从暂停处继续扫描。
+  void resume() {
+    if (!paused) return;
+    pauseReason = null;
+    _stopRequested = false;
+    lastError = null;
+    resumeCount++;
+    _notify();
+  }
+
+  void cancel() {
+    if (cancelled) return;
+    cancelled = true;
+    onCancel?.call();
+  }
 
   Future<void> _lock = Future.value();
 
@@ -118,8 +202,20 @@ class FilteredPager extends ChangeNotifier {
 
   Future<Res<List<Comic>>> _load(int page) async {
     if (page < 1) page = 1;
+    lastRequestedPage = page;
     var need = page * pageSize;
-    while (_buffer.length < need && !exhausted && !cancelled) {
+    var round = 0;
+    loadingPage = page;
+    while (_buffer.length < need && !exhausted && !cancelled && !paused) {
+      if (_stopRequested) {
+        _stopRequested = false;
+        pauseReason = FilterPauseReason.user;
+        break;
+      }
+      if (round >= scanLimit) {
+        pauseReason = FilterPauseReason.scanLimit;
+        break;
+      }
       loading = true;
       lastError = null;
       _notify();
@@ -132,47 +228,54 @@ class FilteredPager extends ChangeNotifier {
       loading = false;
       if (cancelled) break;
       if (res.error) {
-        // 已有部分结果时也返回错误，保留进度，重试时从同一来源页继续。
         lastError = res.errorMessage ?? 'Unknown error';
+        if (_buffer.length > (page - 1) * pageSize) {
+          // 这一页已有部分结果：先显示，暂停并提示稍后继续。
+          pauseReason = FilterPauseReason.error;
+          break;
+        }
+        loadingPage = null;
         _notify();
         return Res(null, errorMessage: lastError);
       }
+      round++;
       var data = res.data;
       _nextSourcePage++;
       scannedPages++;
       rawTotal += data.rawCount;
       unverified += data.unverified;
-      var added = 0;
       for (var comic in data.items) {
-        if (_seen.add('${comic.sourceKey}\u0000${comic.id}')) {
+        var key = _key(comic);
+        if (_seen.add(key)) {
           _buffer.add(comic);
-          added++;
+          _partial.remove(key);
         }
       }
-      _emptyStreak = added == 0 ? _emptyStreak + 1 : 0;
+      for (var (comic, n) in data.partial) {
+        var key = _key(comic);
+        if (_seen.contains(key) || _partial.length >= maxPartial) continue;
+        var old = _partial[key];
+        if (old == null || old.$2 < n) _partial[key] = (comic, n);
+      }
       if (!data.hasMore || data.rawCount == 0) {
         exhausted = true;
       } else if (scannedPages == 1 &&
           data.rawCount > 0 &&
           data.untagged >= data.rawCount &&
-          added == 0) {
+          data.items.isEmpty) {
         // 第一页全部没有标签信息，说明该来源的列表不提供标签，继续抓取没有意义。
         exhausted = true;
-        stoppedEarly = true;
         noTagInfo = true;
-      } else if (_emptyStreak >= maxEmptyStreak) {
-        exhausted = true;
-        stoppedEarly = true;
       }
       _notify();
     }
     loading = false;
+    loadingPage = null;
+    _notify();
     if (cancelled && !exhausted && _buffer.length < need) {
       return const Res(null, errorMessage: 'Cancelled');
     }
-    var start = math.min((page - 1) * pageSize, _buffer.length);
-    var end = math.min(start + pageSize, _buffer.length);
-    return Res(_buffer.sublist(start, end), subData: totalPages);
+    return Res(itemsForPage(page), subData: totalPages);
   }
 
   bool _disposed = false;
@@ -200,6 +303,8 @@ class LocalTagFilter {
 
   bool get isEmpty => groups.isEmpty;
 
+  int get positiveCount => groups.where((g) => !g.excluded).length;
+
   /// 返回 true 保留，false 移除，null 表示信息不足无法判断。
   bool? test(Comic comic) {
     for (var g in groups.where((g) => g.excluded)) {
@@ -212,18 +317,26 @@ class LocalTagFilter {
     return true;
   }
 
-  /// 对来源的一页结果做筛选。
+  bool _excluded(Comic comic) => groups.any(
+    (g) => g.excluded && comicMatchesGroup(comic, g, normalize) == true,
+  );
+
+  /// 对来源的一页结果做筛选；保留的漫画把命中的标签排到最前面。
   FilteredFetchResult apply(List<Comic> comics, {required bool hasMore}) {
     var items = <Comic>[];
+    var partial = <(Comic, int)>[];
     var unverified = 0;
     var untagged = 0;
     for (var c in comics) {
       if (c.tags == null || c.tags!.isEmpty) untagged++;
       var r = test(c);
       if (r == true) {
-        items.add(c);
+        items.add(reorderMatchedTags(c, groups, normalize));
       } else if (r == null) {
         unverified++;
+      } else if (!_excluded(c)) {
+        var n = countMatchedGroups(c, groups, normalize);
+        if (n > 0) partial.add((reorderMatchedTags(c, groups, normalize), n));
       }
     }
     return FilteredFetchResult(
@@ -232,6 +345,7 @@ class LocalTagFilter {
       hasMore: hasMore,
       unverified: unverified,
       untagged: untagged,
+      partial: partial,
     );
   }
 
@@ -246,7 +360,7 @@ class LocalTagFilter {
 }
 
 /// 把来源的“按页读取”函数包装成筛选分页器的抓取函数。
-/// [maxPage] 来自 `Res.subData`（若为整数）；游标分页的源请在 [load] 中自行处理。
+/// [maxPage] 来自 `Res.subData`（若为整数）；游标分页的源请用 `filteredFetchFromCursor`。
 FilteredFetch filteredFetchFromPages(
   Future<Res<List<Comic>>> Function(int page) load,
   LocalTagFilter filter,

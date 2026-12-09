@@ -154,7 +154,28 @@ void main() {
     });
 
     test(
-      'errors keep progress and retry continues from the same page',
+      'an error with nothing to show returns the error and can retry',
+      () async {
+        var source = _FakeSource([
+          for (var p = 0; p < 4; p++) _page(p * 10, 10),
+        ]);
+        source.failOnce = 1;
+        var pager = FilteredPager(
+          fetch: filteredFetchFromPages(source.load, _filter(['連褲襪'])),
+          pageSize: 10,
+        );
+        var res = await pager.loadPage(1);
+        expect(res.error, isTrue);
+        expect(pager.lastError, 'network');
+        expect(pager.paused, isFalse);
+        res = await pager.loadPage(1);
+        expect(res.data.length, 10);
+        expect(source.requested, [1, 1, 2]);
+      },
+    );
+
+    test(
+      'an error after partial results pauses and resumes in place',
       () async {
         var source = _FakeSource([
           for (var p = 0; p < 4; p++) _page(p * 10, 10),
@@ -165,11 +186,19 @@ void main() {
           pageSize: 10,
         );
         var res = await pager.loadPage(1);
-        expect(res.error, isTrue);
-        expect(pager.lastError, 'network');
-        expect(pager.matched, 5);
-        res = await pager.loadPage(1);
+        // 已找到的 5 本先显示，暂停并提示稍后继续。
         expect(res.success, isTrue);
+        expect(res.data.length, 5);
+        expect(res.subData, isNull);
+        expect(pager.pauseReason, FilterPauseReason.error);
+        expect(pager.lastError, 'network');
+        // 暂停时不会自动抓取。
+        res = await pager.loadPage(2);
+        expect(res.data, isEmpty);
+        expect(source.requested, [1, 2]);
+        pager.resume();
+        expect(pager.resumeCount, 1);
+        res = await pager.loadPage(1);
         expect(res.data.map((c) => c.id).toSet().length, 10);
         expect(source.requested, [1, 2, 2]);
         expect(pager.lastError, isNull);
@@ -185,23 +214,86 @@ void main() {
       expect(res.data.map((c) => c.id), ['0', '1', '2', '3', '4', '5']);
     });
 
-    test('stops after too many pages without matches', () async {
+    test('pauses after the scan limit and continues on resume', () async {
       var source = _FakeSource([
         _page(0, 10, every: 1),
         for (var p = 1; p < 50; p++)
           [
             for (var i = 0; i < 5; i++) _comic('$p-$i', ['全彩']),
           ],
+        [
+          _comic('last', ['連褲絲襪']),
+        ],
       ]);
       var pager = FilteredPager(
         fetch: filteredFetchFromPages(source.load, _filter(['連褲襪'])),
-        maxEmptyStreak: 3,
+        scanLimit: 3,
       );
       var res = await pager.loadPage(1);
       expect(res.data.length, 10);
-      expect(res.subData, 1);
-      expect(pager.stoppedEarly, isTrue);
-      expect(source.requested, [1, 2, 3, 4]);
+      expect(res.subData, isNull, reason: '暂停不等于到底');
+      expect(pager.pauseReason, FilterPauseReason.scanLimit);
+      expect(pager.exhausted, isFalse);
+      expect(source.requested, [1, 2, 3]);
+      pager.resume();
+      res = await pager.loadPage(1);
+      expect(source.requested, [1, 2, 3, 4, 5, 6]);
+      expect(pager.paused, isTrue);
+      expect(pager.scannedPages, 6);
+    });
+
+    test('stop pauses after the current request', () async {
+      var source = _FakeSource([
+        for (var p = 0; p < 10; p++)
+          [
+            _comic('$p', ['全彩']),
+          ],
+      ]);
+      var pager = FilteredPager(
+        fetch: filteredFetchFromPages(source.load, _filter(['連褲襪'])),
+      );
+      var future = pager.loadPage(1);
+      await Future<void>.delayed(Duration.zero);
+      pager.stop();
+      var res = await future;
+      expect(res.data, isEmpty);
+      expect(pager.pauseReason, FilterPauseReason.user);
+      expect(source.requested.length, lessThanOrEqualTo(2));
+    });
+
+    test('collects partial matches sorted by matched tags', () async {
+      var source = _FakeSource([
+        [
+          _comic('a', ['全彩']),
+          _comic('b', ['全彩', '连裤袜']),
+          _comic('c', ['连裤袜', 'ntr']),
+          _comic('d', ['其他']),
+        ],
+      ]);
+      var filter = _filter(['全彩', '連褲襪', '長筒袜', '-ntr']);
+      var pager = FilteredPager(
+        fetch: filteredFetchFromPages(source.load, filter),
+        termCount: filter.positiveCount,
+      );
+      var res = await pager.loadPage(1);
+      expect(res.data, isEmpty);
+      expect(pager.termCount, 3);
+      var partial = pager.partialResults;
+      // 被排除的 c 与完全不符合的 d 不列入。
+      expect(partial.map((e) => e.$1.id), ['b', 'a']);
+      expect(partial.map((e) => e.$2), [2, 1]);
+    });
+
+    test('itemsForPage shows what has been found so far', () async {
+      var source = _FakeSource([_page(0, 10), _page(10, 10)]);
+      var pager = FilteredPager(
+        fetch: filteredFetchFromPages(source.load, _filter(['連褲襪'])),
+        pageSize: 4,
+      );
+      await pager.loadPage(1);
+      expect(pager.itemsForPage(1).length, 4);
+      expect(pager.itemsForPage(2).length, 1);
+      expect(pager.itemsForPage(3), isEmpty);
     });
 
     test('stops at once when the source list has no tags', () async {

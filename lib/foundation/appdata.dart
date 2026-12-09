@@ -208,6 +208,11 @@ class Settings with ChangeNotifier {
     'multiTagSearchFuzzy': true,
     'multiTagSearchMaxQueries': 4, // 1 - 8
     'multiTagSearchPages': 1, // 1 - 3
+    'multiTagStartStrategy': 'auto', // 多标签搜索起点：auto / input
+    'tagFilterStartStrategy': 'auto', // 标签页、分类页筛选起点：current / auto / input
+    'tagFilterScanPages': 20, // 每次最多扫描的来源页数：20 / 50 / 100
+    'tagFilterShowPartial': true, // 扫描停止后显示部分符合的结果
+    'sourceRequestInterval': 300, // 批量扫描时同一漫画源的请求间隔（毫秒）
     'autoPageTurningInterval': 5, // in seconds
     'readerMode': 'galleryLeftToRight', // values of [ReaderMode]
     'readerScreenPicNumberForLandscape': 1, // 1 - 5

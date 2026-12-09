@@ -3,7 +3,6 @@ import "package:venera_netmatic/components/components.dart";
 import "package:venera_netmatic/foundation/app.dart";
 import "package:venera_netmatic/foundation/comic_source/comic_source.dart";
 import "package:venera_netmatic/pages/tag_filter.dart";
-import "package:venera_netmatic/utils/filtered_pager.dart";
 import "package:venera_netmatic/utils/translations.dart";
 
 class CategoryComicsPage extends StatefulWidget {
@@ -174,41 +173,32 @@ class _CategoryComicsPageState extends State<CategoryComicsPage> {
 
   Widget buildFiltered(double topPadding) {
     var pager = tagFilter.pagerFor(
-      '${widget.category}\u0000${widget.param}\u0000$optionsValue',
-      fetch: (filter) => filteredFetchFromPages(
-        (i) => data.load(widget.category, widget.param, optionsValue, i),
-        filter,
-      ),
+      key: '${widget.category}\u0000${widget.param}\u0000$optionsValue',
+      sourceKey: sourceKey,
+      baseTerms: [widget.category],
+      loadPage: (i) => data.load(widget.category, widget.param, optionsValue, i),
     );
-    Widget header() => Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        buildOptions(),
-        TagFilterBar(
-          filters: tagFilter.filters,
-          pager: pager,
-          onEdit: openTagFilter,
-          onRemove: (tag) => setState(() => tagFilter.filters.remove(tag)),
-        ),
-      ],
-    ).paddingTop(topPadding);
-    return ComicList(
-      key: ValueKey(pager),
-      errorLeading: header(),
-      leadingSliver: header().toSliver(),
-      trailingSliver: SliverToBoxAdapter(
-        child: FilterEmptyView(
-          pager: pager,
-          fallback: multiTagFallback(
-            context,
-            sourceKey: sourceKey,
-            baseTerms: [widget.category],
+    return FilteredComicList(
+      pager: pager,
+      header: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          buildOptions(),
+          TagFilterBar(
             filters: tagFilter.filters,
+            onEdit: openTagFilter,
+            onRemove: (tag) => setState(() => tagFilter.filters.remove(tag)),
           ),
-        ),
+        ],
+      ).paddingTop(topPadding),
+      highlight: tagFilter.highlight,
+      fallback: multiTagFallback(
+        context,
+        sourceKey: sourceKey,
+        baseTerms: [widget.category],
+        filters: tagFilter.filters,
       ),
-      loadPage: pager.loadPage,
-      highlightTag: tagFilter.highlight,
     );
   }
 

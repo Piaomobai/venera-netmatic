@@ -15,6 +15,7 @@ import 'dart:collection';
 
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/res.dart';
+import 'package:venera_netmatic/utils/request_throttle.dart';
 import 'package:venera_netmatic/utils/opencc.dart';
 import 'package:venera_netmatic/utils/tags_translation.dart';
 
@@ -56,6 +57,7 @@ const List<List<String>> kBuiltinSearchSynonyms = [
   ['短篇', '单篇', 'oneshot'],
   ['长篇', '连载'],
   ['全集', '完结'],
+  ['ai作画', 'ai生成', 'ai绘图', 'ai绘画', 'ai插画', 'ai generated', 'ai art'],
 ];
 
 /// 用于 EhTag 对照查找的命名空间优先级。艺术家、团队、角色等名称量大且
@@ -386,7 +388,10 @@ class MultiTagSourceAdapter {
     this.formatTag,
   });
 
-  factory MultiTagSourceAdapter.fromComicSource(ComicSource source) {
+  factory MultiTagSourceAdapter.fromComicSource(
+    ComicSource source, {
+    bool throttled = true,
+  }) {
     final data = source.searchPageData!;
     final options = (data.searchOptions ?? [])
         .map((e) => e.defaultValue)
@@ -407,25 +412,42 @@ class MultiTagSourceAdapter {
       };
     }
     final cursors = <String, Map<int, String?>>{};
+    final cache = <String, Res<List<Comic>>>{};
+    Future<Res<List<Comic>>> raw(String keyword, int page) async {
+      if (data.loadPage != null) {
+        return data.loadPage!(keyword, page, options);
+      }
+      if (data.loadNext != null) {
+        // 游标分页的源：记住每个关键词各页的游标，按页依次读取。
+        var pages = cursors.putIfAbsent(keyword, () => {1: null});
+        if (!pages.containsKey(page)) return const Res<List<Comic>>([]);
+        var res = await data.loadNext!(keyword, pages[page], options);
+        if (res.success && res.subData is String) {
+          pages[page + 1] = res.subData as String;
+        }
+        return res;
+      }
+      return const Res<List<Comic>>([]);
+    }
+
     return MultiTagSourceAdapter(
       key: source.key,
       name: source.name,
       formatTag: formatTag,
       search: (keyword, page) async {
-        if (data.loadPage != null) {
-          return data.loadPage!(keyword, page, options);
-        }
-        if (data.loadNext != null) {
-          // 游标分页的源：记住每个关键词各页的游标，按页依次读取。
-          var pages = cursors.putIfAbsent(keyword, () => {1: null});
-          if (!pages.containsKey(page)) return const Res<List<Comic>>([]);
-          var res = await data.loadNext!(keyword, pages[page], options);
-          if (res.success && res.subData is String) {
-            pages[page + 1] = res.subData as String;
-          }
-          return res;
-        }
-        return const Res<List<Comic>>([]);
+        var id = '$keyword\u0000$page';
+        var cached = cache[id];
+        if (cached != null) return cached;
+        // 批量扫描时限制请求速度并在失败时退避重试；成功的结果缓存起来，
+        // 估算结果量与重新筛选时不重复请求。
+        var res = throttled
+            ? await SourceRequestThrottle.instance.run(
+                source.key,
+                () => raw(keyword, page),
+              )
+            : await raw(keyword, page);
+        if (res.success) cache[id] = res;
+        return res;
       },
     );
   }
@@ -526,6 +548,9 @@ List<MultiTagPlannedQuery> planQueriesForSource(
 }
 
 /// 本地匹配：返回漫画是否满足 [group]。`null` 表示信息不足无法判断。
+///
+/// 漫画带有标签时只比对标签、标题和副标题，不看简介，避免简介里随口提到的词
+/// （例如“全彩”）被当成标签；没有标签时才退而比对简介，找不到则无法判断。
 bool? comicMatchesGroup(
   Comic comic,
   MultiTagTermGroup group,
@@ -536,7 +561,7 @@ bool? comicMatchesGroup(
     if (hasTags) ...comic.tags!,
     comic.title,
     if (comic.subtitle != null) comic.subtitle!,
-    comic.description,
+    if (!hasTags) comic.description,
   ].map(normalize).toList();
   for (var text in haystack) {
     for (var key in group.matchKeys) {
@@ -544,6 +569,50 @@ bool? comicMatchesGroup(
     }
   }
   return hasTags ? false : null;
+}
+
+/// 返回漫画命中的正向标签组数量（不含排除组），用于“部分符合”排序。
+int countMatchedGroups(
+  Comic comic,
+  List<MultiTagTermGroup> groups,
+  String Function(String) normalize,
+) {
+  var n = 0;
+  for (var g in groups) {
+    if (g.excluded) continue;
+    if (comicMatchesGroup(comic, g, normalize) == true) n++;
+  }
+  return n;
+}
+
+/// 把命中的标签排到最前面，并去掉重复的标签（例如标签与分类同名时）。
+Comic reorderMatchedTags(
+  Comic comic,
+  List<MultiTagTermGroup> groups,
+  String Function(String) normalize,
+) {
+  var tags = comic.tags;
+  if (tags == null || tags.isEmpty) return comic;
+  var seen = <String>{};
+  var unique = <String>[];
+  for (var t in tags) {
+    if (seen.add(normalize(t))) unique.add(t);
+  }
+  var matched = matchedTagsOf(comic, groups, normalize);
+  var ordered = [
+    ...unique.where(matched.contains),
+    ...unique.where((t) => !matched.contains(t)),
+  ];
+  var same = ordered.length == tags.length;
+  for (var i = 0; same && i < ordered.length; i++) {
+    if (ordered[i] != tags[i]) same = false;
+  }
+  if (same) return comic;
+  return Comic.fromJson({
+    ...comic.toJson(),
+    'tags': ordered,
+    'stars': comic.stars,
+  }, comic.sourceKey);
 }
 
 enum MultiTagSourceState { waiting, loading, done, error }
@@ -636,6 +705,9 @@ class MultiTagSearchRunner {
 
   final Map<String, MultiTagSearchResult> _results = {};
 
+  /// 未全部符合、但至少命中一个正向标签的漫画及命中数，用于“部分符合”。
+  final Map<String, (Comic, int)> partial = {};
+
   final List<String> _order = [];
 
   bool _cancelled = false;
@@ -671,7 +743,8 @@ class MultiTagSearchRunner {
     );
     var positive = groups.where((g) => !g.excluded).toList();
     var excluded = groups.where((g) => g.excluded).toList();
-    var others = positive.skip(1).toList();
+    // 主标签也在本地校验：来源的关键词搜索可能只因简介或标题提到该词就返回。
+    var others = positive;
 
     Future<void> runSource(MultiTagSourceAdapter source) async {
       var status = statuses[source.key]!;
@@ -740,9 +813,17 @@ class MultiTagSearchRunner {
     }
     var id = '$sourceKey\u0000${comic.id}';
     var existing = _results[id];
-    for (var group in others) {
+    for (var (i, group) in others.indexed) {
       var match = comicMatchesGroup(comic, group, normalize);
-      if (match == false) return;
+      if (match == false) {
+        if (existing == null && !partial.containsKey(id)) {
+          var n = countMatchedGroups(comic, others, normalize);
+          if (n > 0) partial[id] = (comic, n);
+        }
+        return;
+      }
+      // 主标签由查询本身保证；没有标签信息时不因主标签无法判断而略过。
+      if (i == 0 && match == null) continue;
       if (match == null && !query.combined && existing == null) {
         // 列表没有标签信息，单标签查询的结果无法确认其余标签，略过。
         status.unverifiedIds.add(comic.id);
@@ -750,6 +831,7 @@ class MultiTagSearchRunner {
       }
     }
     status.unverifiedIds.remove(comic.id);
+    partial.remove(id);
     if (existing == null) {
       existing = MultiTagSearchResult(comic, sourceKey);
       _results[id] = existing;
@@ -779,4 +861,74 @@ Set<String> matchedTagsOf(
     }
   }
   return result;
+}
+
+/// 从哪个标签开始在线搜索。
+enum MultiTagStartStrategy {
+  /// 沿用当前页面的列表（标签页、分类页），保留原有排序。
+  current,
+
+  /// 自动：先估算每个标签的结果量，从最少见的开始搜索，其余在本地筛选。
+  auto,
+
+  /// 按输入顺序：从第一个标签开始搜索。
+  input;
+
+  static MultiTagStartStrategy parse(
+    Object? value, {
+    MultiTagStartStrategy fallback = MultiTagStartStrategy.auto,
+  }) {
+    for (var v in values) {
+      if (v.name == value) return v;
+    }
+    return fallback;
+  }
+}
+
+/// 估算一个标签组在该漫画源的结果量：读取首选查询的第一页并返回总页数。
+/// 返回 0 表示没有结果，null 表示无法估算（出错或来源不提供总页数）。
+Future<int?> estimateGroupSize(
+  MultiTagSourceAdapter source,
+  MultiTagTermGroup group, {
+  MultiTagSearchOptions options = const MultiTagSearchOptions(),
+}) async {
+  var plan = planQueriesForSource(source, [group], options);
+  if (plan.isEmpty) return null;
+  var res = await source.search(plan.first.keyword, 1);
+  if (res.error) return null;
+  if (res.data.isEmpty) return 0;
+  var max = res.subData;
+  return max is int && max > 0 ? max : null;
+}
+
+/// 在 [sizes] 中挑出结果量最少、但不为 0 的下标；都无法比较时返回 null。
+int? pickRarest(List<int?> sizes) {
+  int? best;
+  for (var i = 0; i < sizes.length; i++) {
+    var s = sizes[i];
+    if (s == null || s <= 0) continue;
+    if (best == null || s < sizes[best]!) best = i;
+  }
+  return best;
+}
+
+/// 按策略调整标签组顺序：把作为在线搜索起点的正向标签放到最前面。
+Future<List<MultiTagTermGroup>> orderGroupsForSource(
+  MultiTagSourceAdapter source,
+  List<MultiTagTermGroup> groups,
+  MultiTagStartStrategy strategy, {
+  MultiTagSearchOptions options = const MultiTagSearchOptions(),
+}) async {
+  var positive = groups.where((g) => !g.excluded).toList();
+  if (strategy != MultiTagStartStrategy.auto || positive.length < 2) {
+    return groups;
+  }
+  var sizes = <int?>[];
+  for (var g in positive) {
+    sizes.add(await estimateGroupSize(source, g, options: options));
+  }
+  var best = pickRarest(sizes);
+  if (best == null || best == 0) return groups;
+  var start = positive[best];
+  return [start, ...groups.where((g) => !identical(g, start))];
 }
