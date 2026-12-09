@@ -59,6 +59,7 @@ class CliRequest {
     'enqueue-only',
     'credentials-stdin',
     'replace',
+    'no-fuzzy',
   };
   // command -> (minimum positional arguments, maximum, accepted options).
   static const specs = <String, (int, int, Set<String>)>{
@@ -75,6 +76,19 @@ class CliRequest {
     'sources verify': (1, 1, {}),
     'sources reauth': (1, 1, {}),
     'search': (2, 2, {'page', 'cursor', 'options'}),
+    'multi-search': (
+      1,
+      32,
+      {
+        'sources',
+        'max-queries',
+        'pages',
+        'no-fuzzy',
+        'synonyms',
+        'offset',
+        'limit',
+      },
+    ),
     'ranking options': (1, 1, {}),
     'ranking get': (2, 2, {'page', 'cursor'}),
     'categories list': (1, 1, {'query', 'offset', 'limit'}),
@@ -246,10 +260,12 @@ class CliRequest {
       }
     }
     result.integer('offset', 0, min: 0);
+    result.integer('max-queries', 4, min: 1, max: 8);
+    result.integer('pages', 1, min: 1, max: 3);
     for (final key in ['config', 'schedule']) {
       if (options.containsKey(key)) result.object(key);
     }
-    for (final key in ['options', 'chapters']) {
+    for (final key in ['options', 'chapters', 'sources', 'synonyms']) {
       if (options.containsKey(key)) result.strings(key);
     }
     if (options.containsKey('page') && options.containsKey('cursor')) {

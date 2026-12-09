@@ -1,0 +1,168 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
+import 'package:venera_netmatic/foundation/log.dart';
+import 'package:venera_netmatic/foundation/res.dart';
+import 'package:venera_netmatic/headless/cli.dart';
+import 'package:venera_netmatic/headless/commands.dart';
+import 'package:venera_netmatic/headless/jobs.dart';
+import 'package:venera_netmatic/utils/opencc.dart';
+import 'package:venera_netmatic/utils/tags_translation.dart';
+
+class _MultiSource implements ComicSource {
+  _MultiSource(this.key, this.searchPageData);
+
+  @override
+  final String key;
+
+  @override
+  String get name => key;
+
+  @override
+  final SearchPageData? searchPageData;
+
+  @override
+  TagSuggestionSelectFunc? get onTagSuggestionSelected => null;
+
+  @override
+  bool get enableTagsSuggestions => false;
+
+  @override
+  Future<void> ensureInitialized() async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Comic _comic(String id, String source, List<String>? tags) =>
+    Comic('title $id', '', id, null, tags, '', source, null, null);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory temp;
+  final queries = <String>[];
+
+  Future<CliResult> run(List<String> args) => cliGuard(
+    () => HeadlessCommands(
+      CliRequest.parse(args),
+      CliControl(),
+      CliJobs(temp.path),
+      (_) {},
+    ).execute(),
+  );
+
+  setUpAll(() async {
+    await OpenCC.init();
+    await TagsTranslation.readData();
+  });
+
+  setUp(() async {
+    temp = await Directory.systemTemp.createTemp('headless-multi-');
+    Log.isMuted = true;
+    queries.clear();
+    ComicSourceManager().add(
+      _MultiSource(
+        'multi-a',
+        SearchPageData(null, (query, page, options) async {
+          queries.add(query);
+          if (query.contains(' ')) return const Res([]);
+          return Res([
+            _comic('1', 'multi-a', ['連褲絲襪', '全彩']),
+            _comic('2', 'multi-a', ['連褲絲襪']),
+            _comic('3', 'multi-a', null),
+          ]);
+        }, null),
+      ),
+    );
+    ComicSourceManager().add(
+      _MultiSource(
+        'multi-b',
+        SearchPageData(null, (query, page, options) async {
+          return const Res(null, errorMessage: 'boom');
+        }, null),
+      ),
+    );
+  });
+
+  tearDown(() async {
+    ComicSourceManager().remove('multi-a');
+    ComicSourceManager().remove('multi-b');
+    await temp.delete(recursive: true);
+  });
+
+  test('parses multi-search options and rejects invalid values', () {
+    final request = CliRequest.parse([
+      'multi-search',
+      '全彩',
+      '連褲襪',
+      '--sources',
+      '["multi-a"]',
+      '--max-queries',
+      '2',
+      '--no-fuzzy',
+    ]);
+    expect(request.command, 'multi-search');
+    expect(request.arguments, ['全彩', '連褲襪']);
+    for (final bad in [
+      ['multi-search', 'x', '--max-queries', '9'],
+      ['multi-search', 'x', '--pages', '0'],
+      ['multi-search', 'x', '--sources', 'multi-a'],
+      ['multi-search', 'x', '--no-fuzzy=1'],
+      ['multi-search'],
+    ]) {
+      expect(
+        () => CliRequest.parse(bad),
+        throwsA(isA<CliException>()),
+        reason: bad.join(' '),
+      );
+    }
+  });
+
+  test('expands, searches selected sources and filters locally', () async {
+    final result = await run([
+      'multi-search',
+      '連褲襪',
+      '全彩',
+      '--sources',
+      '["multi-a","multi-b"]',
+      '--max-queries',
+      '3',
+    ]);
+    expect(result.status, 'success', reason: result.message);
+    final data = result.data as Map<String, dynamic>;
+    final groups = data['groups'] as List;
+    expect(groups[0]['role'], 'primary');
+    expect(groups[1]['role'], 'filter');
+    final variants = (groups[0]['variants'] as List).map((v) => v['text']);
+    expect(variants, containsAll(['連褲襪', '连裤袜', '连裤丝袜']));
+    // 组合查询 + 3 个扩展查询
+    expect(queries.length, 4);
+    expect(queries.first, contains(' '));
+    expect(data['total'], 1);
+    expect((data['items'] as List).single['id'], '1');
+    final sources = {
+      for (final s in data['sources'] as List) s['sourceKey']: s,
+    };
+    expect(sources['multi-a']['unverifiedSkipped'], 1);
+    expect(sources['multi-b']['state'], 'error');
+    expect(sources['multi-b']['errors'], ['boom']);
+  });
+
+  test('fails when every source fails and validates sources', () async {
+    final failed = await run([
+      'multi-search',
+      '全彩',
+      '--sources',
+      '["multi-b"]',
+    ]);
+    expect(failed.status, 'error');
+    expect(failed.code, 'source_error');
+
+    final missing = await run(['multi-search', '全彩', '--sources', '["nope"]']);
+    expect(missing.code, 'not_found');
+
+    final excludedOnly = await run(['multi-search', '-全彩']);
+    expect(excludedOnly.code, 'invalid_arguments');
+  });
+}

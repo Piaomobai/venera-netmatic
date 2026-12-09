@@ -115,6 +115,7 @@ class ServiceQueue {
     'sources list',
     'sources status',
     'search',
+    'multi-search',
     'ranking options',
     'ranking get',
     'categories list',

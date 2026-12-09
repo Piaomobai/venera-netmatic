@@ -4,8 +4,6 @@ import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/utils/multi_tag_search.dart';
-import 'package:venera_netmatic/utils/opencc.dart';
-import 'package:venera_netmatic/utils/tags_translation.dart';
 import 'package:venera_netmatic/utils/translations.dart';
 
 /// 多标签模糊线上搜索：本地扩展同义词/繁简/标签对照后，向各漫画源发起搜索，
@@ -71,26 +69,9 @@ class _MultiTagSearchPageState extends State<MultiTagSearchPage> {
   }
 
   MultiTagQueryExpander get expander {
-    return _expander ??= MultiTagQueryExpander(
-      toSimplified: OpenCC.traditionalToSimplified,
-      toTraditional: OpenCC.simplifiedToTraditional,
-      tagData: {
-        'female': TagsTranslation.femaleTags,
-        'male': TagsTranslation.maleTags,
-        'mixed': TagsTranslation.mixedTags,
-        'other': TagsTranslation.otherTags,
-        'language': TagsTranslation.languageTranslations,
-        'parody': TagsTranslation.parodyTags,
-        'character': TagsTranslation.characterTranslations,
-        'cosplayer': TagsTranslation.cosplayerTags,
-        'artist': TagsTranslation.artistTags,
-        'group': TagsTranslation.groupTags,
-      },
-      synonyms: [
-        ...parseCustomSynonyms(customSynonyms),
-        ...kBuiltinSearchSynonyms,
-      ],
+    return _expander ??= MultiTagQueryExpander.forApp(
       enableFuzzy: fuzzy,
+      customSynonyms: customSynonyms,
     );
   }
 

@@ -15,6 +15,8 @@ import 'dart:collection';
 
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/res.dart';
+import 'package:venera_netmatic/utils/opencc.dart';
+import 'package:venera_netmatic/utils/tags_translation.dart';
 
 /// 内置同义词/近义词组。每组内的词互相视为等价，统一使用简体书写；
 /// 繁体输入会先转为简体再查表。
@@ -214,6 +216,36 @@ class MultiTagQueryExpander {
         }
       }
     }
+  }
+
+  /// 使用应用已加载的 OpenCC 繁简表和 EhTag 对照表创建扩展器。
+  /// 需在 `OpenCC.init()` 与 `TagsTranslation.readData()` 之后调用；
+  /// GUI 与 Headless 启动流程都会完成这两步。
+  factory MultiTagQueryExpander.forApp({
+    bool enableFuzzy = true,
+    String customSynonyms = '',
+  }) {
+    return MultiTagQueryExpander(
+      toSimplified: OpenCC.traditionalToSimplified,
+      toTraditional: OpenCC.simplifiedToTraditional,
+      tagData: {
+        'female': TagsTranslation.femaleTags,
+        'male': TagsTranslation.maleTags,
+        'mixed': TagsTranslation.mixedTags,
+        'other': TagsTranslation.otherTags,
+        'language': TagsTranslation.languageTranslations,
+        'parody': TagsTranslation.parodyTags,
+        'character': TagsTranslation.characterTranslations,
+        'cosplayer': TagsTranslation.cosplayerTags,
+        'artist': TagsTranslation.artistTags,
+        'group': TagsTranslation.groupTags,
+      },
+      synonyms: [
+        ...parseCustomSynonyms(customSynonyms),
+        ...kBuiltinSearchSynonyms,
+      ],
+      enableFuzzy: enableFuzzy,
+    );
   }
 
   final TextConverter toSimplified;

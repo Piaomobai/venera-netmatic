@@ -4,7 +4,18 @@
 
 ## 入口
 
-打开搜索页，在“聚合搜索”勾选框上方点击“多标签模糊搜索”，进入独立页面。搜索框中已输入的内容会自动带入。
+- 图形界面（Android、iOS、macOS、Windows、Linux）：打开搜索页，在“聚合搜索”勾选框上方点击“多标签模糊搜索”，进入独立页面。搜索框中已输入的内容会自动带入。
+- Headless CLI 与 HTTP API：使用 `multi-search` 命令，见下文 [Headless 用法](#headless-用法)。
+
+## 平台支持
+
+| 平台 | 支持情况 |
+| --- | --- |
+| Android / iOS | 支持；页面针对窄屏布局，扩展预览和搜索选项均为可折叠面板 |
+| macOS / Windows / Linux 桌面版 | 支持；输入框回车即可搜索 |
+| Linux Headless（CLI、Docker、HTTP 网关） | 支持 `multi-search` 命令，输出统一 JSON |
+
+各平台共用同一套扩展、查询计划、并发控制和本地校验逻辑（`lib/utils/multi_tag_search.dart`），结果一致。GUI 中保存的设置（模糊匹配、查询数、页数、自定义同义词）在同一数据目录下也会作为 Headless 的默认值。
 
 ## 输入规则
 
@@ -62,6 +73,41 @@
 | 搜索范围 | 参与搜索的漫画源，来自搜索设置中的漫画源列表 | 全部 |
 
 前三项会保存到应用设置中（`multiTagSearchFuzzy`、`multiTagSearchMaxQueries`、`multiTagSearchPages`），自定义同义词保存在 `multiTagSearchSynonyms`。
+
+## Headless 用法
+
+```bash
+./venera_netmatic --headless --json multi-search 全彩 连裤袜
+./venera_netmatic --headless --json multi-search '全彩 连裤袜 -ntr' --sources '["picacg","ehentai"]'
+./venera_netmatic --headless --json multi-search 连裤 --max-queries 6 --pages 2 --limit 20
+./venera_netmatic --headless --json multi-search 女仆 全彩 --synonyms '["女仆, 女佣, maid"]' --no-fuzzy
+```
+
+标签可以作为多个参数传入，也可以放在一个参数里用空格分隔；含空格的单个参数会被视为一个完整标签。
+
+| 选项 | 说明 | 默认值 |
+| --- | --- | --- |
+| `--sources '["key"]'` | 参与搜索的漫画源，JSON 字符串数组 | App 搜索设置中的漫画源；未设置时为全部可搜索的源 |
+| `--max-queries N` | 主搜索标签最多发送的查询数，1–8 | App 设置值，默认 4 |
+| `--pages N` | 每个查询读取的页数，1–3 | App 设置值，默认 1 |
+| `--no-fuzzy` | 关闭模糊匹配 | 按 App 设置，默认开启 |
+| `--synonyms '["a, b, c"]'` | 追加本次使用的同义词组，每个字符串一组，格式同自定义同义词 | 无 |
+| `--offset N` / `--limit N` | 结果分页，limit 最大 1000 | 0 / 50 |
+| `--timeout SECONDS` | 整次搜索的执行时限；单个源请求另有 60 秒上限 | 300 |
+
+返回的 `data` 字段：
+
+| 字段 | 说明 |
+| --- | --- |
+| `groups` | 每个标签的扩展结果：`input`、`role`（`primary` 主搜索 / `filter` 筛选 / `exclude` 排除）和 `variants`（`text`、`kind`，以及 EhTag 对照时的 `tag`） |
+| `options` | 实际使用的漫画源、查询数、页数和模糊匹配开关 |
+| `sources` | 各源状态：`state`（`done`/`error`）、请求数、原始结果数、匹配数、`unverifiedSkipped` 和 `errors` |
+| `total`、`offset`、`limit`、`nextOffset` | 合并后结果总数及分页信息 |
+| `items` | 漫画列表，字段与 `search` 相同，另含 `hits`（命中查询数）和 `fromCombined`（是否来自组合查询） |
+
+部分源失败时命令仍返回 `success`，失败原因列在对应源的 `errors` 中；所有源都失败且没有结果时，按单源搜索的规则返回错误码（例如 `authentication_required`、`source_error`）。
+
+HTTP 网关通过 `POST /v1/commands` 提交，例如 `{"args":["multi-search","全彩","连裤袜","--sources","[\"picacg\"]"]}`，再按 request ID 读取结果。该命令属于交互查询优先级，可以越过排队中的 NAS 工作；取消请求后不再发出新的源请求。网关的标签显示过滤同样作用于 `items` 中的 `tags` 字段。
 
 ## 注意事项
 

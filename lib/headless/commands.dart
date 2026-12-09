@@ -18,6 +18,7 @@ import 'package:venera_netmatic/foundation/scheduler/tasks/comic_download_planne
 import 'package:venera_netmatic/network/download.dart';
 import 'package:venera_netmatic/pages/comic_source_page.dart';
 import 'package:venera_netmatic/utils/data_sync.dart';
+import 'package:venera_netmatic/utils/multi_tag_search.dart';
 import 'cli.dart';
 import 'download_queue.dart';
 import 'download_session.dart';
@@ -345,6 +346,162 @@ class HeadlessCommands {
     });
   }
 
+  /// 多标签模糊搜索：与 GUI 的“多标签模糊搜索”页面共用同一套扩展、
+  /// 查询计划、并发控制和本地校验逻辑。
+  Future<CliResult> multiSearch() async {
+    final input = args
+        .map((a) => a.contains(RegExp(r'\s')) ? '"$a"' : a)
+        .join(' ');
+    final terms = splitMultiTagInput(input);
+    final customSynonyms = [
+      (appdata.settings['multiTagSearchSynonyms'] as String?) ?? '',
+      ...?request.strings('synonyms'),
+    ].join('\n');
+    final fuzzy =
+        !request.options.containsKey('no-fuzzy') &&
+        appdata.settings['multiTagSearchFuzzy'] != false;
+    final expander = MultiTagQueryExpander.forApp(
+      enableFuzzy: fuzzy,
+      customSynonyms: customSynonyms,
+    );
+    final groups = expander.expandAll(terms);
+    if (groups.where((g) => !g.excluded).isEmpty) {
+      throw const CliException(
+        'invalid_arguments',
+        'Provide at least one tag that is not excluded.',
+        exitCode: 2,
+      );
+    }
+
+    final searchable = ComicSource.all()
+        .where((s) => s.searchPageData != null)
+        .map((s) => s.key)
+        .toSet();
+    List<String> keys;
+    final requested = request.strings('sources');
+    if (requested != null) {
+      for (final key in requested) {
+        if (!searchable.contains(key)) {
+          throw CliException(
+            'not_found',
+            'Comic source not found or not searchable: $key',
+          );
+        }
+      }
+      keys = requested.toSet().toList();
+    } else {
+      final configured = appdata.settings['searchSources'];
+      keys = configured is List
+          ? configured.whereType<String>().where(searchable.contains).toList()
+          : <String>[];
+      if (keys.isEmpty) keys = searchable.toList();
+    }
+    if (keys.isEmpty) {
+      throw const CliException('not_found', 'No searchable comic sources.');
+    }
+    final sources = <MultiTagSourceAdapter>[];
+    for (final key in keys) {
+      sources.add(MultiTagSourceAdapter.fromComicSource(await source(key)));
+    }
+
+    final maxQueries = request.integer(
+      'max-queries',
+      ((appdata.settings['multiTagSearchMaxQueries'] as num?) ?? 4)
+          .toInt()
+          .clamp(1, 8),
+      min: 1,
+      max: 8,
+    );
+    final pages = request.integer(
+      'pages',
+      ((appdata.settings['multiTagSearchPages'] as num?) ?? 1).toInt().clamp(
+        1,
+        3,
+      ),
+      min: 1,
+      max: 3,
+    );
+    final runner = MultiTagSearchRunner(
+      sources: sources,
+      groups: groups,
+      normalize: expander.normalize,
+      options: MultiTagSearchOptions(
+        maxQueriesPerTerm: maxQueries,
+        pagesPerQuery: pages,
+        requestTimeout: const Duration(seconds: 60),
+      ),
+    );
+    try {
+      await control.wait(
+        runner.run(),
+        timeout: Duration(
+          seconds: request.integer('timeout', 300, min: 1, max: 86400),
+        ),
+      );
+    } catch (_) {
+      runner.cancel();
+      rethrow;
+    }
+
+    final statuses = runner.statuses.values.toList();
+    final results = runner.results;
+    if (results.isEmpty &&
+        statuses.every((s) => s.state == MultiTagSourceState.error)) {
+      // 所有源均失败时沿用单源搜索的错误分类（登录、网络等）。
+      checked(Res<void>(null, errorMessage: statuses.first.errors.first));
+    }
+    final offset = request.integer('offset', 0);
+    final limit = request.integer('limit', 50, min: 1, max: 1000);
+    return CliResult({
+      'groups': [
+        for (final g in groups)
+          {
+            'input': g.input,
+            'role': g.excluded
+                ? 'exclude'
+                : identical(g, groups.firstWhere((e) => !e.excluded))
+                ? 'primary'
+                : 'filter',
+            'variants': [
+              for (final v in g.variants)
+                {
+                  'text': v.text,
+                  'kind': v.kind.name,
+                  if (v.tagRef != null) 'tag': v.tagRef.toString(),
+                },
+            ],
+          },
+      ],
+      'options': {
+        'sources': keys,
+        'maxQueries': maxQueries,
+        'pages': pages,
+        'fuzzy': fuzzy,
+      },
+      'sources': [
+        for (final s in statuses)
+          {
+            'sourceKey': s.source.key,
+            'state': s.state.name,
+            'requests': s.totalRequests,
+            'finishedRequests': s.finishedRequests,
+            'rawResults': s.rawResults,
+            'matched': s.matchedResults,
+            'unverifiedSkipped': s.unverifiedSkipped,
+            'errors': s.errors,
+          },
+      ],
+      'total': results.length,
+      'offset': offset,
+      'limit': limit,
+      'items': [
+        for (final r in results.skip(offset).take(limit))
+          {...r.comic.toJson(), 'hits': r.hits, 'fromCombined': r.fromCombined},
+      ],
+      'nextOffset': offset + limit < results.length ? offset + limit : null,
+    });
+  }
+
   Future<CliResult> execute() async {
     control.check();
     switch (request.command) {
@@ -605,6 +762,8 @@ class HeadlessCommands {
         );
       case 'search':
         return querySearch(await source(args[0]), args[1]);
+      case 'multi-search':
+        return multiSearch();
       case 'comic get':
         return CliResult((await details(args[0], args[1])).toJson());
       case 'comic chapters':
