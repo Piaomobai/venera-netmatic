@@ -406,6 +406,7 @@ class MultiTagSourceAdapter {
         return '${ref.namespace}:$t';
       };
     }
+    final cursors = <String, Map<int, String?>>{};
     return MultiTagSourceAdapter(
       key: source.key,
       name: source.name,
@@ -414,8 +415,15 @@ class MultiTagSourceAdapter {
         if (data.loadPage != null) {
           return data.loadPage!(keyword, page, options);
         }
-        if (data.loadNext != null && page == 1) {
-          return data.loadNext!(keyword, null, options);
+        if (data.loadNext != null) {
+          // 游标分页的源：记住每个关键词各页的游标，按页依次读取。
+          var pages = cursors.putIfAbsent(keyword, () => {1: null});
+          if (!pages.containsKey(page)) return const Res<List<Comic>>([]);
+          var res = await data.loadNext!(keyword, pages[page], options);
+          if (res.success && res.subData is String) {
+            pages[page + 1] = res.subData as String;
+          }
+          return res;
         }
         return const Res<List<Comic>>([]);
       },
@@ -436,6 +444,7 @@ class MultiTagSearchOptions {
   const MultiTagSearchOptions({
     this.maxQueriesPerTerm = 4,
     this.pagesPerQuery = 1,
+    this.startPage = 1,
     this.maxConcurrency = 3,
     this.requestTimeout = const Duration(seconds: 30),
   });
@@ -445,6 +454,9 @@ class MultiTagSearchOptions {
 
   /// 每个查询读取的页数。
   final int pagesPerQuery;
+
+  /// 从第几页开始读取，用于结果页分页（第 N 页读取各查询的第 N 页）。
+  final int startPage;
 
   /// 全局并发请求上限；同一漫画源内部始终串行。
   final int maxConcurrency;
@@ -673,7 +685,8 @@ class MultiTagSearchRunner {
       status.state = MultiTagSourceState.loading;
       onUpdate?.call();
       for (var query in plan) {
-        for (var page = 1; page <= pages; page++) {
+        var first = options.startPage < 1 ? 1 : options.startPage;
+        for (var page = first; page < first + pages; page++) {
           if (_cancelled) return;
           Res<List<Comic>> res;
           try {
@@ -746,4 +759,24 @@ class MultiTagSearchRunner {
     existing.hits++;
     if (query.combined) existing.fromCombined = true;
   }
+}
+
+/// 返回漫画标签中命中任一正向标签组的标签，用于在卡片上高亮显示。
+Set<String> matchedTagsOf(
+  Comic comic,
+  List<MultiTagTermGroup> groups,
+  String Function(String) normalize,
+) {
+  var result = <String>{};
+  for (var tag in comic.tags ?? const <String>[]) {
+    var n = normalize(tag);
+    for (var g in groups) {
+      if (g.excluded) continue;
+      if (g.matchKeys.any((k) => k.isNotEmpty && n.contains(k))) {
+        result.add(tag);
+        break;
+      }
+    }
+  }
+  return result;
 }

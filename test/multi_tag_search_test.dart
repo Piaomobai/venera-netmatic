@@ -199,4 +199,31 @@ void main() {
       expect(cancelled.results, isEmpty);
     });
   });
+
+  test('startPage reads later pages for result pagination', () async {
+    var pages = <int>[];
+    var runner = MultiTagSearchRunner(
+      sources: [
+        MultiTagSourceAdapter(
+          key: 'p',
+          name: 'p',
+          search: (_, page) async {
+            pages.add(page);
+            return const Res([]);
+          },
+        ),
+      ],
+      groups: _expander().expandAll(['全彩']),
+      normalize: _expander().normalize,
+      options: const MultiTagSearchOptions(maxQueriesPerTerm: 1, startPage: 3),
+    );
+    await runner.run();
+    expect(pages, [3]);
+  });
+
+  test('matchedTagsOf returns tags hitting positive groups', () {
+    var groups = _expander().expandAll(['連褲襪', '-ntr']);
+    var comic = _comic('1', tags: ['連褲絲襪', 'NTR', '其他']);
+    expect(matchedTagsOf(comic, groups, _expander().normalize), {'連褲絲襪'});
+  });
 }

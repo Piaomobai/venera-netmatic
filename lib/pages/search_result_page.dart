@@ -4,7 +4,10 @@ import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/global_state.dart';
+import 'package:venera_netmatic/foundation/res.dart';
+import 'package:venera_netmatic/pages/multi_tag_search_page.dart';
 import 'package:venera_netmatic/pages/search_page.dart';
+import 'package:venera_netmatic/utils/multi_tag_search.dart';
 import 'package:venera_netmatic/utils/ext.dart';
 import 'package:venera_netmatic/utils/tags_translation.dart';
 import 'package:venera_netmatic/utils/translations.dart';
@@ -39,6 +42,57 @@ class _SearchResultPageState extends State<SearchResultPage> {
   OverlayEntry? get suggestionOverlay => suggestionsController.entry;
 
   late _SuggestionsController suggestionsController;
+
+  /// 第一页为空且输入了多个词时，提示改用多标签模糊搜索。
+  String? emptyMultiWordText;
+
+  bool get _isMultiWord =>
+      splitMultiTagInput(text)
+          .where((e) => !e.startsWith('language:'))
+          .length >=
+      2;
+
+  Future<Res<List<Comic>>> _watchEmpty(
+    Future<Res<List<Comic>>> future,
+    bool firstPage,
+  ) async {
+    var current = text;
+    var res = await future;
+    if (firstPage &&
+        res.success &&
+        res.data.isEmpty &&
+        _isMultiWord &&
+        mounted &&
+        current == text) {
+      setState(() => emptyMultiWordText = current);
+    }
+    return res;
+  }
+
+  Widget? buildMultiWordHint() {
+    if (emptyMultiWordText == null || emptyMultiWordText != text) return null;
+    return SliverToBoxAdapter(
+      child: Card.outlined(
+        child: ListTile(
+          leading: const Icon(Icons.manage_search),
+          title: Text("No results for several keywords".tl),
+          subtitle: Text(
+            "This source may not support searching several tags at once. Try Multi-tag Fuzzy Search, which searches one tag and filters the rest locally."
+                .tl,
+          ),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () {
+            context.to(
+              () => MultiTagSearchResultPage(
+                text: text.replaceAll(RegExp(r'\s*language:\S+'), ''),
+                sources: [sourceKey],
+              ),
+            );
+          },
+        ),
+      ).paddingHorizontal(16).paddingVertical(8),
+    );
+  }
 
   void search([String? text]) {
     if (text != null) {
@@ -156,22 +210,21 @@ class _SearchResultPageState extends State<SearchResultPage> {
         onChanged: onChanged,
         action: buildAction(),
       ),
+      trailingSliver: buildMultiWordHint(),
       loadPage: source!.searchPageData!.loadPage == null
           ? null
           : (i) {
-              return source.searchPageData!.loadPage!(
-                text,
-                i,
-                options,
+              return _watchEmpty(
+                source.searchPageData!.loadPage!(text, i, options),
+                i == 1,
               );
             },
       loadNext: source.searchPageData!.loadNext == null
           ? null
           : (i) {
-              return source.searchPageData!.loadNext!(
-                text,
-                i,
-                options,
+              return _watchEmpty(
+                source.searchPageData!.loadNext!(text, i, options),
+                i == null,
               );
             },
     );

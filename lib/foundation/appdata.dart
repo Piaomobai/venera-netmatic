@@ -59,6 +59,8 @@ class Appdata with Init {
   }
 
   void addSearchHistory(String keyword) {
+    keyword = keyword.trim();
+    if (keyword.isEmpty) return;
     if (searchHistory.contains(keyword)) {
       searchHistory.remove(keyword);
     }
@@ -119,7 +121,8 @@ class Appdata with Init {
         }
       }
     }
-    searchHistory = List.from(data['searchHistory'] ?? []);
+    searchHistory = List<String>.from(data['searchHistory'] ?? [])
+      ..removeWhere((e) => e.trim().isEmpty);
     saveData();
   }
 

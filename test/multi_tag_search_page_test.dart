@@ -1,12 +1,62 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:venera_netmatic/foundation/app.dart';
+import 'package:venera_netmatic/foundation/appdata.dart';
+import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
+import 'package:venera_netmatic/foundation/res.dart';
 import 'package:venera_netmatic/pages/multi_tag_search_page.dart';
+import 'package:venera_netmatic/pages/search_page.dart';
 import 'package:venera_netmatic/utils/opencc.dart';
 import 'package:venera_netmatic/utils/tags_translation.dart';
 import 'package:venera_netmatic/utils/translations.dart';
 
+class _FakeSource implements ComicSource {
+  _FakeSource(this.searchPageData);
+
+  @override
+  String get key => 'ui-multi';
+
+  @override
+  String get name => 'UiSource';
+
+  @override
+  final SearchPageData? searchPageData;
+
+  @override
+  TagSuggestionSelectFunc? get onTagSuggestionSelected => null;
+
+  @override
+  bool get enableTagsSuggestions => false;
+
+  @override
+  bool get enableTagsTranslate => false;
+
+  @override
+  Future<void> ensureInitialized() async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Comic _comic(String id, List<String> tags) =>
+    Comic('Comic $id', '', id, null, tags, '', 'ui-multi', null, null);
+
+/// 测试环境没有封面图片缓存目录，忽略封面加载错误，只关注布局与逻辑。
+void _ignoreCoverErrors() {
+  final original = FlutterError.onError;
+  FlutterError.onError = (details) {
+    if (details.library == 'image resource service') return;
+    original?.call(details);
+  };
+  addTearDown(() => FlutterError.onError = original);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory temp;
+  var empty = false;
 
   setUpAll(() async {
     AppTranslation.translations = {
@@ -15,32 +65,130 @@ void main() {
     };
     await OpenCC.init();
     await TagsTranslation.readData();
+    temp = await Directory.systemTemp.createTemp('multi-ui-');
+    App.dataPath = temp.path;
+    // 测试中不启动桌面窗口与云同步，只验证页面布局和搜索逻辑。
+    App.isHeadless = true;
+    ComicSourceManager().add(
+      _FakeSource(
+        SearchPageData(null, (query, page, options) async {
+          if (empty || page > 1 || query.contains(' ')) return const Res([]);
+          return Res([
+            _comic('1', ['其他', '連褲絲襪', '全彩']),
+            _comic('2', ['連褲絲襪']),
+          ]);
+        }, null),
+      ),
+    );
+    appdata.settings['searchSources'] = ['ui-multi'];
   });
 
-  // 手机竖屏、平板和桌面窗口宽度下都应能正常布局，且展开后无溢出。
-  for (final size in const [Size(320, 640), Size(768, 1024), Size(1280, 800)]) {
-    testWidgets('lays out at ${size.width.toInt()}px wide', (tester) async {
+  tearDownAll(() async {
+    App.isHeadless = false;
+    ComicSourceManager().remove('ui-multi');
+    await temp.delete(recursive: true);
+  });
+
+  // 手机竖屏、平板和桌面窗口宽度下都应能正常布局。
+  const sizes = [Size(320, 640), Size(768, 1024), Size(1280, 800)];
+
+  for (final size in sizes) {
+    testWidgets('results page at ${size.width.toInt()}px', (tester) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      empty = false;
+      _ignoreCoverErrors();
+      // 搜索历史写入使用真实文件 IO，需要在真实异步环境中完成。
+      await tester.runAsync(() async {
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(body: MultiTagSearchResultPage(text: '連褲襪 全彩')),
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('Comic 1'), findsOneWidget);
+      expect(find.text('Comic 2'), findsNothing);
+      // 命中的标签排在最前面，并标注来源。
+      expect(find.text('Uisource'), findsWidgets);
+      expect(appdata.searchHistory.first, '連褲襪 全彩');
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byIcon(Icons.tune));
+      await tester.pumpAndSettle();
+      expect(find.text('Queries per tag'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(minutes: 1));
+    });
+
+    testWidgets('synonym dialog at ${size.width.toInt()}px', (tester) async {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       await tester.pumpWidget(
-        const MaterialApp(home: MultiTagSearchPage(initialText: '全彩 連褲襪 -ntr')),
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showMultiTagSynonymsDialog(context, '連褲襪'),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
       );
+      await tester.tap(find.text('open'));
       await tester.pumpAndSettle();
-      expect(find.text('Multi-tag Fuzzy Search'), findsOneWidget);
-      await tester.tap(find.text('Expanded keywords'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('连裤丝袜'), findsWidgets);
-      await tester.scrollUntilVisible(
-        find.text('Search Options'),
-        200,
-        scrollable: find.byType(Scrollable).first,
+      expect(find.text('Current search'), findsOneWidget);
+      expect(find.text('连裤丝袜'), findsOneWidget);
+      expect(
+        find.text('Custom synonyms (applies to every search)'),
+        findsOneWidget,
       );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Search Options'));
-      await tester.pumpAndSettle();
-      expect(find.text('Fuzzy matching'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
+
+  for (final size in sizes) {
+    testWidgets('search page multi-tag mode at ${size.width.toInt()}px', (
+      tester,
+    ) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      appdata.settings['defaultSearchTarget'] = '_multi_tag_';
+      addTearDown(() => appdata.settings['defaultSearchTarget'] = null);
+      await tester.pumpWidget(const MaterialApp(home: SearchPage()));
+      await tester.pumpAndSettle();
+      expect(find.text('Multi-tag Fuzzy Search'), findsOneWidget);
+      expect(find.text('Matching'), findsOneWidget);
+      expect(find.text('Queries per tag'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('shows empty state when nothing matches', (tester) async {
+    empty = true;
+    _ignoreCoverErrors();
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(body: MultiTagSearchResultPage(text: '全彩 不存在')),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('No comics match all tags'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(minutes: 1));
+  });
+
+  test('blank search history entries are ignored', () {
+    appdata.addSearchHistory('   ');
+    expect(appdata.searchHistory.where((e) => e.trim().isEmpty), isEmpty);
+  });
 }

@@ -34,9 +34,13 @@ class ComicTile extends StatelessWidget {
     this.onLongPressed,
     this.overlayBuilder,
     this.heroID,
+    this.highlightTag,
   });
 
   final Comic comic;
+
+  /// 返回 true 的标签会以强调色显示，例如多标签搜索命中的标签。
+  final bool Function(String tag)? highlightTag;
 
   final bool enableLongPressed;
 
@@ -260,6 +264,7 @@ class ComicTile extends StatelessWidget {
                     description: comic.description,
                     badge: badge ?? comic.language,
                     tags: comic.tags,
+                    highlightTag: highlightTag,
                     maxLines: 2,
                     enableTranslate:
                         ComicSource.find(
@@ -518,6 +523,7 @@ class _ComicDescription extends StatelessWidget {
     this.maxLines = 2,
     this.tags,
     this.rating,
+    this.highlightTag,
   });
 
   final String title;
@@ -525,6 +531,7 @@ class _ComicDescription extends StatelessWidget {
   final String description;
   final String? badge;
   final List<String>? tags;
+  final bool Function(String tag)? highlightTag;
   final int maxLines;
   final bool enableTranslate;
   final double? rating;
@@ -591,6 +598,8 @@ class _ComicDescription extends StatelessWidget {
                           decoration: BoxDecoration(
                             color: s == "Unavailable"
                                 ? context.colorScheme.errorContainer
+                                : highlightTag?.call(s) == true
+                                ? context.colorScheme.primaryContainer
                                 : context.colorScheme.secondaryContainer,
                             borderRadius: BorderRadius.circular(8),
                           ),
@@ -600,7 +609,15 @@ class _ComicDescription extends StatelessWidget {
                               enableTranslate
                                   ? TagsTranslation.translateTag(s)
                                   : s.split(':').last,
-                              style: const TextStyle(fontSize: 12),
+                              style: highlightTag?.call(s) == true
+                                  ? TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: context
+                                          .colorScheme
+                                          .onPrimaryContainer,
+                                    )
+                                  : const TextStyle(fontSize: 12),
                               softWrap: true,
                               overflow: TextOverflow.ellipsis,
                               maxLines: 1,
@@ -742,9 +759,12 @@ class SliverGridComics extends StatefulWidget {
     this.onLongPressed,
     this.overlayBuilder,
     this.selections,
+    this.highlightTag,
   });
 
   final List<Comic> comics;
+
+  final bool Function(Comic comic, String tag)? highlightTag;
 
   final Map<Comic, bool>? selections;
 
@@ -832,6 +852,7 @@ class _SliverGridComicsState extends State<SliverGridComics> {
       onTap: widget.onTap,
       onLongPressed: widget.onLongPressed,
       overlayBuilder: widget.overlayBuilder,
+      highlightTag: widget.highlightTag,
     );
   }
 }
@@ -847,11 +868,14 @@ class _SliverGridComics extends StatelessWidget {
     this.onLongPressed,
     this.overlayBuilder,
     this.selection,
+    this.highlightTag,
   });
 
   final List<Comic> comics;
 
   final List<int> heroIDs;
+
+  final bool Function(Comic comic, String tag)? highlightTag;
 
   final Map<Comic, bool>? selection;
 
@@ -890,6 +914,9 @@ class _SliverGridComics extends StatelessWidget {
               : null,
           overlayBuilder: overlayBuilder,
           heroID: heroIDs[index],
+          highlightTag: highlightTag == null
+              ? null
+              : (tag) => highlightTag!(comics[index], tag),
         );
         if (selection == null) {
           return comic;
@@ -953,7 +980,13 @@ class ComicList extends StatefulWidget {
     this.controller,
     this.refreshHandlerCallback,
     this.enablePageStorage = false,
+    this.badgeBuilder,
+    this.highlightTag,
   });
+
+  final String? Function(Comic)? badgeBuilder;
+
+  final bool Function(Comic comic, String tag)? highlightTag;
 
   final Future<Res<List<Comic>>> Function(int page)? loadPage;
 
@@ -1256,6 +1289,8 @@ class ComicListState extends State<ComicList> {
         SliverGridComics(
           comics: _data[_page] ?? const [],
           menuBuilder: widget.menuBuilder,
+          badgeBuilder: widget.badgeBuilder,
+          highlightTag: widget.highlightTag,
         ),
         if (_data[_page]!.length > 6 && _maxPage != 1)
           _buildSliverPageSelector(),
@@ -1301,6 +1336,8 @@ class ComicListState extends State<ComicList> {
         SliverGridComics(
           comics: _data.values.expand((element) => element).toList(),
           menuBuilder: widget.menuBuilder,
+          badgeBuilder: widget.badgeBuilder,
+          highlightTag: widget.highlightTag,
           onLastItemBuild: () {
             if (_error == null &&
                 (_maxPage == null || _data.length < _maxPage!)) {

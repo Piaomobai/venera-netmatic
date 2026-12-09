@@ -69,6 +69,7 @@ class _ExploreSettingsState extends State<ExploreSettings> {
           settingKey: "defaultSearchTarget",
           optionTranslation: {
             '_aggregated_': "Aggregated".tl,
+            '_multi_tag_': "Multi-tag Fuzzy Search".tl,
             ...((){
               var map = <String, String>{};
               for (var c in ComicSource.all()) {

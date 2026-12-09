@@ -39,6 +39,11 @@ class _SearchPageState extends State<SearchPage> {
 
   bool aggregatedSearch = false;
 
+  /// 多标签模糊搜索模式：与聚合搜索互斥，可多选漫画源。
+  bool multiTagSearch = false;
+
+  Set<String> multiTagSources = {};
+
   var focusNode = FocusNode();
 
   var options = <String>[];
@@ -48,6 +53,19 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   void search([String? text]) {
+    text = (text ?? controller.text).trim();
+    if (multiTagSearch) {
+      if (text.isEmpty) return;
+      context
+          .to(
+            () => MultiTagSearchResultPage(
+              text: text!,
+              sources: searchSources.where(multiTagSources.contains).toList(),
+            ),
+          )
+          .then((_) => update());
+      return;
+    }
     if (aggregatedSearch) {
       context
           .to(
@@ -153,6 +171,9 @@ class _SearchPageState extends State<SearchPage> {
     var defaultSearchTarget = appdata.settings['defaultSearchTarget'];
     if (defaultSearchTarget == "_aggregated_") {
       aggregatedSearch = true;
+    } else if (defaultSearchTarget == "_multi_tag_") {
+      multiTagSearch = true;
+      multiTagSources = searchSources.toSet();
     } else if (defaultSearchTarget != null &&
         searchSources.contains(defaultSearchTarget)) {
       searchTarget = defaultSearchTarget;
@@ -279,8 +300,21 @@ class _SearchPageState extends State<SearchPage> {
               children: sources.map((e) {
                 return OptionChip(
                   text: e.name,
-                  isSelected: searchTarget == e.key || aggregatedSearch,
+                  isSelected: multiTagSearch
+                      ? multiTagSources.contains(e.key)
+                      : searchTarget == e.key || aggregatedSearch,
                   onTap: () {
+                    if (multiTagSearch) {
+                      setState(() {
+                        if (!multiTagSources.remove(e.key)) {
+                          multiTagSources.add(e.key);
+                        }
+                        if (multiTagSources.isEmpty) {
+                          multiTagSources.add(e.key);
+                        }
+                      });
+                      return;
+                    }
                     if (aggregatedSearch) return;
                     setState(() {
                       searchTarget = e.key;
@@ -292,26 +326,35 @@ class _SearchPageState extends State<SearchPage> {
             ),
             ListTile(
               contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.manage_search),
-              title: Text("Multi-tag Fuzzy Search".tl),
-              subtitle: Text(
-                "Search all sources with several tags, synonyms included".tl,
-              ),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () {
-                context
-                    .to(() => MultiTagSearchPage(initialText: controller.text))
-                    .then((_) => update());
-              },
-            ),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
               title: Text("Aggregated Search".tl),
               leading: Checkbox(
                 value: aggregatedSearch,
                 onChanged: (value) {
                   setState(() {
                     aggregatedSearch = value ?? false;
+                    if (aggregatedSearch) multiTagSearch = false;
+                  });
+                },
+              ),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text("Multi-tag Fuzzy Search".tl),
+              subtitle: Text(
+                "Search several tags across sources, expanding synonyms and Traditional/Simplified forms"
+                    .tl,
+              ),
+              leading: Checkbox(
+                value: multiTagSearch,
+                onChanged: (value) {
+                  setState(() {
+                    multiTagSearch = value ?? false;
+                    if (multiTagSearch) {
+                      aggregatedSearch = false;
+                      if (multiTagSources.isEmpty) {
+                        multiTagSources = searchSources.toSet();
+                      }
+                    }
                   });
                 },
               ),
@@ -328,6 +371,14 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Widget buildSearchOptions() {
+    if (multiTagSearch) {
+      return SliverToBoxAdapter(
+        child: MultiTagSearchOptionsView(
+          text: controller.text,
+          onChanged: update,
+        ).paddingHorizontal(16),
+      );
+    }
     if (aggregatedSearch) {
       return const SliverToBoxAdapter(child: SizedBox());
     }
