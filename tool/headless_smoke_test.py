@@ -91,7 +91,7 @@ class Dav(http.server.BaseHTTPRequestHandler):
     def do_PUT(self):
         data = self.rfile.read(int(self.headers.get('Content-Length', '0')))
         key = self.path_key()
-        if self.fail_backup and key.endswith('.venera'):
+        if self.fail_backup and key.endswith(('.venera', '.venera.uploading')):
             return self.reply(503)
         with self.lock:
             self.files[key] = data
