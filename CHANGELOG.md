@@ -1,5 +1,9 @@
 # 更新记录
 
+## 2.3.1+13 — 2026-12-09
+
+- 修复 Linux / Docker 下 Headless 模式启动后卡住、所有命令无响应的问题：2.1.3 起 Headless 不再显示窗口，导致 Flutter 引擎从未启动。现在会在不显示窗口的前提下显式 realize 视图以启动引擎，Docker `--self-test` 恢复正常。
+
 ## 2.3.0+12 — 2026-12-09
 
 - Headless 新增 `multi-search` 命令，CLI 与 HTTP API 均可进行多标签模糊搜索，与 GUI 共用同一套扩展、并发控制和本地校验逻辑。

@@ -152,6 +152,13 @@ static void my_application_activate(GApplication* application) {
   fl_method_channel_set_method_call_handler(
     self->clipboard_channel, handle_clipboard_call, self, nullptr);
 
+  if (is_headless) {
+    // Flutter's Linux embedder only starts the engine from the view's realize
+    // callback. Headless mode never shows the window, so realize the view
+    // explicitly; otherwise Dart never runs and every command hangs.
+    gtk_widget_realize(GTK_WIDGET(view));
+  }
+
   gtk_widget_hide(GTK_WIDGET(window));
 
   if (!is_headless) {
