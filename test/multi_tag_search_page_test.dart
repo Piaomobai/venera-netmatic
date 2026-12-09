@@ -111,8 +111,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Comic 1'), findsOneWidget);
       expect(find.text('Comic 2'), findsNothing);
-      // 命中的标签排在最前面，并标注来源。
-      expect(find.text('Uisource'), findsWidgets);
+      // 只有一个漫画源时直接显示分页结果，并显示扫描进度。
+      expect(find.textContaining('matched'), findsWidgets);
       expect(appdata.searchHistory.first, '連褲襪 全彩');
       expect(tester.takeException(), isNull);
 

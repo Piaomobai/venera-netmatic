@@ -18,6 +18,7 @@ import 'package:venera_netmatic/foundation/scheduler/tasks/comic_download_planne
 import 'package:venera_netmatic/network/download.dart';
 import 'package:venera_netmatic/pages/comic_source_page.dart';
 import 'package:venera_netmatic/utils/data_sync.dart';
+import 'package:venera_netmatic/utils/filtered_pager.dart';
 import 'package:venera_netmatic/utils/multi_tag_search.dart';
 import 'cli.dart';
 import 'download_queue.dart';
@@ -273,11 +274,59 @@ class HeadlessCommands {
       'sourceKey': s.key,
       'category': category,
       'param': param,
-      'items': checked(result).map((comic) => comic.toJson()).toList(),
+      ...filterItems(checked(result), [category]),
       'pagination': 'page',
       'page': number,
       'maxPage': result.subData,
     });
+  }
+
+  /// `--filter`：按追加的标签在本地筛选这一页结果，与 GUI 的“筛选标签”一致。
+  /// 只筛选当前这一页，需要更多结果时由调用方继续翻页。
+  Map<String, dynamic> filterItems(List<Comic> items, List<String> baseTerms) {
+    final terms = request.strings('filter');
+    if (terms == null) {
+      return {'items': items.map((e) => e.toJson()).toList()};
+    }
+    final expander = MultiTagQueryExpander.forApp(
+      enableFuzzy: appdata.settings['multiTagSearchFuzzy'] != false,
+      customSynonyms:
+          (appdata.settings['multiTagSearchSynonyms'] as String?) ?? '',
+    );
+    final checks = checkTagFilterTerms(
+      baseTerms: baseTerms
+          .expand(splitMultiTagInput)
+          .where((t) => !t.startsWith('language:'))
+          .toList(),
+      existing: const [],
+      input: terms.expand(splitMultiTagInput).toList(),
+      expander: expander,
+    );
+    final accepted = checks.where((c) => c.ok).map((c) => c.term).toList();
+    final filter = LocalTagFilter(
+      expander.expandAll(accepted),
+      expander.normalize,
+    );
+    final result = filter.apply(items, hasMore: true);
+    return {
+      'items': result.items.map((e) => e.toJson()).toList(),
+      'filter': {
+        'terms': accepted,
+        'rejected': [
+          for (final c in checks)
+            if (!c.ok)
+              {
+                'term': c.term,
+                'reason': c.issue!.name,
+                'conflictsWith': c.other,
+              },
+        ],
+        'rawCount': result.rawCount,
+        'matched': result.items.length,
+        'unverified': result.unverified,
+        'untagged': result.untagged,
+      },
+    };
   }
 
   Future<CliResult> querySearch(
@@ -338,7 +387,7 @@ class HeadlessCommands {
     }
     return CliResult({
       'sourceKey': s.key,
-      'items': checked(result).map((e) => e.toJson()).toList(),
+      ...filterItems(checked(result), [query]),
       'pagination': pagination,
       if (pagination == 'page') 'page': request.integer('page', 1),
       if (pagination == 'page') 'maxPage': result.subData,

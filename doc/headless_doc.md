@@ -116,15 +116,15 @@ HTTP 命令异步返回 request ID，使用该 ID 查询结果或取消。已接
 | `sources logout <sourceKey>` | 清理源会话，保留设置，支持重复退出 |
 | `sources verify <sourceKey>` | 远端校验当前会话，不自动重登 |
 | `sources reauth <sourceKey>` | 使用已保存密码重新认证 |
-| `search <sourceKey> <query>` | 单源搜索；`--page N` 或 `--cursor VALUE`；`--options '["value"]'` |
+| `search <sourceKey> <query>` | 单源搜索；`--page N` 或 `--cursor VALUE`；`--options '["value"]'`；`--filter '["标签"]'` 在本页结果中追加标签筛选 |
 | `multi-search <tag> [tag...]` | 多标签模糊搜索：本地扩展繁简、同义词和标签对照后跨源搜索并校验所有标签；`--sources/--max-queries/--pages/--no-fuzzy/--synonyms/--offset/--limit`，详见 [多标签模糊搜索](multi_tag_search.md#headless-用法) |
 | `ranking options <sourceKey>` | 源支持的排行周期及分页方式 |
 | `ranking get <sourceKey> <option>` | 读取排行；`--page N` 或 `--cursor VALUE` |
 | `categories list <sourceKey>` | 完整分类/标签目录及查询目标，支持 `--query/--offset/--limit`；随机展示分组也返回完整目录 |
 | `categories options <sourceKey> <category>` | 分类筛选值及默认值，可传 `--param`；等待源动态选项加载 |
-| `categories get <sourceKey> <category>` | 分类漫画；`--param VALUE --options '["value"]' --page N` |
+| `categories get <sourceKey> <category>` | 分类漫画；`--param VALUE --options '["value"]' --page N`；`--filter '["标签"]'` 在本页结果中追加标签筛选，见 [筛选单页结果](multi_tag_search.md#筛选单页结果--filter) |
 | `tags resolve <sourceKey> <namespace> <tag>` | 将详情标签解析为源定义的搜索/分类目标；不启动 GUI |
-| `tags search <sourceKey> <namespace> <tag>` | 按 App 点击标签的源规则直接查询漫画；支持 `--page/--cursor/--options` |
+| `tags search <sourceKey> <namespace> <tag>` | 按 App 点击标签的源规则直接查询漫画；支持 `--page/--cursor/--options`，以及 `--filter '["标签"]'` 追加标签筛选 |
 | `comic get <sourceKey> <comicId>` | 漫画详情 |
 | `comic chapters <sourceKey> <comicId>` | 章节目录 |
 | `library list` | 本地书库 |

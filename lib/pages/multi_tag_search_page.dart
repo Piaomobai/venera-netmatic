@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:shimmer_animation/shimmer_animation.dart';
 import 'package:sliver_tools/sliver_tools.dart';
 import 'package:venera_netmatic/components/components.dart';
 import 'package:venera_netmatic/foundation/app.dart';
@@ -6,6 +7,8 @@ import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/res.dart';
 import 'package:venera_netmatic/pages/settings/settings_page.dart';
+import 'package:venera_netmatic/pages/tag_filter.dart';
+import 'package:venera_netmatic/utils/filtered_pager.dart';
 import 'package:venera_netmatic/utils/multi_tag_search.dart';
 import 'package:venera_netmatic/utils/translations.dart';
 
@@ -404,8 +407,70 @@ class MultiTagGroupPreview extends StatelessWidget {
   }
 }
 
-/// 多标签模糊搜索结果页，样式与单源搜索结果页一致：
-/// 顶部搜索栏、设置按钮、分页及漫画卡片列表，并高亮命中的标签。
+/// 单个漫画源的多标签搜索抓取：每次读取各候选查询的同一来源页，
+/// 合并、去重并在本地校验后交给 [FilteredPager] 按固定数量分页。
+class MultiTagSourceFetcher {
+  MultiTagSourceFetcher({
+    required this.adapter,
+    required this.groups,
+    required this.normalize,
+    required this.maxQueries,
+    this.decorate,
+  });
+
+  final MultiTagSourceAdapter adapter;
+
+  final List<MultiTagTermGroup> groups;
+
+  final String Function(String) normalize;
+
+  final int maxQueries;
+
+  final Comic Function(Comic comic)? decorate;
+
+  MultiTagSearchRunner? _runner;
+
+  /// 最近一次抓取时该源的状态。
+  MultiTagSourceStatus? lastStatus;
+
+  Future<Res<FilteredFetchResult>> call(int sourcePage) async {
+    var runner = MultiTagSearchRunner(
+      sources: [adapter],
+      groups: groups,
+      normalize: normalize,
+      options: MultiTagSearchOptions(
+        maxQueriesPerTerm: maxQueries,
+        pagesPerQuery: 1,
+        startPage: sourcePage,
+      ),
+    );
+    _runner = runner;
+    await runner.run();
+    var status = runner.statuses[adapter.key]!;
+    lastStatus = status;
+    if (status.state == MultiTagSourceState.error) {
+      return Res(null, errorMessage: status.errors.firstOrNull);
+    }
+    return Res(
+      FilteredFetchResult(
+        items: [
+          for (var r in runner.results) decorate?.call(r.comic) ?? r.comic,
+        ],
+        rawCount: status.rawResults,
+        hasMore: status.rawResults > 0,
+        unverified: status.unverifiedSkipped,
+      ),
+    );
+  }
+
+  void cancel() => _runner?.cancel();
+}
+
+/// 多标签模糊搜索结果页。
+///
+/// 只搜索一个漫画源时直接显示分页结果；搜索多个漫画源时与聚合搜索一致，
+/// 先按漫画源分行预览，点击某个漫画源再查看该源的完整分页结果。
+/// 每个漫画源使用固定每页数量的“边看边抓”分页，来源到底前总页数显示为 “?”。
 class MultiTagSearchResultPage extends StatefulWidget {
   const MultiTagSearchResultPage({super.key, required this.text, this.sources});
 
@@ -433,18 +498,7 @@ class _MultiTagSearchResultPageState extends State<MultiTagSearchResultPage> {
   /// 每次搜索条件变化时递增，用于重建结果列表。
   int generation = 0;
 
-  final Map<String, MultiTagSourceAdapter> _adapters = {};
-
-  /// 结果页第 N 页对应的源页码起点；某页全部被过滤时会自动读取下一页。
-  final Map<int, int> _sourcePageStart = {};
-
-  final Set<String> _seen = {};
-
-  MultiTagSearchRunner? currentRunner;
-
-  bool firstPageEmpty = false;
-
-  int skippedUnverified = 0;
+  final Map<String, FilteredPager> pagers = {};
 
   @override
   void initState() {
@@ -460,35 +514,33 @@ class _MultiTagSearchResultPageState extends State<MultiTagSearchResultPage> {
 
   @override
   void dispose() {
-    currentRunner?.cancel();
+    for (var p in pagers.values) {
+      p.dispose();
+    }
     super.dispose();
   }
 
   void reset() {
-    currentRunner?.cancel();
-    currentRunner = null;
+    for (var p in pagers.values) {
+      p.dispose();
+    }
+    pagers.clear();
     expander = MultiTagSearchSettings.expander();
     groups = expander.expandAll(splitMultiTagInput(text));
-    _adapters.clear();
-    _sourcePageStart
-      ..clear()
-      ..[1] = 1;
-    _seen.clear();
-    firstPageEmpty = false;
-    skippedUnverified = 0;
+    for (var key in sources) {
+      var source = ComicSource.find(key);
+      if (source?.searchPageData == null) continue;
+      var fetcher = MultiTagSourceFetcher(
+        adapter: MultiTagSourceAdapter.fromComicSource(source!),
+        groups: groups,
+        normalize: expander.normalize,
+        maxQueries: MultiTagSearchSettings.maxQueries,
+        decorate: decorate,
+      );
+      pagers[key] = FilteredPager(fetch: fetcher.call, maxEmptyStreak: 5)
+        ..onCancel = fetcher.cancel;
+    }
     generation++;
-  }
-
-  bool _updateScheduled = false;
-
-  /// 进度回调可能在构建期间同步触发，合并到下一个微任务再刷新。
-  void _scheduleUpdate(int gen) {
-    if (_updateScheduled) return;
-    _updateScheduled = true;
-    Future.microtask(() {
-      _updateScheduled = false;
-      if (mounted && gen == generation) setState(() {});
-    });
   }
 
   void search(String value) {
@@ -502,67 +554,8 @@ class _MultiTagSearchResultPageState extends State<MultiTagSearchResultPage> {
     });
   }
 
-  MultiTagSourceAdapter adapter(String key) {
-    return _adapters.putIfAbsent(
-      key,
-      () => MultiTagSourceAdapter.fromComicSource(ComicSource.find(key)!),
-    );
-  }
-
-  Future<Res<List<Comic>>> loadPage(int page) async {
-    var gen = generation;
-    if (groups.where((g) => !g.excluded).isEmpty) {
-      return Res(null, errorMessage: "Please enter at least one tag".tl);
-    }
-    var keys = sources.where((k) => ComicSource.find(k) != null).toList();
-    if (keys.isEmpty) {
-      return Res(null, errorMessage: "No Search Sources".tl);
-    }
-    var known = _sourcePageStart.keys.where((k) => k <= page).toList()..sort();
-    var base = known.isEmpty ? 1 : known.last;
-    var sourcePage = (_sourcePageStart[base] ?? 1) + (page - base);
-    // 某一页的结果全部被本地过滤掉时，继续读取后续页，最多 3 次。
-    for (var attempt = 0; attempt < 3; attempt++) {
-      var runner = MultiTagSearchRunner(
-        sources: keys.map(adapter).toList(),
-        groups: groups,
-        normalize: expander.normalize,
-        options: MultiTagSearchOptions(
-          maxQueriesPerTerm: MultiTagSearchSettings.maxQueries,
-          pagesPerQuery: 1,
-          startPage: sourcePage,
-        ),
-      );
-      currentRunner = runner;
-      await runner.run(onUpdate: () => _scheduleUpdate(gen));
-      if (gen != generation) return const Res([]);
-      var statuses = runner.statuses.values;
-      var fresh = runner.results
-          .where((r) => _seen.add('${r.sourceKey}\u0000${r.comic.id}'))
-          .toList();
-      skippedUnverified += statuses.fold(0, (a, s) => a + s.unverifiedSkipped);
-      if (fresh.isNotEmpty) {
-        _sourcePageStart[page + 1] = sourcePage + 1;
-        return Res(fresh.map(decorate).toList());
-      }
-      var errors = statuses.expand((s) => s.errors).toList();
-      if (statuses.every((s) => s.state == MultiTagSourceState.error)) {
-        return Res(null, errorMessage: errors.first);
-      }
-      var hasMore = statuses.any((s) => s.rawResults > 0);
-      if (!hasMore) break;
-      sourcePage++;
-    }
-    if (page == 1) {
-      firstPageEmpty = true;
-      _scheduleUpdate(gen);
-    }
-    return const Res([]);
-  }
-
   /// 把命中的标签排到最前面，确保卡片上能看到。
-  Comic decorate(MultiTagSearchResult r) {
-    var comic = r.comic;
+  Comic decorate(Comic comic) {
     var tags = comic.tags;
     if (tags == null || tags.isEmpty) return comic;
     var matched = matchedTagsOf(comic, groups, expander.normalize);
@@ -587,124 +580,89 @@ class _MultiTagSearchResultPageState extends State<MultiTagSearchResultPage> {
     return false;
   }
 
+  String? get inputError {
+    if (groups.where((g) => !g.excluded).isEmpty) {
+      return "Please enter at least one tag".tl;
+    }
+    if (pagers.isEmpty) return "No Search Sources".tl;
+    return null;
+  }
+
+  String get groupsText =>
+      groups.map((g) => g.excluded ? '-${g.input}' : g.input).join(' + ');
+
   @override
   Widget build(BuildContext context) {
-    return ComicList(
-      key: ValueKey('multi-tag-$generation'),
-      errorLeading: Column(
-        mainAxisSize: MainAxisSize.min,
+    var error = inputError;
+    if (error != null) {
+      return Column(
         children: [
           AppSearchBar(controller: controller, action: buildAction()),
-          buildStatus(),
-        ],
-      ),
-      leadingSliver: MultiSliver(
-        children: [
-          SliverSearchBar(controller: controller, action: buildAction()),
-          SliverToBoxAdapter(child: buildStatus()),
-        ],
-      ),
-      trailingSliver: firstPageEmpty
-          ? SliverToBoxAdapter(child: buildEmpty())
-          : null,
-      loadPage: loadPage,
-      badgeBuilder: (c) => ComicSource.find(c.sourceKey)?.name,
-      highlightTag: highlight,
-    );
-  }
-
-  Widget buildStatus() {
-    var runner = currentRunner;
-    var groupsText = groups
-        .map((g) => g.excluded ? '-${g.input}' : g.input)
-        .join(' + ');
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          "${"Multi-tag Fuzzy Search".tl} · $groupsText",
-          style: ts.s12.copyWith(color: context.colorScheme.outline),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        if (runner != null) ...[
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (var s in runner.statuses.values) buildSourceStatus(s),
-            ],
+          buildTitle(),
+          Expanded(
+            child: NetworkError(
+              withAppbar: false,
+              message: error,
+              retry: () => setState(reset),
+            ),
           ),
         ],
-      ],
-    ).paddingHorizontal(16).paddingVertical(4);
-  }
-
-  Widget buildSourceStatus(MultiTagSourceStatus s) {
-    var (icon, color) = switch (s.state) {
-      MultiTagSourceState.waiting => (
-        Icons.schedule,
-        context.colorScheme.outline,
-      ),
-      MultiTagSourceState.loading => (Icons.sync, context.colorScheme.primary),
-      MultiTagSourceState.done => (
-        Icons.check_circle_outline,
-        context.colorScheme.primary,
-      ),
-      MultiTagSourceState.error => (
-        Icons.error_outline,
-        context.colorScheme.error,
-      ),
-    };
-    var error = s.errors.firstOrNull;
-    if (error != null && error.startsWith("CloudflareException")) {
-      error = "Cloudflare verification required".tl;
+      );
     }
-    var label = s.state == MultiTagSourceState.loading
-        ? "${s.source.name} ${s.finishedRequests}/${s.totalRequests}"
-        : "${s.source.name} ${s.matchedResults}";
-    return Tooltip(
-      message: error ?? '',
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(
-          border: Border.all(color: context.colorScheme.outlineVariant),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Row(
+    if (pagers.length == 1) {
+      var pager = pagers.values.first;
+      return MultiTagSourceResultList(
+        key: ValueKey('multi-tag-$generation'),
+        pager: pager,
+        highlight: highlight,
+        leading: [
+          SliverSearchBar(controller: controller, action: buildAction()),
+          SliverToBoxAdapter(child: buildTitle()),
+        ],
+        errorLeading: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 14, color: color),
-            const SizedBox(width: 4),
-            Text(label, style: ts.s12),
+            AppSearchBar(controller: controller, action: buildAction()),
+            buildTitle(),
           ],
         ),
-      ),
+      );
+    }
+    return SmoothCustomScrollView(
+      slivers: [
+        SliverSearchBar(controller: controller, action: buildAction()),
+        SliverToBoxAdapter(child: buildTitle()),
+        SliverList(
+          key: ValueKey('multi-tag-$generation'),
+          delegate: SliverChildBuilderDelegate((context, index) {
+            var key = pagers.keys.elementAt(index);
+            var source = ComicSource.find(key)!;
+            return _MultiTagSourcePreview(
+              key: ValueKey('$generation-$key'),
+              name: source.name,
+              pager: pagers[key]!,
+              onTap: () => context.to(
+                () => MultiTagSourceResultPage(
+                  title: source.name,
+                  subtitle: groupsText,
+                  pager: pagers[key]!,
+                  highlight: highlight,
+                ),
+              ),
+            );
+          }, childCount: pagers.length),
+        ),
+      ],
     );
   }
 
-  Widget buildEmpty() {
-    return Column(
-      children: [
-        Icon(Icons.search_off, size: 48, color: context.colorScheme.outline),
-        const SizedBox(height: 8),
-        Text(
-          "No comics match all tags".tl,
-          style: ts.s16,
-          textAlign: TextAlign.center,
-        ),
-        const SizedBox(height: 4),
-        Text(
-          skippedUnverified > 0
-              ? "@n results were skipped because the source list does not include tags"
-                    .tlParams({'n': skippedUnverified})
-              : "Try fewer tags, enable fuzzy matching or add synonyms".tl,
-          style: ts.s12.copyWith(color: context.colorScheme.outline),
-          textAlign: TextAlign.center,
-        ),
-      ],
-    ).paddingAll(24);
+  Widget buildTitle() {
+    return Text(
+      "${"Multi-tag Fuzzy Search".tl} · $groupsText",
+      style: ts.s12.copyWith(color: context.colorScheme.outline),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    ).paddingHorizontal(16).paddingVertical(4);
   }
 
   Widget buildAction() {
@@ -732,6 +690,246 @@ class _MultiTagSearchResultPageState extends State<MultiTagSearchResultPage> {
             setState(reset);
           }
         },
+      ),
+    );
+  }
+}
+
+/// 聚合样式中一个漫画源的预览行：显示筛选后的第一页，点击查看完整结果。
+class _MultiTagSourcePreview extends StatefulWidget {
+  const _MultiTagSourcePreview({
+    super.key,
+    required this.name,
+    required this.pager,
+    required this.onTap,
+  });
+
+  final String name;
+
+  final FilteredPager pager;
+
+  final VoidCallback onTap;
+
+  @override
+  State<_MultiTagSourcePreview> createState() => _MultiTagSourcePreviewState();
+}
+
+class _MultiTagSourcePreviewState extends State<_MultiTagSourcePreview>
+    with AutomaticKeepAliveClientMixin {
+  static const _kComicHeight = 162.0;
+
+  static const _kLeftPadding = 16.0;
+
+  double get _comicWidth => _kComicHeight * 0.7;
+
+  List<Comic>? comics;
+
+  String? error;
+
+  bool loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    if (error != null) {
+      setState(() {
+        loading = true;
+        error = null;
+      });
+    }
+    var res = await widget.pager.loadPage(1);
+    if (!mounted) return;
+    setState(() {
+      loading = false;
+      if (res.error) {
+        error = res.errorMessage ?? "Unknown error".tl;
+        if (error!.startsWith("CloudflareException")) {
+          error = "Cloudflare verification required".tl;
+        }
+      } else {
+        comics = res.data;
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    Widget content;
+    if (loading) {
+      content = SizedBox(
+        height: _kComicHeight,
+        child: Shimmer(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              var items = (constraints.maxWidth / (_comicWidth + _kLeftPadding))
+                  .ceil();
+              return Stack(
+                children: [
+                  Positioned(
+                    left: 0,
+                    top: 0,
+                    bottom: 0,
+                    child: Row(
+                      children: List.generate(
+                        items,
+                        (_) => Container(
+                          height: _kComicHeight,
+                          width: _comicWidth,
+                          margin: const EdgeInsets.only(left: _kLeftPadding),
+                          decoration: BoxDecoration(
+                            color: context.colorScheme.surfaceContainerLow,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      );
+    } else if (error != null || comics == null || comics!.isEmpty) {
+      content = SizedBox(
+        height: _kComicHeight,
+        child: Column(
+          children: [
+            Row(
+              children: [
+                Icon(error != null ? Icons.error_outline : Icons.search_off),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    error ?? "No comics match all tags".tl,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (error != null)
+                  TextButton(onPressed: load, child: Text("Retry".tl)),
+              ],
+            ),
+            const Spacer(),
+          ],
+        ).paddingHorizontal(16),
+      );
+    } else {
+      content = SizedBox(
+        height: _kComicHeight,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          children: [
+            for (var c in comics!)
+              SimpleComicTile(
+                comic: c,
+                withTitle: true,
+              ).paddingLeft(_kLeftPadding).paddingBottom(2),
+          ],
+        ),
+      );
+    }
+    return InkWell(
+      onTap: widget.onTap,
+      child: Column(
+        children: [
+          ListTile(
+            mouseCursor: SystemMouseCursors.click,
+            title: Text(widget.name),
+            subtitle: FilterProgressText(pager: widget.pager),
+            trailing: const Icon(Icons.chevron_right),
+          ),
+          content,
+        ],
+      ).paddingBottom(16),
+    );
+  }
+
+  @override
+  bool get wantKeepAlive => true;
+}
+
+/// 单个漫画源的多标签搜索分页结果，可嵌入结果页或作为独立页面。
+class MultiTagSourceResultList extends StatelessWidget {
+  const MultiTagSourceResultList({
+    super.key,
+    required this.pager,
+    required this.highlight,
+    this.leading = const [],
+    this.errorLeading,
+  });
+
+  final FilteredPager pager;
+
+  final bool Function(Comic comic, String tag) highlight;
+
+  final List<Widget> leading;
+
+  final Widget? errorLeading;
+
+  @override
+  Widget build(BuildContext context) {
+    var progress = FilterProgressText(
+      pager: pager,
+    ).paddingHorizontal(16).paddingVertical(4);
+    return ComicList(
+      errorLeading: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [?errorLeading, progress],
+      ),
+      leadingSliver: MultiSliver(
+        children: [
+          ...leading,
+          SliverToBoxAdapter(child: progress),
+        ],
+      ),
+      trailingSliver: SliverToBoxAdapter(child: FilterEmptyView(pager: pager)),
+      loadPage: pager.loadPage,
+      highlightTag: highlight,
+    );
+  }
+}
+
+/// 从聚合样式点进某个漫画源后的完整结果页，与预览共用同一个分页器。
+class MultiTagSourceResultPage extends StatelessWidget {
+  const MultiTagSourceResultPage({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.pager,
+    required this.highlight,
+  });
+
+  final String title;
+
+  final String subtitle;
+
+  final FilteredPager pager;
+
+  final bool Function(Comic comic, String tag) highlight;
+
+  @override
+  Widget build(BuildContext context) {
+    var topPadding = context.padding.top + 56.0;
+    var header = Text(
+      "${"Multi-tag Fuzzy Search".tl} · $subtitle",
+      style: ts.s12.copyWith(color: context.colorScheme.outline),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    ).paddingHorizontal(16).paddingTop(4);
+    return Scaffold(
+      extendBodyBehindAppBar: true,
+      appBar: Appbar(title: Text(title)),
+      body: MultiTagSourceResultList(
+        pager: pager,
+        highlight: highlight,
+        leading: [SliverToBoxAdapter(child: header.paddingTop(topPadding))],
+        errorLeading: header.paddingTop(topPadding),
       ),
     );
   }

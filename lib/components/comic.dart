@@ -1198,7 +1198,17 @@ class ComicListState extends State<ComicList> {
           if (res.data.isEmpty) {
             setState(() {
               _data[page] = const [];
-              _maxPage ??= page;
+              var max = res.subData;
+              if (max is int && max >= 1) {
+                // 来源告知了确定的总页数（例如本地筛选分页到底后）。
+                // 请求的页超出总页数时退回最后一页，避免停在空页。
+                _maxPage = max;
+                if (page > max && _page == page) {
+                  _page = max;
+                }
+              } else {
+                _maxPage ??= page;
+              }
             });
           } else {
             setState(() {

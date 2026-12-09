@@ -2,6 +2,8 @@ import "package:flutter/material.dart";
 import "package:venera_netmatic/components/components.dart";
 import "package:venera_netmatic/foundation/app.dart";
 import "package:venera_netmatic/foundation/comic_source/comic_source.dart";
+import "package:venera_netmatic/pages/tag_filter.dart";
+import "package:venera_netmatic/utils/filtered_pager.dart";
 import "package:venera_netmatic/utils/translations.dart";
 
 class CategoryComicsPage extends StatefulWidget {
@@ -32,6 +34,29 @@ class _CategoryComicsPageState extends State<CategoryComicsPage> {
   late List<String> optionsValue;
   late String sourceKey;
   String? error;
+
+  /// 在当前分类的结果中追加标签，于本地筛选。
+  final TagFilterState tagFilter = TagFilterState();
+
+  Future<void> openTagFilter() async {
+    var result = await showTagFilterDialog(
+      context,
+      baseTerms: [widget.category],
+      filters: tagFilter.filters,
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      tagFilter.filters
+        ..clear()
+        ..addAll(result);
+    });
+  }
+
+  @override
+  void dispose() {
+    tagFilter.dispose();
+    super.dispose();
+  }
 
   void findData() {
     for (final source in ComicSource.all()) {
@@ -123,6 +148,8 @@ class _CategoryComicsPageState extends State<CategoryComicsPage> {
           loadOptions();
         },
       );
+    } else if (tagFilter.active) {
+      body = buildFiltered(topPadding);
     } else {
       body = ComicList(
         key: Key(widget.category + optionsValue.toString()),
@@ -135,8 +162,53 @@ class _CategoryComicsPageState extends State<CategoryComicsPage> {
 
     return Scaffold(
       extendBodyBehindAppBar: true,
-      appBar: Appbar(title: Text(widget.category)),
+      appBar: Appbar(
+        title: Text(widget.category),
+        actions: [
+          TagFilterButton(active: tagFilter.active, onPressed: openTagFilter),
+        ],
+      ),
       body: body,
+    );
+  }
+
+  Widget buildFiltered(double topPadding) {
+    var pager = tagFilter.pagerFor(
+      '${widget.category}\u0000${widget.param}\u0000$optionsValue',
+      fetch: (filter) => filteredFetchFromPages(
+        (i) => data.load(widget.category, widget.param, optionsValue, i),
+        filter,
+      ),
+    );
+    Widget header() => Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        buildOptions(),
+        TagFilterBar(
+          filters: tagFilter.filters,
+          pager: pager,
+          onEdit: openTagFilter,
+          onRemove: (tag) => setState(() => tagFilter.filters.remove(tag)),
+        ),
+      ],
+    ).paddingTop(topPadding);
+    return ComicList(
+      key: ValueKey(pager),
+      errorLeading: header(),
+      leadingSliver: header().toSliver(),
+      trailingSliver: SliverToBoxAdapter(
+        child: FilterEmptyView(
+          pager: pager,
+          fallback: multiTagFallback(
+            context,
+            sourceKey: sourceKey,
+            baseTerms: [widget.category],
+            filters: tagFilter.filters,
+          ),
+        ),
+      ),
+      loadPage: pager.loadPage,
+      highlightTag: tagFilter.highlight,
     );
   }
 

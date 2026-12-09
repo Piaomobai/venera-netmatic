@@ -165,4 +165,37 @@ void main() {
     final excludedOnly = await run(['multi-search', '-全彩']);
     expect(excludedOnly.code, 'invalid_arguments');
   });
+
+  test('search --filter keeps matching comics and reports conflicts', () async {
+    final result = await run([
+      'search',
+      'multi-a',
+      '全彩',
+      '--filter',
+      '["連褲襪", "-全彩", "-ntr"]',
+    ]);
+    expect(result.status, 'success', reason: result.message);
+    final data = result.data as Map<String, dynamic>;
+    final ids = (data['items'] as List).map((e) => e['id']).toList();
+    // 1、2 都带连裤丝袜；3 没有标签无法校验，略过。
+    expect(ids, ['1', '2']);
+    final filter = data['filter'] as Map<String, dynamic>;
+    expect(filter['terms'], ['連褲襪', '-ntr']);
+    expect(filter['rejected'], [
+      {'term': '-全彩', 'reason': 'excludesBase', 'conflictsWith': '全彩'},
+    ]);
+    expect(filter['rawCount'], 3);
+    expect(filter['matched'], 2);
+    expect(filter['unverified'], 1);
+  });
+
+  test('search without --filter is unchanged', () async {
+    final result = await run(['search', 'multi-a', '全彩']);
+    final data = result.data as Map<String, dynamic>;
+    expect((data['items'] as List).length, 3);
+    expect(data.containsKey('filter'), isFalse);
+    final bad = await run(['search', 'multi-a', 'x', '--filter', 'abc']);
+    expect(bad.status, isNot('success'));
+    expect(bad.message, contains('--filter'));
+  });
 }
