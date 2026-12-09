@@ -306,6 +306,12 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
+      - name: Drop intermediate unsigned APKs
+        run: |
+          set -euo pipefail
+          # android-unsigned 是签名前的中间产物（app-*.apk），只发布签名后带版本号的 APK。
+          find release-assets -maxdepth 1 -name 'app-*.apk' -print -delete
+          ls -l release-assets
       - name: Publish versioned release
         env:
           GH_TOKEN: ${{ github.token }}
