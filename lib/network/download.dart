@@ -1224,7 +1224,15 @@ Future<void> extractComicArchive(String archivePath, String outputPath) async {
   final root = path_util.canonicalize(path_util.absolute(outputPath));
   final input = InputFileStream(archivePath);
   try {
-    final archive = ZipDecoder().decodeStream(input);
+    final decoder = ZipDecoder();
+    final archive = decoder.decodeStream(input);
+    // Sizes from the central directory. archive 4.0.7 reads Zip64 data
+    // descriptors (written by zip_flutter and others) as 32-bit values, which
+    // leaves ArchiveFile.size as 0 even though the content is intact.
+    final expectedSizes = <String, int>{
+      for (final header in decoder.directory.fileHeaders)
+        header.filename: header.uncompressedSize,
+    };
     Directory(root).createSync(recursive: true);
     for (final entry in archive) {
       final target = path_util.canonicalize(path_util.join(root, entry.name));
@@ -1247,7 +1255,8 @@ Future<void> extractComicArchive(String archivePath, String outputPath) async {
       } finally {
         output.closeSync();
       }
-      if (outputFile.lengthSync() != entry.size) {
+      final expectedSize = expectedSizes[entry.name] ?? entry.size;
+      if (outputFile.lengthSync() != expectedSize) {
         throw FormatException('Truncated archive entry: ${entry.name}');
       }
       if (entry.crc32 case final expectedCrc?) {
