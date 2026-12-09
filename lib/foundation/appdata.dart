@@ -201,6 +201,10 @@ class Settings with ChangeNotifier {
     'blockedWords': [],
     'blockedCommentWords': [],
     'defaultSearchTarget': null,
+    'multiTagSearchSynonyms': '', // 多标签搜索自定义同义词，每行一组
+    'multiTagSearchFuzzy': true,
+    'multiTagSearchMaxQueries': 4, // 1 - 8
+    'multiTagSearchPages': 1, // 1 - 3
     'autoPageTurningInterval': 5, // in seconds
     'readerMode': 'galleryLeftToRight', // values of [ReaderMode]
     'readerScreenPicNumberForLandscape': 1, // 1 - 5

@@ -9,6 +9,7 @@ import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/global_state.dart';
 import 'package:venera_netmatic/pages/aggregated_search_page.dart';
+import 'package:venera_netmatic/pages/multi_tag_search_page.dart';
 import 'package:venera_netmatic/pages/search_result_page.dart';
 import 'package:venera_netmatic/pages/settings/settings_page.dart';
 import 'package:venera_netmatic/utils/app_links.dart';
@@ -288,6 +289,20 @@ class _SearchPageState extends State<SearchPage> {
                   },
                 );
               }).toList(),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.manage_search),
+              title: Text("Multi-tag Fuzzy Search".tl),
+              subtitle: Text(
+                "Search all sources with several tags, synonyms included".tl,
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                context
+                    .to(() => MultiTagSearchPage(initialText: controller.text))
+                    .then((_) => update());
+              },
             ),
             ListTile(
               contentPadding: EdgeInsets.zero,

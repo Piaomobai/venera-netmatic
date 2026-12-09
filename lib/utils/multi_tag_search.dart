@@ -1,0 +1,717 @@
+/// 多标签模糊线上搜索的核心逻辑（不依赖 Flutter UI，便于单元测试）。
+///
+/// 流程：
+/// 1. [MultiTagQueryExpander] 在本地把每个输入词扩展为一组候选查询词：
+///    原词、繁简转换、同义词/近义词、EhTag 中英对照、可选的模糊匹配。
+/// 2. [MultiTagSearchRunner] 为每个漫画源生成查询计划：
+///    多个标签时先发一次组合查询，再用第一个标签的扩展词逐个查询；
+///    所有请求经由全局并发上限调度，同一漫画源内部串行，降低被限流的风险。
+/// 3. 返回的列表在本地用 `Comic.tags`、标题、副标题和简介校验其余标签
+///    （同义词任一命中即可），并排除以 `-` 开头的标签，最后按来源内 id 去重。
+library;
+
+import 'dart:async';
+import 'dart:collection';
+
+import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
+import 'package:venera_netmatic/foundation/res.dart';
+
+/// 内置同义词/近义词组。每组内的词互相视为等价，统一使用简体书写；
+/// 繁体输入会先转为简体再查表。
+const List<List<String>> kBuiltinSearchSynonyms = [
+  ['连裤袜', '连裤丝袜', '裤袜', '丝袜连裤袜', 'pantyhose'],
+  ['厚连裤袜', '厚裤袜', 'tights'],
+  ['丝袜', '长筒袜', '过膝袜', 'stockings'],
+  ['黑丝', '黑丝袜', '黑色丝袜'],
+  ['白丝', '白丝袜', '白色丝袜'],
+  ['全彩', '全彩色', '彩色', 'full color'],
+  ['黑白', '单色'],
+  ['汉化', '中文', '中文翻译', '中国翻译', 'chinese'],
+  ['无修正', '无码', '无修', 'uncensored'],
+  ['巨乳', '大乳', 'big breasts'],
+  ['贫乳', '平胸', '小胸', 'small breasts'],
+  ['女仆', '女仆装', 'maid'],
+  ['眼镜', '眼镜娘', 'glasses'],
+  ['猫耳', '猫娘', 'cat ears'],
+  ['兽耳', '兽娘', 'kemonomimi'],
+  ['泳装', '泳衣', '死库水', 'swimsuit'],
+  ['兔女郎', 'bunny girl'],
+  ['护士', 'nurse'],
+  ['人妻', '主妇', 'milf'],
+  ['后宫', 'harem'],
+  ['纯爱', 'vanilla'],
+  ['寝取', 'ntr', '寝取られ', 'netorare'],
+  ['触手', 'tentacles'],
+  ['百合', '女同', 'yuri'],
+  ['耽美', 'bl', '男同', 'yaoi'],
+  ['性转', '性转换', 'gender bender'],
+  ['扶她', 'futanari'],
+  ['高跟鞋', 'high heels'],
+  ['肌肉', '肌肉娘', 'muscle'],
+  ['黑皮', '黑肤', '晒痕', 'dark skin'],
+  ['同人', '同人志', 'doujinshi'],
+  ['单行本', 'tankoubon'],
+  ['短篇', '单篇', 'oneshot'],
+  ['长篇', '连载'],
+  ['全集', '完结'],
+];
+
+/// 用于 EhTag 对照查找的命名空间优先级。艺术家、团队、角色等名称量大且
+/// 容易误伤，只在精确命中时使用，不参与模糊匹配。
+const List<String> _kTagNamespaceOrder = [
+  'female',
+  'other',
+  'mixed',
+  'male',
+  'language',
+  'parody',
+  'character',
+  'cosplayer',
+  'artist',
+  'group',
+];
+
+const Set<String> _kFuzzyNamespaces = {
+  'female',
+  'male',
+  'mixed',
+  'other',
+  'language',
+};
+
+enum MultiTagVariantKind { original, script, synonym, tag, fuzzy }
+
+/// EhTag 风格的标签引用，例如 `female:pantyhose`。
+class MultiTagRef {
+  const MultiTagRef(this.namespace, this.tag);
+
+  final String namespace;
+
+  final String tag;
+
+  @override
+  bool operator ==(Object other) =>
+      other is MultiTagRef && other.namespace == namespace && other.tag == tag;
+
+  @override
+  int get hashCode => Object.hash(namespace, tag);
+
+  @override
+  String toString() => '$namespace:$tag';
+}
+
+/// 单个候选查询词。
+class MultiTagVariant {
+  const MultiTagVariant(this.text, this.kind, {this.tagRef});
+
+  final String text;
+
+  final MultiTagVariantKind kind;
+
+  /// 当该候选来自 EhTag 对照时，记录命名空间与英文标签，
+  /// 支持标签语法的漫画源会用 `onTagSuggestionSelected` 生成专属查询。
+  final MultiTagRef? tagRef;
+}
+
+/// 一个用户输入词扩展后的结果。
+class MultiTagTermGroup {
+  MultiTagTermGroup({
+    required this.input,
+    required this.variants,
+    required this.matchKeys,
+    this.excluded = false,
+  });
+
+  /// 用户输入的原词（不含排除前缀 `-`）。
+  final String input;
+
+  /// 有序的候选查询词，越靠前越优先发送。
+  final List<MultiTagVariant> variants;
+
+  /// 归一化（简体、小写、去空白）后的本地匹配关键词。
+  final Set<String> matchKeys;
+
+  /// 以 `-` 开头的输入词只用于本地排除，不发送查询。
+  final bool excluded;
+}
+
+typedef TextConverter = String Function(String text);
+
+/// 把用户输入拆分为标签列表。支持空格、逗号、顿号、分号和加号分隔；
+/// 用引号包住的内容视为一个整体，例如 `"full color"`。
+List<String> splitMultiTagInput(String input) {
+  var result = <String>[];
+  var exp = RegExp(r'''-?"[^"]+"|-?'[^']+'|[^\s,，、;；+＋]+''');
+  for (var m in exp.allMatches(input)) {
+    var raw = m.group(0)!;
+    var excluded = raw.startsWith('-');
+    if (excluded) raw = raw.substring(1);
+    if (raw.length >= 2 &&
+        (raw.startsWith('"') && raw.endsWith('"') ||
+            raw.startsWith("'") && raw.endsWith("'"))) {
+      raw = raw.substring(1, raw.length - 1);
+    }
+    raw = raw.trim();
+    if (raw.isEmpty) continue;
+    var term = excluded ? '-$raw' : raw;
+    if (!result.contains(term)) result.add(term);
+  }
+  return result;
+}
+
+/// 解析用户自定义同义词文本：每行一组，组内以逗号、顿号、等号或竖线分隔。
+List<List<String>> parseCustomSynonyms(String text) {
+  var groups = <List<String>>[];
+  for (var line in text.split('\n')) {
+    line = line.trim();
+    if (line.isEmpty || line.startsWith('#')) continue;
+    var words = line
+        .split(RegExp(r'[,，、=|]'))
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    if (words.length >= 2) groups.add(words);
+  }
+  return groups;
+}
+
+class MultiTagQueryExpander {
+  MultiTagQueryExpander({
+    required this.toSimplified,
+    required this.toTraditional,
+    Map<String, Map<String, String>> tagData = const {},
+    List<List<String>> synonyms = kBuiltinSearchSynonyms,
+    this.enableSynonyms = true,
+    this.enableFuzzy = true,
+    this.maxFuzzyMatches = 4,
+  }) {
+    for (var group in synonyms) {
+      var normalized = <String>[];
+      for (var word in group) {
+        var n = normalize(word);
+        if (n.isEmpty || normalized.contains(n)) continue;
+        _synonymOriginal.putIfAbsent(n, () => word.trim());
+        normalized.add(n);
+      }
+      if (normalized.length < 2) continue;
+      for (var word in normalized) {
+        _synonyms.putIfAbsent(word, () => []).add(normalized);
+      }
+    }
+    for (var ns in _kTagNamespaceOrder) {
+      var map = tagData[ns];
+      if (map == null) continue;
+      for (var entry in map.entries) {
+        var key = entry.key.toLowerCase().trim();
+        var value = normalize(entry.value);
+        if (key.isEmpty || value.isEmpty) continue;
+        var ref = MultiTagRef(ns, key);
+        _valueToTags.putIfAbsent(value, () => []).add(ref);
+        _keyToTags.putIfAbsent(normalize(key), () => []).add(ref);
+        _tagDisplay[ref] = entry.value;
+        if (_kFuzzyNamespaces.contains(ns)) {
+          _fuzzyIndex.add(MapEntry(value, ref));
+        }
+      }
+    }
+  }
+
+  final TextConverter toSimplified;
+
+  final TextConverter toTraditional;
+
+  final bool enableSynonyms;
+
+  final bool enableFuzzy;
+
+  final int maxFuzzyMatches;
+
+  final Map<String, List<List<String>>> _synonyms = {};
+
+  /// 归一化词 → 同义词表中的原始写法（保留空格与大小写）。
+  final Map<String, String> _synonymOriginal = {};
+
+  final Map<String, List<MultiTagRef>> _valueToTags = {};
+
+  final Map<String, List<MultiTagRef>> _keyToTags = {};
+
+  final Map<MultiTagRef, String> _tagDisplay = {};
+
+  final List<MapEntry<String, MultiTagRef>> _fuzzyIndex = [];
+
+  /// 本地匹配用的归一化：繁转简、小写、去掉空白和下划线。
+  String normalize(String text) {
+    return toSimplified(text).toLowerCase().replaceAll(RegExp(r'[\s_]+'), '');
+  }
+
+  MultiTagTermGroup expand(String rawTerm) {
+    var excluded = rawTerm.startsWith('-') && rawTerm.length > 1;
+    var term = (excluded ? rawTerm.substring(1) : rawTerm).trim();
+
+    var variants = <MultiTagVariant>[];
+    var seenTexts = <String>{};
+    var matchKeys = <String>{};
+    var tagRefs = <MultiTagRef>{};
+
+    void addText(String text, MultiTagVariantKind kind) {
+      text = text.trim();
+      if (text.isEmpty || !seenTexts.add(text)) return;
+      variants.add(MultiTagVariant(text, kind));
+      var n = normalize(text);
+      if (n.isNotEmpty) matchKeys.add(n);
+    }
+
+    void addTag(MultiTagRef ref, MultiTagVariantKind kind) {
+      if (!tagRefs.add(ref)) return;
+      variants.add(MultiTagVariant(ref.tag, kind, tagRef: ref));
+      matchKeys.add(normalize(ref.tag));
+      var display = _tagDisplay[ref];
+      if (display != null) matchKeys.add(normalize(display));
+    }
+
+    addText(term, MultiTagVariantKind.original);
+    addText(toSimplified(term), MultiTagVariantKind.script);
+    addText(toTraditional(term), MultiTagVariantKind.script);
+
+    var normalizedTerm = normalize(term);
+    var phrases = <String>[normalizedTerm];
+
+    if (enableSynonyms) {
+      for (var group in _synonyms[normalizedTerm] ?? const <List<String>>[]) {
+        for (var word in group) {
+          if (word == normalizedTerm) continue;
+          if (!phrases.contains(word)) phrases.add(word);
+        }
+      }
+      // 同义词按组内顺序加入，并同时提供繁体写法，方便只收录繁体标签的源。
+      for (var word in phrases.skip(1)) {
+        var original = _originalSynonymText(word);
+        addText(original, MultiTagVariantKind.synonym);
+        addText(toTraditional(original), MultiTagVariantKind.synonym);
+      }
+    }
+
+    for (var phrase in phrases) {
+      for (var ref in _valueToTags[phrase] ?? const <MultiTagRef>[]) {
+        addTag(ref, MultiTagVariantKind.tag);
+      }
+      for (var ref in _keyToTags[phrase] ?? const <MultiTagRef>[]) {
+        addTag(ref, MultiTagVariantKind.tag);
+      }
+    }
+
+    if (enableFuzzy && normalizedTerm.runes.length >= 2) {
+      var candidates = <MapEntry<String, MultiTagRef>>[];
+      for (var entry in _fuzzyIndex) {
+        if (entry.key == normalizedTerm) continue;
+        if (entry.key.contains(normalizedTerm) ||
+            (entry.key.runes.length >= 2 &&
+                normalizedTerm.contains(entry.key))) {
+          candidates.add(entry);
+        }
+      }
+      candidates.sort((a, b) {
+        var da = (a.key.length - normalizedTerm.length).abs();
+        var db = (b.key.length - normalizedTerm.length).abs();
+        return da.compareTo(db);
+      });
+      var added = 0;
+      var seenValues = <String>{};
+      for (var entry in candidates) {
+        if (added >= maxFuzzyMatches) break;
+        if (!seenValues.add(entry.key)) continue;
+        if (tagRefs.contains(entry.value)) continue;
+        addTag(entry.value, MultiTagVariantKind.fuzzy);
+        var display = _tagDisplay[entry.value];
+        if (display != null) addText(display, MultiTagVariantKind.fuzzy);
+        added++;
+      }
+    }
+
+    return MultiTagTermGroup(
+      input: term,
+      variants: variants,
+      matchKeys: matchKeys,
+      excluded: excluded,
+    );
+  }
+
+  String _originalSynonymText(String normalized) {
+    return _synonymOriginal[normalized] ?? normalized;
+  }
+
+  List<MultiTagTermGroup> expandAll(Iterable<String> terms) {
+    return terms.map(expand).where((e) => e.input.isNotEmpty).toList();
+  }
+}
+
+/// 漫画源适配层，把 [ComicSource] 的搜索接口抽象出来，便于测试。
+class MultiTagSourceAdapter {
+  MultiTagSourceAdapter({
+    required this.key,
+    required this.name,
+    required this.search,
+    this.formatTag,
+  });
+
+  factory MultiTagSourceAdapter.fromComicSource(ComicSource source) {
+    final data = source.searchPageData!;
+    final options = (data.searchOptions ?? [])
+        .map((e) => e.defaultValue)
+        .toList();
+    String? Function(MultiTagRef ref)? formatTag;
+    if (source.onTagSuggestionSelected != null) {
+      formatTag = (ref) {
+        try {
+          return source.onTagSuggestionSelected!(ref.namespace, ref.tag);
+        } catch (_) {
+          return null;
+        }
+      };
+    } else if (source.enableTagsSuggestions) {
+      formatTag = (ref) {
+        var t = ref.tag.contains(' ') ? "'${ref.tag}'" : ref.tag;
+        return '${ref.namespace}:$t';
+      };
+    }
+    return MultiTagSourceAdapter(
+      key: source.key,
+      name: source.name,
+      formatTag: formatTag,
+      search: (keyword, page) async {
+        if (data.loadPage != null) {
+          return data.loadPage!(keyword, page, options);
+        }
+        if (data.loadNext != null && page == 1) {
+          return data.loadNext!(keyword, null, options);
+        }
+        return const Res<List<Comic>>([]);
+      },
+    );
+  }
+
+  final String key;
+
+  final String name;
+
+  /// 返回 null 表示该源不使用标签语法。
+  final String? Function(MultiTagRef ref)? formatTag;
+
+  final Future<Res<List<Comic>>> Function(String keyword, int page) search;
+}
+
+class MultiTagSearchOptions {
+  const MultiTagSearchOptions({
+    this.maxQueriesPerTerm = 4,
+    this.pagesPerQuery = 1,
+    this.maxConcurrency = 3,
+    this.requestTimeout = const Duration(seconds: 30),
+  });
+
+  /// 第一个标签最多发送多少个扩展查询。
+  final int maxQueriesPerTerm;
+
+  /// 每个查询读取的页数。
+  final int pagesPerQuery;
+
+  /// 全局并发请求上限；同一漫画源内部始终串行。
+  final int maxConcurrency;
+
+  final Duration requestTimeout;
+}
+
+/// 一次具体发送给漫画源的请求。
+class MultiTagPlannedQuery {
+  const MultiTagPlannedQuery(this.keyword, {required this.combined});
+
+  final String keyword;
+
+  /// 组合查询（所有标签拼成一个关键词）。
+  final bool combined;
+}
+
+/// 为单个漫画源生成查询计划。
+List<MultiTagPlannedQuery> planQueriesForSource(
+  MultiTagSourceAdapter source,
+  List<MultiTagTermGroup> groups,
+  MultiTagSearchOptions options,
+) {
+  var positive = groups.where((g) => !g.excluded).toList();
+  if (positive.isEmpty) return const [];
+
+  List<String> queriesFor(MultiTagTermGroup group) {
+    var tagQueries = <String>[];
+    var textQueries = <String>[];
+    for (var v in group.variants) {
+      if (v.tagRef != null) {
+        var formatted = source.formatTag?.call(v.tagRef!);
+        if (formatted != null && formatted.trim().isNotEmpty) {
+          tagQueries.add(formatted.trim());
+        } else if (v.kind != MultiTagVariantKind.fuzzy) {
+          textQueries.add(v.text);
+        }
+      } else {
+        textQueries.add(v.text);
+      }
+    }
+    // 支持标签语法的源优先发送精确标签查询，其余源按原词→繁简→同义词顺序。
+    var ordered = <String>[];
+    for (var q in [
+      if (source.formatTag != null) ...tagQueries.take(1),
+      ...textQueries,
+      ...tagQueries,
+    ]) {
+      if (!ordered.contains(q)) ordered.add(q);
+    }
+    return ordered;
+  }
+
+  var result = <MultiTagPlannedQuery>[];
+  if (positive.length > 1) {
+    var combined = positive
+        .map((g) => queriesFor(g).firstOrNull ?? g.input)
+        .join(' ');
+    result.add(MultiTagPlannedQuery(combined, combined: true));
+  }
+  var limit = options.maxQueriesPerTerm < 1 ? 1 : options.maxQueriesPerTerm;
+  for (var q in queriesFor(positive.first).take(limit)) {
+    if (result.any((e) => e.keyword == q)) continue;
+    result.add(MultiTagPlannedQuery(q, combined: false));
+  }
+  return result;
+}
+
+/// 本地匹配：返回漫画是否满足 [group]。`null` 表示信息不足无法判断。
+bool? comicMatchesGroup(
+  Comic comic,
+  MultiTagTermGroup group,
+  String Function(String) normalize,
+) {
+  var hasTags = comic.tags != null && comic.tags!.isNotEmpty;
+  var haystack = <String>[
+    if (hasTags) ...comic.tags!,
+    comic.title,
+    if (comic.subtitle != null) comic.subtitle!,
+    comic.description,
+  ].map(normalize).toList();
+  for (var text in haystack) {
+    for (var key in group.matchKeys) {
+      if (key.isNotEmpty && text.contains(key)) return true;
+    }
+  }
+  return hasTags ? false : null;
+}
+
+enum MultiTagSourceState { waiting, loading, done, error }
+
+class MultiTagSourceStatus {
+  MultiTagSourceStatus(this.source);
+
+  final MultiTagSourceAdapter source;
+
+  MultiTagSourceState state = MultiTagSourceState.waiting;
+
+  int totalRequests = 0;
+
+  int finishedRequests = 0;
+
+  int rawResults = 0;
+
+  int matchedResults = 0;
+
+  /// 因列表缺少标签信息而无法校验、被略过的数量。
+  int get unverifiedSkipped => unverifiedIds.length;
+
+  final Set<String> unverifiedIds = {};
+
+  final List<String> errors = [];
+}
+
+class MultiTagSearchResult {
+  MultiTagSearchResult(this.comic, this.sourceKey);
+
+  final Comic comic;
+
+  final String sourceKey;
+
+  /// 命中的查询数量，越多越靠前。
+  int hits = 0;
+
+  bool fromCombined = false;
+
+  int get score => hits + (fromCombined ? 2 : 0);
+}
+
+class _Limiter {
+  _Limiter(this.max);
+
+  final int max;
+
+  int _running = 0;
+
+  final Queue<Completer<void>> _waiters = Queue();
+
+  Future<T> run<T>(Future<T> Function() task) async {
+    if (_running >= max) {
+      var c = Completer<void>();
+      _waiters.add(c);
+      await c.future; // 名额由释放者直接移交，不再重复计数
+    } else {
+      _running++;
+    }
+    try {
+      return await task();
+    } finally {
+      if (_waiters.isNotEmpty) {
+        _waiters.removeFirst().complete();
+      } else {
+        _running--;
+      }
+    }
+  }
+}
+
+/// 执行一次多标签搜索。调用 [cancel] 后不会再发出新的请求。
+class MultiTagSearchRunner {
+  MultiTagSearchRunner({
+    required this.sources,
+    required this.groups,
+    required this.normalize,
+    this.options = const MultiTagSearchOptions(),
+  }) : statuses = {for (var s in sources) s.key: MultiTagSourceStatus(s)};
+
+  final List<MultiTagSourceAdapter> sources;
+
+  final List<MultiTagTermGroup> groups;
+
+  final String Function(String) normalize;
+
+  final MultiTagSearchOptions options;
+
+  final Map<String, MultiTagSourceStatus> statuses;
+
+  final Map<String, MultiTagSearchResult> _results = {};
+
+  final List<String> _order = [];
+
+  bool _cancelled = false;
+
+  bool get cancelled => _cancelled;
+
+  void cancel() => _cancelled = true;
+
+  int get totalRequests =>
+      statuses.values.fold(0, (a, b) => a + b.totalRequests);
+
+  int get finishedRequests =>
+      statuses.values.fold(0, (a, b) => a + b.finishedRequests);
+
+  /// 当前已合并的结果，按得分排序；同分时保持首次出现顺序。
+  List<MultiTagSearchResult> get results {
+    var list = _order.map((e) => _results[e]!).toList();
+    var index = {for (var i = 0; i < _order.length; i++) _order[i]: i};
+    list.sort((a, b) {
+      var c = b.score.compareTo(a.score);
+      if (c != 0) return c;
+      return index['${a.sourceKey}\u0000${a.comic.id}']!.compareTo(
+        index['${b.sourceKey}\u0000${b.comic.id}']!,
+      );
+    });
+    return list;
+  }
+
+  /// 执行搜索；每当有新结果或状态变化时调用 [onUpdate]。
+  Future<void> run({void Function()? onUpdate}) async {
+    var limiter = _Limiter(
+      options.maxConcurrency < 1 ? 1 : options.maxConcurrency,
+    );
+    var positive = groups.where((g) => !g.excluded).toList();
+    var excluded = groups.where((g) => g.excluded).toList();
+    var others = positive.skip(1).toList();
+
+    Future<void> runSource(MultiTagSourceAdapter source) async {
+      var status = statuses[source.key]!;
+      var plan = planQueriesForSource(source, groups, options);
+      var pages = options.pagesPerQuery < 1 ? 1 : options.pagesPerQuery;
+      status.totalRequests = plan.length * pages;
+      if (plan.isEmpty) {
+        status.state = MultiTagSourceState.done;
+        return;
+      }
+      status.state = MultiTagSourceState.loading;
+      onUpdate?.call();
+      for (var query in plan) {
+        for (var page = 1; page <= pages; page++) {
+          if (_cancelled) return;
+          Res<List<Comic>> res;
+          try {
+            res = await limiter.run(() {
+              if (_cancelled) {
+                return Future.value(const Res<List<Comic>>([]));
+              }
+              return source
+                  .search(query.keyword, page)
+                  .timeout(options.requestTimeout);
+            });
+          } catch (e) {
+            res = Res(null, errorMessage: e.toString());
+          }
+          if (_cancelled) return;
+          status.finishedRequests++;
+          if (res.error) {
+            var msg = res.errorMessage ?? 'Unknown error';
+            if (!status.errors.contains(msg)) status.errors.add(msg);
+            onUpdate?.call();
+            break; // 本查询后续分页不再请求
+          }
+          var comics = res.data;
+          status.rawResults += comics.length;
+          for (var comic in comics) {
+            _accept(comic, source.key, query, others, excluded, status);
+          }
+          onUpdate?.call();
+          if (comics.isEmpty) break;
+        }
+      }
+      status.state = status.errors.isNotEmpty && status.rawResults == 0
+          ? MultiTagSourceState.error
+          : MultiTagSourceState.done;
+      onUpdate?.call();
+    }
+
+    await Future.wait(sources.map(runSource));
+  }
+
+  void _accept(
+    Comic comic,
+    String sourceKey,
+    MultiTagPlannedQuery query,
+    List<MultiTagTermGroup> others,
+    List<MultiTagTermGroup> excluded,
+    MultiTagSourceStatus status,
+  ) {
+    for (var group in excluded) {
+      if (comicMatchesGroup(comic, group, normalize) == true) return;
+    }
+    var id = '$sourceKey\u0000${comic.id}';
+    var existing = _results[id];
+    for (var group in others) {
+      var match = comicMatchesGroup(comic, group, normalize);
+      if (match == false) return;
+      if (match == null && !query.combined && existing == null) {
+        // 列表没有标签信息，单标签查询的结果无法确认其余标签，略过。
+        status.unverifiedIds.add(comic.id);
+        return;
+      }
+    }
+    status.unverifiedIds.remove(comic.id);
+    if (existing == null) {
+      existing = MultiTagSearchResult(comic, sourceKey);
+      _results[id] = existing;
+      _order.add(id);
+      status.matchedResults++;
+    }
+    existing.hits++;
+    if (query.combined) existing.fromCombined = true;
+  }
+}
