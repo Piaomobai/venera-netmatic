@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
+import 'package:venera_netmatic/foundation/notify/webhook_notifier.dart';
 import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/foundation/scheduler/schedule.dart';
 import 'package:venera_netmatic/foundation/scheduler/store.dart';
@@ -711,8 +712,24 @@ class SchedulerEngine with ChangeNotifier {
             (outcome.error == null ? '' : ' - ${outcome.error}'),
       );
       Log.info('Scheduler', 'Task "${task.name}" finished: ${state.name}');
+      // 任务结果推送（若已配置 Webhook），失败不影响任务本身。
+      unawaited(
+        WebhookNotifier.taskFinished(
+          taskId: task.id,
+          taskName: task.name,
+          type: task.typeKey,
+          state: state.name,
+          message: outcome.message,
+          error: outcome.error,
+          summary: outcome.summary,
+        ),
+      );
     } catch (e, s) {
-      Log.error('Scheduler', 'Unexpected post-run error for "${task.name}": $e', s);
+      Log.error(
+        'Scheduler',
+        'Unexpected post-run error for "${task.name}": $e',
+        s,
+      );
       if (!persistedTerminalState) {
         final current = findTask(task.id);
         if (current != null && current.lastState == TaskRunState.running) {

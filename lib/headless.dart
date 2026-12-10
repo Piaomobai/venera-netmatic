@@ -7,6 +7,7 @@ import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/log.dart';
+import 'package:venera_netmatic/foundation/notify/webhook_notifier.dart';
 import 'package:venera_netmatic/foundation/process_lock.dart';
 import 'package:venera_netmatic/foundation/scheduler/engine.dart';
 import 'package:venera_netmatic/init.dart';
@@ -241,7 +242,8 @@ Future<void> runHeadlessMode(List<String> args) async {
           return CliResult(helpData(request, service: false));
         }
         return CliResult({
-          'usage': '$executable --headless [--json] <command> [arguments] [options]',
+          'usage':
+              '$executable --headless [--json] <command> [arguments] [options]',
           'commandHelp': 'help <command> describes arguments and options.',
           'commands':
               Map.fromEntries(
@@ -355,6 +357,7 @@ Future<void> runHeadlessMode(List<String> args) async {
       if (ready) {
         try {
           await App.local.flushDownloadingTasks();
+          await WebhookNotifier.flush();
           await appdata.flushPendingData();
           for (final source in ComicSource.all()) {
             await source.flushPendingData();

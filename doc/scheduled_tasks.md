@@ -15,6 +15,9 @@ deployment instructions, see the [Headless CLI](headless_doc.md#定时任务).
 4. A visual task-queue page to create / edit / monitor / stop tasks.
 5. A local file-management page for the downloaded library.
 
+
+任务结束时可推送结果（ntfy、Telegram、Bark 或通用 Webhook），在定时任务页右上角铃铛按钮或 Headless `notify set` 中设置，见 [任务结果推送](task_notify.md)。
+
 ## Phases
 
 | Phase | Content | State |

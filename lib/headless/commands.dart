@@ -11,6 +11,7 @@ import 'package:venera_netmatic/foundation/local.dart';
 import 'package:venera_netmatic/foundation/nas/nas_connection.dart';
 import 'package:venera_netmatic/foundation/nas/nas_library.dart';
 import 'package:venera_netmatic/foundation/nas/nas_manager.dart';
+import 'package:venera_netmatic/foundation/notify/webhook_notifier.dart';
 import 'package:venera_netmatic/foundation/res.dart';
 import 'package:venera_netmatic/foundation/scheduler/engine.dart';
 import 'package:venera_netmatic/foundation/scheduler/schedule.dart';
@@ -31,6 +32,7 @@ import 'download_queue.dart';
 import 'download_session.dart';
 import 'help.dart';
 import 'jobs.dart';
+import 'manage_commands.dart';
 import 'credentials.dart';
 import 'source_auth.dart';
 
@@ -1625,6 +1627,9 @@ class HeadlessCommands {
         return updateSubscriptions();
       default:
         if (request.command.startsWith('scheduler ')) return scheduler();
+        if (HeadlessManageCommands.commands.contains(request.command)) {
+          return manage();
+        }
         throw const CliException(
           'invalid_arguments',
           'Unknown command.',
@@ -1803,11 +1808,25 @@ class HeadlessCommands {
     }
     var errors = 0;
     var updated = 0;
+    final failures = <Map<String, dynamic>>[];
+    final updatedTitles = <String>[];
     for (var i = 0; i < comics.length; i++) {
       control.check();
       final result = await network(updateComic(comics[i], folder));
-      if (result.errorMessage != null) errors++;
-      if (result.updated) updated++;
+      if (result.errorMessage != null) {
+        errors++;
+        // 列出检查失败的作品，便于重试或换源。
+        failures.add({
+          'id': comics[i].id,
+          'sourceKey': comics[i].sourceKey,
+          'title': comics[i].name,
+          'error': result.errorMessage,
+        });
+      }
+      if (result.updated) {
+        updated++;
+        updatedTitles.add(comics[i].name);
+      }
       report({
         'current': i + 1,
         'total': comics.length,
@@ -1815,11 +1834,15 @@ class HeadlessCommands {
         'errors': errors,
       });
     }
+    if (updatedTitles.isNotEmpty) {
+      unawaited(WebhookNotifier.updatesFound(folder, updatedTitles));
+    }
     return CliResult(
       {
         'total': comics.length,
         'updated': updated,
         'errors': errors,
+        'failures': failures,
         'comics': jsonDecode(await getUpdatedComicsAsJson(folder)),
       },
       status: errors > 0 ? 'error' : 'success',

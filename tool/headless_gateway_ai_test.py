@@ -331,6 +331,62 @@ class McpArgsTest(unittest.TestCase):
         with self.assertRaises(mcp_tools.ToolError):
             mcp_tools.build_args('venera_search', {'sourceKey': 's', 'query': 'q', 'x': 1})
 
+    def test_management_tools_build_cli_arguments(self):
+        build = mcp_tools.build_args
+        self.assertEqual(build('venera_sources', {'available': True, 'query': 'x'}),
+                         ['sources', 'available', '--query', 'x'])
+        self.assertEqual(build('venera_source_manage', {'action': 'install', 'sourceKey': '-s'}),
+                         ['sources', 'install', '--', '-s'])
+        self.assertEqual(build('venera_explore', {'sourceKey': 's'}), ['explore', 'list', 's'])
+        self.assertEqual(build('venera_explore', {'sourceKey': 's', 'title': '--首页', 'page': 2}),
+                         ['explore', 'get', '--page', '2', 's', '--', '--首页'])
+        self.assertEqual(build('venera_comic_pages', {'sourceKey': 's', 'comicId': '1',
+                                                      'chapter': 'c'}),
+                         ['comic', 'pages', '--chapter', 'c', 's', '--', '1'])
+        self.assertEqual(build('venera_comic_image', {'sourceKey': 's', 'comicId': '1',
+                                                      'page': 3, 'maxWidth': 800}),
+                         ['comic', 'image', '--page', '3', '--max-width', '800', 's', '--', '1'])
+        self.assertEqual(build('venera_updates', {'onlyNew': True, 'limit': 5}),
+                         ['updates', 'status', '--only-new', '--limit', '5'])
+        self.assertEqual(build('venera_favorite', {'action': 'add', 'sourceKey': 's',
+                                                   'comicId': '1', 'folder': 'F',
+                                                   'createFolder': True}),
+                         ['favorites', 'add', '--folder', 'F', '--create-folder', 's', '--', '1'])
+        self.assertEqual(build('venera_favorite', {'action': 'remove', 'sourceKey': 's',
+                                                   'comicId': '1'}),
+                         ['favorites', 'remove', 's', '--', '1'])
+        self.assertEqual(build('venera_favorite', {'action': 'move', 'sourceKey': 's',
+                                                   'comicId': '1', 'folder': 'A', 'to': 'B'}),
+                         ['favorites', 'move', '--folder', 'A', '--to', 'B', 's', '--', '1'])
+        self.assertEqual(build('venera_favorite_folder', {'action': 'rename', 'name': 'A',
+                                                          'newName': '-B'}),
+                         ['favorites', 'rename-folder', '--', 'A', '-B'])
+        for name, args in (
+            ('venera_favorite', {'action': 'move', 'sourceKey': 's', 'comicId': '1',
+                                 'folder': 'A'}),
+            ('venera_favorite_folder', {'action': 'rename', 'name': 'A'}),
+            ('venera_source_manage', {'action': 'delete', 'sourceKey': 's'}),
+            ('venera_explore', {'sourceKey': 's', 'page': 2}),
+        ):
+            with self.assertRaises(mcp_tools.ToolError):
+                build(name, args)
+
+    def test_image_results_become_image_content(self):
+        result = mcp_tools.tool_result({'state': 'completed', 'result': {
+            'status': 'success', 'data': {'page': 1, 'image': {
+                'mimeType': 'image/png', 'base64': 'iVBORw0KGgo='}}}})
+        self.assertFalse(result['isError'])
+        self.assertEqual(result['content'][0],
+                         {'type': 'image', 'data': 'iVBORw0KGgo=', 'mimeType': 'image/png'})
+        self.assertEqual(json.loads(result['content'][1]['text']), {'page': 1})
+
+    def test_read_only_tokens_keep_image_tools(self):
+        names = {t['name'] for t in mcp_tools.visible_tools(read_only=True)}
+        self.assertTrue({'venera_comic_image', 'venera_comic_pages', 'venera_explore',
+                         'venera_updates'} <= names)
+        self.assertFalse({'venera_favorite', 'venera_favorite_folder',
+                          'venera_source_manage'} & names)
+
     def test_stdio_server_round_trip(self):
         import io
         import mcp_server

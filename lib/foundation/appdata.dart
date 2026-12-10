@@ -104,6 +104,7 @@ class Appdata with Init {
     "nasSyncedComics",
     "disableSyncFields",
     "deviceId",
+    "taskNotifyWebhook",
   ];
 
   /// Sync data from another device

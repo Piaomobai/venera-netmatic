@@ -18,7 +18,7 @@ macOS 的 headless 从原生入口启动独立 Flutter 引擎，跳过主窗口�
 
 Windows 的可执行文件为 `venera-netmatic.exe`。在 PowerShell 中从解压目录运行 `.\venera-netmatic.exe --headless --json help`。下文的独立 CLI 示例可用对应平台的可执行文件路径替换。常驻 worker 在 Linux/macOS 使用 Unix socket，在 Windows 使用本机 TCP，见 [统一服务入口](#统一服务入口)。
 
-让 AI 助手通过 MCP 或 HTTP 使用 Headless，见 [AI 接入 Headless](headless_ai.md)。
+让 AI 助手通过 MCP 或 HTTP 使用 Headless，见 [AI 接入 Headless](headless_ai.md)。收藏与收藏夹、阅读历史、从列表安装漫画源、探索页、章节图片和追更总览等管理命令见 [Headless 管理命令](headless_manage.md)；定时任务结果推送见 [任务结果推送](task_notify.md)。
 
 ## 输出、状态和退出码
 
@@ -140,9 +140,15 @@ HTTP 命令异步返回 request ID，使用该 ID 查询结果或取消。已接
 | `tags search <sourceKey> <namespace> <tag>` | 按 App 点击标签的源规则直接查询漫画；支持 `--page/--cursor/--options`，以及 `--filter '["标签"]'` 追加标签筛选（可连续扫描多页）；`--with-description` 返回简介 |
 | `comic get <sourceKey> <comicId>` | 漫画详情；默认不含简介，`--with-description` 返回简介 |
 | `comic chapters <sourceKey> <comicId>` | 章节目录 |
+| `comic pages <sourceKey> <comicId>` | 章节图片列表，`--chapter ID`；已下载章节读本地文件，见 [章节图片](headless_manage.md#章节图片让-ai-看图) |
+| `comic image <sourceKey> <comicId>` | 读取一页图片（base64），`--chapter ID --page N --max-width PX` |
+| `explore list <sourceKey>` / `explore get <sourceKey> <title>` | 漫画源探索页，见 [探索页](headless_manage.md#探索页) |
+| `sources available` | 漫画源列表中可安装的源及更新状态，见 [从漫画源列表安装或更新](headless_manage.md#从漫画源列表安装或更新) |
 | `library list` | 本地书库 |
 | `favorites list` | 收藏夹列表；传入 `--folder NAME` 查询夹内漫画 |
+| `favorites find <sourceKey> <comicId>` | 这本漫画所在的收藏夹 |
 | `history list` | 阅读历史和进度 |
+| `updates status` | 追更总览：新章节、从未检查、待检查、漫画源缺失，见 [追更总览](headless_manage.md#追更总览) |
 | `nas list` | NAS ID、名称、协议及默认连接标记，不返回用户名和密码 |
 | `nas library <connectionId>` | NAS 书库索引 |
 | `downloads list` | 已保存下载队列、进度及关联 jobId |
@@ -330,6 +336,21 @@ serve 启动后发送 `state: ready` 进度事件，持续检查到期任务，�
 
 收到 SIGINT/SIGTERM 时协作取消；下载暂停并保存，NAS 在当前文件操作安全结束后停止。进度输出与最终结果可能有时间间隔。用 `jobs get` 检查原作业、用 `scheduler history` 检查调度结果；它们分别记录传输作业和定时运行。
 
+## 管理命令
+
+收藏、历史、漫画源安装和追更标记等写入命令：
+
+| 命令 | 功能 |
+|---|---|
+| `favorites add/remove/move <sourceKey> <comicId>` | 加入、移除、移动本地收藏，`--folder`、`--to`、`--create-folder` |
+| `favorites create-folder/delete-folder/rename-folder` | 收藏夹管理 |
+| `history remove <sourceKey> <comicId>` | 删除一条阅读历史 |
+| `sources install/update/remove <sourceKey>` | 从漫画源列表安装、更新或删除漫画源 |
+| `updates mark-read [<sourceKey> <comicId>]` | 清除追更“有更新”标记 |
+| `notify get/set/test/clear` | 定时任务结果推送（Webhook），见 [任务结果推送](task_notify.md) |
+
+详细用法见 [Headless 管理命令](headless_manage.md)。
+
 ## 原有更新命令
 
 ```bash
@@ -338,7 +359,7 @@ serve 启动后发送 `state: ready` 进度事件，持续检查到期任务，�
 ./venera_netmatic --headless --json updatesubscribe --update-comic-by-id-type comic-id mysource
 ```
 
-保留原有功能。批量更新有失败项时返回非零退出码；订阅返回检查数量、更新数量、错误数量和更新漫画列表。
+保留原有功能。批量更新有失败项时返回非零退出码；订阅返回检查数量、更新数量、错误数量、检查失败的作品列表 `failures` 和更新漫画列表。发现新章节时，若已设置 [任务结果推送](task_notify.md)，会发送 `updatesFound` 通知。
 
 ## 验证
 

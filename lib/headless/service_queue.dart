@@ -69,7 +69,8 @@ class ServiceRequest {
       isRead &&
       !isEnqueueOnly &&
       !request.command.startsWith('downloads ') &&
-      !request.command.startsWith('sources ');
+      (!request.command.startsWith('sources ') ||
+          request.command == 'sources available');
 
   /// Identical requests of these commands share one execution.
   bool get isCacheable =>
@@ -200,6 +201,14 @@ class ServiceQueue {
     'scheduler list',
     'scheduler types',
     'scheduler history',
+    'sources available',
+    'explore list',
+    'explore get',
+    'comic pages',
+    'comic image',
+    'favorites find',
+    'updates status',
+    'notify get',
   };
   static const _cacheable = {
     'search',
@@ -213,6 +222,17 @@ class ServiceQueue {
     'tags search',
     'comic get',
     'comic chapters',
+    'explore list',
+    'explore get',
+    'comic pages',
+  };
+
+  /// Account commands carry credentials that are never journaled.
+  static const _accountCommands = {
+    'sources login',
+    'sources logout',
+    'sources verify',
+    'sources reauth',
   };
   static const _background = {
     'nas upload',
@@ -229,6 +249,17 @@ class ServiceQueue {
     'nas download',
     'scheduler run',
     'scheduler rundue',
+    // Short favorite/history edits may run beside queries: each database
+    // change is a single synchronous step in the worker isolate.
+    'favorites add',
+    'favorites remove',
+    'favorites move',
+    'favorites create-folder',
+    'favorites rename-folder',
+    'favorites delete-folder',
+    'history remove',
+    'updates mark-read',
+    'notify test',
   };
 
   static CliRequest validate(
@@ -267,6 +298,10 @@ class ServiceQueue {
             'ignore-disheadless-log',
             'credentials-file',
             'credentials-stdin',
+            // Local file output and installing scripts from arbitrary URLs
+            // are one-shot CLI features only.
+            'output',
+            'url',
           ].contains(k),
         ) ||
         optionTokens.any((a) => a == '--headless' || a == '--help')) {
@@ -388,8 +423,7 @@ class ServiceQueue {
         r.resultExpired = true;
         r.exitCodeWithoutResult = map['exitCode'] as int?;
       }
-      if (r.request.command.startsWith('sources ') &&
-          !['sources list', 'sources status'].contains(r.request.command) &&
+      if (_accountCommands.contains(r.request.command) &&
           ['queued', 'interrupted'].contains(r.state)) {
         r.state = 'interrupted';
         r.result = const CliResult(

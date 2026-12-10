@@ -1,5 +1,18 @@
 # 更新记录
 
+## 未发布
+
+- Headless 新增管理命令，CLI、HTTP API、MCP 与 Docker 均可使用，详见 [Headless 管理命令](doc/headless_manage.md)：
+  - 收藏：`favorites add/remove/move/find` 与 `favorites create-folder/delete-folder/rename-folder`，写入与 App 相同的本地收藏；加入追更收藏夹时记录更新时间。
+  - 阅读历史：`history remove`。
+  - 漫画源：`sources available` 列出 App 设置的漫画源列表及安装、更新状态；`sources install/update/remove` 按 key 安装、更新、删除（远程接口只接受列表中的 key，`--url` 仅限单次 CLI）。
+  - 探索页：`explore list/get`。
+  - 章节图片：`comic pages` 列出章节图片，`comic image` 返回一页图片（base64，过大时自动缩小，`--max-width` 指定宽度）；已下载的章节读取本地文件。MCP 工具 `venera_comic_image` 以图片内容返回，支持看图的 AI 可直接查看。
+  - 追更总览：`updates status` 汇总有新章节、从未检查、待检查与漫画源缺失的作品；`updates mark-read` 清除更新标记；`updatesubscribe` 结果新增检查失败明细 `failures`。
+  - MCP 新增 `venera_source_manage`、`venera_explore`、`venera_comic_pages`、`venera_comic_image`、`venera_updates`、`venera_favorite`、`venera_favorite_folder`，`venera_sources` 支持 `available`。
+- 新增任务结果推送：定时任务失败或完成、追更检查发现新章节时推送到通用 Webhook、ntfy、Telegram 或 Bark。图形界面各平台在定时任务页右上角“结果推送”设置，Headless/Docker 使用 `notify get/set/test/clear`；设置不随 WebDAV 同步。见 [任务结果推送](doc/task_notify.md)。
+- 漫画源更新失败时保留旧版脚本，不再让该源在重启前从列表消失（图形界面与 Headless 均适用）。
+
 ## 2.7.1+21 — 2026-12-10
 
 - Headless：已完成的查询结果默认不再复用，重复提交相同查询总是取得最新数据；仍在排队或执行的相同查询继续共用同一请求。需要短时复用时在 worker 设置 `VENERA_RESULT_CACHE_SECONDS`（0–600 秒，默认 0），见 [AI 接入 Headless](doc/headless_ai.md#并发合并与结果保留)。

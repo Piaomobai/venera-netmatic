@@ -61,6 +61,8 @@ class ComicSourcePage extends StatelessWidget {
       if (showLoading) {
         App.rootContext.showMessage(message: e.toString());
       } else {
+        // 更新失败时重新加载，保留旧版脚本，避免该源在重启前消失。
+        await ComicSourceManager().reload();
         rethrow;
       }
     }
@@ -99,6 +101,89 @@ class ComicSourcePage extends StatelessWidget {
       ComicSourceManager().updateAvailableUpdates(updates);
     }
     return shouldUpdate.length;
+  }
+
+  /// 读取设置中的漫画源列表（`comicSourceListUrl`）。
+  /// GUI 的“漫画源列表”与 Headless 的 `sources available` 共用。
+  static Future<List<Map<String, dynamic>>> fetchSourceList() async {
+    final listUrl = appdata.settings['comicSourceListUrl'];
+    if (listUrl is! String || !listUrl.isURL) {
+      throw Exception("Invalid comic source list url");
+    }
+    final res = await AppDio().get<String>(
+      listUrl,
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: {"cache-time": "no"},
+      ),
+    );
+    if (res.statusCode != 200 || res.data == null) {
+      throw Exception("Failed to load comic source list");
+    }
+    final list = jsonDecode(res.data!);
+    if (list is! List) {
+      throw Exception("Invalid comic source list");
+    }
+    return [
+      for (final item in list)
+        if (item is Map && item['key'] is String)
+          Map<String, dynamic>.from(item),
+    ];
+  }
+
+  /// 漫画源列表中一项的脚本地址：优先使用该项的 `url`，
+  /// 否则按列表地址所在目录拼接 `fileName`。
+  static String resolveListEntryUrl(Map<String, dynamic> entry) {
+    var url = entry["url"];
+    if (url is String && url.isURL) return url;
+    final fileName = entry["fileName"]?.toString() ?? '';
+    final listUrl = appdata.settings['comicSourceListUrl'] as String;
+    if (listUrl
+        .replaceFirst("https://", "")
+        .replaceFirst("http://", "")
+        .contains("/")) {
+      return listUrl.substring(0, listUrl.lastIndexOf("/") + 1) + fileName;
+    }
+    return '$listUrl/$fileName';
+  }
+
+  /// 下载并安装漫画源脚本，返回新安装的源。
+  static Future<ComicSource> installFromUrl(String url) async {
+    var splits = url.split("/");
+    splits.removeWhere((element) => element == "");
+    var fileName = splits.last;
+    var res = await AppDio().get<String>(
+      url,
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: {"cache-time": "no"},
+      ),
+    );
+    if (res.data == null) {
+      throw Exception("Empty comic source script");
+    }
+    return installFromScript(res.data!, fileName);
+  }
+
+  /// 从脚本内容安装漫画源，并加入探索、分类、收藏和搜索页面。
+  static Future<ComicSource> installFromScript(
+    String js,
+    String fileName,
+  ) async {
+    var comicSource = await ComicSourceParser().createAndParse(js, fileName);
+    ComicSourceManager().add(comicSource);
+    _addAllPagesWithComicSource(comicSource);
+    return comicSource;
+  }
+
+  /// 删除漫画源脚本，并从探索、分类、收藏页面中移除。
+  static Future<void> uninstall(ComicSource source) async {
+    var file = File(source.filePath);
+    if (await file.exists()) {
+      await file.delete();
+    }
+    ComicSourceManager().remove(source.key);
+    _validatePages();
   }
 
   @override
@@ -158,11 +243,8 @@ class _BodyState extends State<_Body> {
       title: "Delete".tl,
       content: "Delete comic source '@n' ?".tlParams({"n": source.name}),
       btnColor: context.colorScheme.error,
-      onConfirm: () {
-        var file = File(source.filePath);
-        file.delete();
-        ComicSourceManager().remove(source.key);
-        _validatePages();
+      onConfirm: () async {
+        await ComicSourcePage.uninstall(source);
         App.forceRebuild();
       },
     );
@@ -321,10 +403,7 @@ class _BodyState extends State<_Body> {
   }
 
   Future<void> addSource(String js, String fileName) async {
-    var comicSource = await ComicSourceParser().createAndParse(js, fileName);
-    ComicSourceManager().add(comicSource);
-    _addAllPagesWithComicSource(comicSource);
-    appdata.saveData();
+    await ComicSourcePage.installFromScript(js, fileName);
     App.forceRebuild();
   }
 }
@@ -478,22 +557,9 @@ class _ComicSourceListState extends State<_ComicSourceList> {
             : Button.filled(
                 child: Text("Add".tl),
                 onPressed: () async {
-                  var fileName = json![index]["fileName"];
-                  var url = json![index]["url"];
-                  if (url == null || !(url.toString()).isURL) {
-                    var listUrl =
-                        appdata.settings['comicSourceListUrl'] as String;
-                    if (listUrl
-                        .replaceFirst("https://", "")
-                        .replaceFirst("http://", "")
-                        .contains("/")) {
-                      url =
-                          listUrl.substring(0, listUrl.lastIndexOf("/") + 1) +
-                          fileName;
-                    } else {
-                      url = '$listUrl/$fileName';
-                    }
-                  }
+                  var url = ComicSourcePage.resolveListEntryUrl(
+                    Map<String, dynamic>.from(json![index]),
+                  );
                   await widget.onAdd(url);
                   setState(() {});
                 },

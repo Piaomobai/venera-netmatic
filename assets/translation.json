@@ -844,7 +844,19 @@
     "Sun": "周日",
     "No matching image favorites": "没有符合的图片收藏",
     "No image favorites yet": "还没有图片收藏",
-    "Tap the heart button in the reader menu to save the current page here.": "在阅读器菜单中点击爱心按钮，即可把当前页收藏到这里。"
+    "Tap the heart button in the reader menu to save the current page here.": "在阅读器菜单中点击爱心按钮，即可把当前页收藏到这里。",
+    "Result notifications": "结果推送",
+    "Send scheduled task results and new chapters to a webhook. Leave the address empty to turn it off.": "把定时任务结果和追更新章节推送到 Webhook。地址留空即关闭。",
+    "Webhook address": "Webhook 地址",
+    "Format": "格式",
+    "Generic JSON": "通用 JSON",
+    "Telegram chat ID": "Telegram 聊天 ID",
+    "Task failed": "任务失败",
+    "Task succeeded": "任务成功",
+    "New chapters found": "发现新章节",
+    "Test": "测试",
+    "Test sent": "测试通知已发送",
+    "Webhook test": "Webhook 测试"
   },
   "zh_TW": {
     "Home": "首頁",
@@ -1691,6 +1703,18 @@
     "Sun": "週日",
     "No matching image favorites": "沒有符合的圖片收藏",
     "No image favorites yet": "還沒有圖片收藏",
-    "Tap the heart button in the reader menu to save the current page here.": "在閱讀器選單中點擊愛心按鈕，即可把目前頁面收藏到這裡。"
+    "Tap the heart button in the reader menu to save the current page here.": "在閱讀器選單中點擊愛心按鈕，即可把目前頁面收藏到這裡。",
+    "Result notifications": "結果推送",
+    "Send scheduled task results and new chapters to a webhook. Leave the address empty to turn it off.": "把定時任務結果和追更新章節推送到 Webhook。地址留空即關閉。",
+    "Webhook address": "Webhook 地址",
+    "Format": "格式",
+    "Generic JSON": "通用 JSON",
+    "Telegram chat ID": "Telegram 聊天 ID",
+    "Task failed": "任務失敗",
+    "Task succeeded": "任務成功",
+    "New chapters found": "發現新章節",
+    "Test": "測試",
+    "Test sent": "測試通知已發送",
+    "Webhook test": "Webhook 測試"
   }
 }

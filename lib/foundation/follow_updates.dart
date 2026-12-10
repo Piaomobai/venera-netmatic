@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:venera_netmatic/foundation/favorites.dart';
 import 'package:venera_netmatic/foundation/log.dart';
+import 'package:venera_netmatic/foundation/notify/webhook_notifier.dart';
 import 'package:venera_netmatic/utils/channel.dart';
 
 class ComicUpdateResult {
@@ -102,6 +103,7 @@ void updateFolderBase(
   int current = 0;
   int errors = 0;
   int updated = 0;
+  final updatedTitles = <String>[];
 
   stream.add(UpdateProgress(total, current, errors, updated));
 
@@ -157,6 +159,7 @@ void updateFolderBase(
         current++;
         if (result.updated) {
           updated++;
+          updatedTitles.add(comic.name);
         }
         if (result.errorMessage != null) {
           errors++;
@@ -180,6 +183,7 @@ void updateFolderBase(
 
   if (updated > 0) {
     LocalFavoritesManager().notifyChanges();
+    unawaited(WebhookNotifier.updatesFound(folder, updatedTitles));
   }
 
   stream.close();
