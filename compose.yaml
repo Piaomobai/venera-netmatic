@@ -8,6 +8,9 @@ services:
     init: true
     restart: unless-stopped
     stop_grace_period: 120s
+    environment:
+      VENERA_QUERY_SLOTS: '${VENERA_QUERY_SLOTS:-4}'
+      VENERA_HEAVY_QUERY_SLOTS: '${VENERA_HEAVY_QUERY_SLOTS:-2}'
     volumes:
       - data:/data
       - ipc:/run/venera
@@ -29,6 +32,12 @@ services:
       VENERA_AI_HIDE_TAGS: '${VENERA_AI_HIDE_TAGS:-false}'
       VENERA_AI_HIDDEN_TAGS: '${VENERA_AI_HIDDEN_TAGS:-[]}'
       VENERA_AI_HIDDEN_TAG_FRAGMENTS: '${VENERA_AI_HIDDEN_TAG_FRAGMENTS:-[]}'
+      VENERA_AI_FILTER_ALL_FIELDS: '${VENERA_AI_FILTER_ALL_FIELDS:-false}'
+      VENERA_AI_EXCLUDE_MATCHING: '${VENERA_AI_EXCLUDE_MATCHING:-false}'
+      VENERA_AI_BLOCK_QUERIES: '${VENERA_AI_BLOCK_QUERIES:-false}'
+      VENERA_AI_COMIC_FIELDS: '${VENERA_AI_COMIC_FIELDS:-}'
+      VENERA_AI_READ_ONLY: '${VENERA_AI_READ_ONLY:-false}'
+      VENERA_AI_CONFIG_FILE: '${VENERA_AI_CONFIG_FILE:-}'
     depends_on:
       worker:
         condition: service_healthy

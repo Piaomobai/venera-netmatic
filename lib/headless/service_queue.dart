@@ -16,10 +16,21 @@ typedef ServiceExecutor =
     );
 
 class ServiceRequest {
-  ServiceRequest(this.id, this.request, {this.origin = 'api'});
+  ServiceRequest(
+    this.id,
+    this.request, {
+    this.origin = 'api',
+    this.idempotencyKey,
+  });
   final String id;
   final CliRequest request;
   final String origin;
+
+  /// Client-supplied key; resubmitting the same key returns this request.
+  final String? idempotencyKey;
+
+  /// Read results are not journaled. After a restart their result is gone.
+  bool resultExpired = false;
   final control = CliControl();
   String state = 'queued';
   String createdAt = DateTime.now().toUtc().toIso8601String();
@@ -42,6 +53,42 @@ class ServiceRequest {
       request.options.containsKey('enqueue-only');
   bool get isRead =>
       ServiceQueue._reads.contains(request.command) || isEnqueueOnly;
+
+  /// Long scans that must not occupy every query slot.
+  bool get isHeavy =>
+      request.command == 'multi-search' ||
+      (['search', 'categories get', 'tags search'].contains(request.command) &&
+          request.options.containsKey('filter') &&
+          (request.options.containsKey('scan-pages') ||
+              request.options.containsKey('scan-budget') ||
+              request.options.containsKey('limit') ||
+              (request.options['start'] ?? 'current') != 'current'));
+
+  /// Read-only results that are cheap to keep in memory only.
+  bool get isVolatileResult =>
+      isRead &&
+      !isEnqueueOnly &&
+      !request.command.startsWith('downloads ') &&
+      !request.command.startsWith('sources ');
+
+  /// Identical requests of these commands share one execution.
+  bool get isCacheable =>
+      ServiceQueue._cacheable.contains(request.command) &&
+      !request.options.containsKey('resume');
+
+  /// Arguments that identify the work, without queue/execution budgets.
+  String get cacheKey {
+    final options = Map.of(request.options)
+      ..remove('timeout')
+      ..remove('queue-timeout');
+    final keys = options.keys.toList()..sort();
+    return jsonEncode([
+      request.command,
+      request.arguments,
+      [for (final k in keys) '$k=${options[k]}'],
+    ]);
+  }
+
   bool get isBackground =>
       origin == 'scheduler' ||
       origin == 'download-session' ||
@@ -75,14 +122,24 @@ class ServiceRequest {
     if (progress != null) 'progress': progress,
     if (result != null && !savingResult) 'result': result!.toJson(),
     if (result != null && !savingResult) 'exitCode': result!.exitCode,
+    if (resultExpired) 'resultExpired': true,
+    if (resultExpired) 'exitCode': exitCodeWithoutResult,
   };
-  Map<String, dynamic> privateJson() => {
-    ...summary(),
-    'state': state,
-    if (result != null) 'result': result!.toJson(),
-    if (result != null) 'exitCode': result!.exitCode,
-    'args': request.toArguments(),
-  };
+
+  /// Exit code kept for expired read results so clients still see success.
+  int? exitCodeWithoutResult;
+
+  Map<String, dynamic> privateJson() {
+    final keep = result != null && !(isVolatileResult && result!.exitCode == 0);
+    return {
+      ...summary(),
+      'state': state,
+      if (keep) 'result': result!.toJson(),
+      if (result != null) 'exitCode': result!.exitCode,
+      if (idempotencyKey != null) 'idempotencyKey': idempotencyKey,
+      'args': request.toArguments(),
+    };
+  }
 }
 
 /// Queries bypass queued writes and share ordinary transfers. Import/reload
@@ -108,7 +165,6 @@ class ServiceQueue {
   bool _pausedForLoad = false;
   int _queryBurst = 0;
   Timer? _wake;
-  Future<void> _writes = Future<void>.value();
 
   static const _reads = {
     'help',
@@ -141,6 +197,19 @@ class ServiceQueue {
     'scheduler list',
     'scheduler types',
     'scheduler history',
+  };
+  static const _cacheable = {
+    'search',
+    'multi-search',
+    'ranking options',
+    'ranking get',
+    'categories list',
+    'categories options',
+    'categories get',
+    'tags resolve',
+    'tags search',
+    'comic get',
+    'comic chapters',
   };
   static const _background = {
     'nas upload',
@@ -190,6 +259,7 @@ class ServiceQueue {
             'data-dir',
             'cache-dir',
             'socket',
+            'ipc-token-file',
             'json',
             'ignore-disheadless-log',
             'credentials-file',
@@ -231,7 +301,11 @@ class ServiceQueue {
       ? null
       : r.request.options.containsKey('timeout')
       ? Duration(seconds: r.request.integer('timeout', 60, min: 1, max: 86400))
-      : policy.executionTimeout ?? defaultExecutionTimeout(r.request.command);
+      : policy.executionTimeout ??
+            defaultExecutionTimeout(
+              r.request.command,
+              options: r.request.options,
+            );
 
   bool get stopping => _stopping;
   bool get hasScheduledBatch => records.values.any(
@@ -248,8 +322,11 @@ class ServiceQueue {
     'activeQueries': _readers.map((r) => r.id).toList(),
     'stopping': _stopping,
     'queuePolicy': {
-      'maxConcurrentQueries': 4,
+      'maxConcurrentQueries': policy.maxConcurrentQueries,
+      'maxHeavyQueries': policy.maxHeavyQueries,
       'maxBackgroundQueries': 1,
+      'resultCacheTtlMs': policy.resultCacheTtl.inMilliseconds,
+      'apiResultRetentionMs': policy.apiResultRetention.inMilliseconds,
       'maxPending': policy.maxPending,
       'reservedInteractivePending': policy.reservedInteractivePending,
       'maxBackgroundPending': policy.maxBackgroundPending,
@@ -278,6 +355,7 @@ class ServiceQueue {
           allowInternal: map['origin'] == 'download-session',
         ),
         origin: map['origin'] as String? ?? 'api',
+        idempotencyKey: map['idempotencyKey'] as String?,
       );
       r.state = map['state'] == 'running'
           ? 'interrupted'
@@ -303,6 +381,9 @@ class ServiceQueue {
           message: result['message'] as String,
           exitCode: map['exitCode'] as int? ?? 1,
         );
+      } else if (!['queued', 'running', 'interrupted'].contains(r.state)) {
+        r.resultExpired = true;
+        r.exitCodeWithoutResult = map['exitCode'] as int?;
       }
       if (r.request.command.startsWith('sources ') &&
           !['sources list', 'sources status'].contains(r.request.command) &&
@@ -341,13 +422,62 @@ class ServiceQueue {
     List<dynamic> args, {
     String origin = 'api',
     SourceCredentials? credentials,
+    String? idempotencyKey,
   }) async {
     if (_stopping) throw const CliException('stopping', 'Worker is stopping.');
+    if (idempotencyKey != null &&
+        (idempotencyKey.isEmpty ||
+            idempotencyKey.length > 128 ||
+            !RegExp(r'^[\x21-\x7e]+$').hasMatch(idempotencyKey))) {
+      throw const CliException(
+        'invalid_arguments',
+        'Idempotency keys are 1–128 visible ASCII characters.',
+        exitCode: 2,
+      );
+    }
     final request = validate(
       args,
       allowLogin: credentials != null,
       allowInternal: origin == 'download-session',
     );
+    if (idempotencyKey != null && credentials == null) {
+      final previous = records.values
+          .where((r) => r.idempotencyKey == idempotencyKey)
+          .firstOrNull;
+      if (previous != null) {
+        final candidate = ServiceRequest('', request, origin: origin);
+        if (previous.cacheKey != candidate.cacheKey) {
+          throw const CliException(
+            'idempotency_conflict',
+            'This idempotency key was used for a different command.',
+            exitCode: 2,
+          );
+        }
+        await previous._acceptance;
+        return previous;
+      }
+    }
+    if (credentials == null && origin == 'api') {
+      final candidate = ServiceRequest('', request, origin: origin);
+      if (candidate.isCacheable) {
+        final key = candidate.cacheKey;
+        final now = DateTime.now().toUtc();
+        final shared = records.values.where((r) {
+          if (r.origin != 'api' || !r.isCacheable || r.cacheKey != key) {
+            return false;
+          }
+          if (['queued', 'running'].contains(r.state)) return true;
+          return r.state == 'completed' &&
+              r.result != null &&
+              now.difference(DateTime.parse(r.updatedAt)) <
+                  policy.resultCacheTtl;
+        }).lastOrNull;
+        if (shared != null) {
+          await shared._acceptance;
+          return shared;
+        }
+      }
+    }
     if (request.command == 'downloads run') {
       final existing = records.values
           .where(
@@ -369,7 +499,12 @@ class ServiceQueue {
       );
     }
     request.credentials = credentials;
-    final r = ServiceRequest(const Uuid().v4(), request, origin: origin);
+    final r = ServiceRequest(
+      const Uuid().v4(),
+      request,
+      origin: origin,
+      idempotencyKey: idempotencyKey,
+    );
     final nonInteractive = _pending
         .where((r) => r.priority != 'interactive')
         .length;
@@ -472,8 +607,12 @@ class ServiceQueue {
 
   ServiceRequest? _nextRead() {
     final reads = _pending.where((r) => r._accepted && r.isRead).toList();
+    final heavyFull =
+        _readers.where((r) => r.isHeavy).length >= policy.maxHeavyQueries;
     for (final r in reads) {
-      if (!r.isBackground && !r.isEnqueueOnly) return r;
+      if (!r.isBackground && !r.isEnqueueOnly && !(heavyFull && r.isHeavy)) {
+        return r;
+      }
     }
     if (!_readers.any((r) => r.isEnqueueOnly)) {
       final enqueue = reads.where((r) => r.isEnqueueOnly).firstOrNull;
@@ -505,7 +644,7 @@ class ServiceQueue {
         ? !barrier
         : _transferWrites.contains(_writer!.request.command);
     if (readsAllowed) {
-      while (_readers.length < 4) {
+      while (_readers.length < policy.maxConcurrentQueries) {
         final next = _nextRead();
         if (next == null) break;
         _start(next);
@@ -681,27 +820,64 @@ class ServiceQueue {
     await _save();
   }
 
+  Future<void>? _inflight;
+  Completer<void>? _queuedSave;
+
+  /// Persists the journal. Saves requested while a write is in progress are
+  /// coalesced into one follow-up write that includes all of their changes.
   Future<void> _save() {
-    var terminal = 0;
+    if (_inflight == null) return _startSave();
+    final queued = _queuedSave ??= Completer<void>();
+    return queued.future;
+  }
+
+  Future<void> _startSave() {
+    final write = _writeJournal();
+    _inflight = write;
+    unawaited(
+      write.then<void>((_) {}, onError: (Object _) {}).whenComplete(() {
+        _inflight = null;
+        final queued = _queuedSave;
+        if (queued != null) {
+          _queuedSave = null;
+          _startSave().then(queued.complete, onError: queued.completeError);
+        }
+      }),
+    );
+    return write;
+  }
+
+  bool _retain(ServiceRequest r, DateTime now, Map<String, int> counts) {
+    if (['queued', 'running'].contains(r.state)) return true;
+    final group = r.origin == 'api' ? 'api' : 'internal';
+    if (group == 'api' &&
+        now.difference(DateTime.parse(r.updatedAt)) <
+            policy.apiResultRetention &&
+        (counts['recent'] = (counts['recent'] ?? 0) + 1) <= 1000) {
+      return true;
+    }
+    return (counts[group] = (counts[group] ?? 0) + 1) <=
+        policy.terminalRecordLimit;
+  }
+
+  Future<void> _writeJournal() {
+    final now = DateTime.now().toUtc();
+    final counts = <String, int>{};
     final ordered = records.values.toList()
       ..sort((a, b) => a.updatedAt.compareTo(b.updatedAt));
     final retained = ordered.reversed
-        .where(
-          (r) => ['queued', 'running'].contains(r.state) || ++terminal <= 100,
-        )
+        .where((r) => _retain(r, now, counts))
         .toList()
         .reversed
         .toList();
     final retainedIds = retained.map((r) => r.id).toSet();
     records.removeWhere((id, _) => !retainedIds.contains(id));
     final contents = jsonEncode(retained.map((r) => r.privateJson()).toList());
-    final write = _writes.then((_) async {
+    return () async {
       final temp = File('$directory/service_requests.json.tmp');
       await temp.writeAsString(contents, flush: true);
       if (!Platform.isWindows) await Process.run('chmod', ['600', temp.path]);
       await temp.rename('$directory/service_requests.json');
-    });
-    _writes = write.catchError((Object _) {});
-    return write;
+    }();
   }
 }

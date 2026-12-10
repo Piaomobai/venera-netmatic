@@ -16,7 +16,7 @@
 | --- | --- |
 | Android / iOS | 支持；与普通搜索使用相同的搜索页与结果页，已验证手机（320px）与平板（768px）宽度 |
 | macOS / Windows / Linux 桌面版 | 支持；已验证桌面（1280px）宽度，搜索栏回车即可搜索 |
-| Linux Headless（CLI、Docker、HTTP 网关） | 支持 `multi-search` 命令；`search`、`tags search`、`categories get` 支持 `--filter` 追加标签筛选，输出统一 JSON |
+| Headless（Linux/macOS/Windows CLI、Docker、HTTP 网关、MCP） | 支持 `multi-search` 命令（含 `--search-id` 翻页、`--resume` 续跑）；`search`、`tags search`、`categories get` 支持 `--filter` 追加标签筛选及连续扫描多页，输出统一 JSON；MCP 用法见 [AI 接入 Headless](headless_ai.md) |
 
 各平台共用同一套扩展、查询计划、并发控制和本地校验逻辑（`lib/utils/multi_tag_search.dart`），以及同一套筛选分页与冲突检查逻辑（`lib/utils/filtered_pager.dart`），结果一致。GUI 中保存的设置（匹配方式、每个标签查询数、自定义同义词）在同一数据目录下也会作为 Headless 的默认值。
 
@@ -117,7 +117,8 @@
 
 - 同一漫画源的请求逐个发送，两次请求之间至少间隔“请求间隔”（默认 0.3 秒，可选 无、0.3、0.8、1.5 秒）；不同漫画源互不影响；
 - 单个请求 30 秒超时；
-- 超时或出错时自动重试 2 次，分别等待 1 秒、2 秒（指数退避）；需要用户操作的错误（Cloudflare 验证、登录失效）不重试；
+- 超时、连接错误或 5xx 时自动重试 2 次，分别等待 1 秒、2 秒（指数退避）；需要用户操作的错误（Cloudflare 验证、登录失效）和资源不存在（404）不重试；
+- 漫画源返回 HTTP 429（请求过多）时，该漫画源暂停 5 秒再继续，连续限流时等待时间加倍（最长 2 分钟），来源给出 `Retry-After` 时按其等待；其他漫画源不受影响；
 - 重试后仍失败则暂停扫描，提示稍后继续；
 - 已抓取的来源页会缓存：修改、移除筛选标签或切换起点时直接重新筛选，不会重复请求；估算结果量时读取的第一页也会复用；
 - 每次扫描页数有上限，扫描中可随时停止，离开页面时自动取消。
@@ -192,18 +193,34 @@
 | `--request-interval MS` | 同一漫画源两次请求的最小间隔（毫秒，0–10000），失败时同样自动退避重试 | App 设置值，默认 300 |
 | `--offset N` / `--limit N` | 结果分页，limit 最大 1000 | 0 / 50 |
 | `--with-description` | 在 `items` 和 `partial` 中返回简介 `description` | 不返回 |
-| `--timeout SECONDS` | 整次搜索的执行时限；单个源请求另有 60 秒上限 | 300 |
+| `--scan-budget SECONDS` | 本次搜索的时间预算（1–3600）；用完时停止并返回已找到的结果，`complete` 为 `false` | 240 |
+| `--search-id ID` | 翻阅之前搜索的结果（配合 `--offset/--limit/--partial`），不再请求漫画源；不能同时传标签 | — |
+| `--resume ID` | 续跑之前的搜索：未完成时补完，已完成时每个查询再多读 `--pages` 页（合计最多 50 页）；不能同时传标签 | — |
+| `--timeout SECONDS` | 整次命令的执行时限；单个源请求另有 60 秒上限 | 360 |
 
 返回的 `data` 字段：
 
 | 字段 | 说明 |
 | --- | --- |
+| `searchId` | 本次搜索的 ID，供 `--search-id`、`--resume` 使用；在常驻 worker 中保留 30 分钟（最多 20 个），过期后返回 `search_expired` |
+| `complete` | 是否已按设定页数搜索完毕；为 `false` 时 `stopReason` 为 `budget`，可用 `--resume` 继续 |
 | `groups` | 每个标签的扩展结果：`input`、`role`（`primary` 主搜索 / `filter` 筛选 / `exclude` 排除）和 `variants`（`text`、`kind`，以及 EhTag 对照时的 `tag`） |
 | `options` | 实际使用的漫画源、查询数、页数、模糊匹配开关和起点策略 `start` |
 | `sources` | 各源状态：`state`（`done`/`error`）、请求数、原始结果数、匹配数、`unverifiedSkipped`、`errors`；自动模式下还有实际起点 `startTag` |
 | `total`、`offset`、`limit`、`nextOffset` | 合并后结果总数及分页信息 |
 | `items` | 漫画列表，字段与 `search` 相同（默认不含简介，见 [搜索和详情结果默认不含简介](headless_doc.md#搜索和详情结果默认不含简介)），另含 `hits`（命中查询数）和 `fromCombined`（是否来自组合查询） |
 | `partial` | 仅在传入 `--partial` 时返回：部分符合的漫画，另含 `matchedTags`（命中的正向标签数） |
+
+搜索结果保存在 worker 进程内，因此 `--search-id`、`--resume` 只在常驻 `service serve` worker（HTTP 网关、MCP）中有意义；单次运行的 CLI 退出后结果即失效。
+
+```bash
+# 第一次：返回 searchId，预算用完时 complete 为 false
+{"args":["multi-search","全彩","连裤丝袜","处女","--scan-budget","120"]}
+# 续跑或多读几页
+{"args":["multi-search","--resume","<searchId>"]}
+# 翻到第 51–100 条，不再请求漫画源
+{"args":["multi-search","--search-id","<searchId>","--offset","50"]}
+```
 
 部分源失败时命令仍返回 `success`，失败原因列在对应源的 `errors` 中；所有源都失败且没有结果时，按单源搜索的规则返回错误码（例如 `authentication_required`、`source_error`）。
 
@@ -219,7 +236,7 @@ HTTP 网关通过 `POST /v1/commands` 提交，例如 `{"args":["multi-search","
 ./venera_netmatic --headless --json search picacg 全彩 --filter '["连裤袜"]'
 ```
 
-Headless 是无状态的，只筛选当前请求的这一页，不会像图形界面那样自动抓取后续页；需要更多结果时由调用方按原来的 `--page` / `--cursor` 继续翻页（`maxPage`、`nextCursor` 仍为来源原始的值）。返回的 `data` 中：
+默认只筛选当前请求的这一页，需要更多结果时由调用方按原来的 `--page` / `--cursor` 继续翻页（`maxPage`、`nextCursor` 仍为来源原始的值）。返回的 `data` 中：
 
 | 字段 | 说明 |
 | --- | --- |
@@ -231,6 +248,34 @@ Headless 是无状态的，只筛选当前请求的这一页，不会像图形�
 | `filter.partial` | 这一页中部分符合的漫画，另含 `matchedTags` |
 
 不传 `--filter` 时输出与之前完全相同。
+
+### 连续扫描多页
+
+与图形界面一样，加上下列任一选项时进入扫描模式：从 `--page`（或 `--cursor`）开始连续读取来源页并在本地筛选，直到凑够数量、读完设定页数、来源到底或用完时间预算。
+
+| 选项 | 说明 | 默认值 |
+| --- | --- | --- |
+| `--scan-pages N` | 本次最多读取的来源页数，1–100 | 1 |
+| `--limit N` | 凑够多少本就停止，最大 1000 | 50 |
+| `--start auto\|input\|current` | `current` 沿用当前列表；`auto` 估算后改从最少见的追加标签在同一漫画源搜索；`input` 从第一个追加标签搜索。其余条件均在本地校验 | `current` |
+| `--scan-budget SECONDS` | 时间预算，用完时返回已找到的结果 | 240 |
+
+```bash
+./venera_netmatic --headless --json categories get picacg '全彩' --filter '["连裤丝袜","处女"]' --start auto --scan-pages 30
+./venera_netmatic --headless --json tags search ehentai female pantyhose --filter '["全彩"]' --scan-pages 20 --limit 20
+```
+
+这些选项必须与 `--filter` 一起使用。扫描模式下 `filter` 另含：
+
+| 字段 | 说明 |
+| --- | --- |
+| `strategy` / `startTag` | 实际使用的起点；`auto`、`input` 时为改用搜索的标签 |
+| `startPage` / `scannedPages` | 起始页与本次实际读取的页数 |
+| `stopReason` | `limit`（已凑够）、`scanLimit`（读完设定页数）、`exhausted`（来源到底）、`budget`（时间预算用完）或 `error`（中途出错，原因见 `error`） |
+| `exhausted` | 来源是否已到底 |
+| `nextPage` / `nextCursor` | 继续扫描时作为下一次的 `--page` / `--cursor`；到底时为 `null` |
+
+扫描模式默认执行时限为 6 分钟，同一漫画源的请求按上文“请求保护”排队与退避。
 
 ## 注意事项
 

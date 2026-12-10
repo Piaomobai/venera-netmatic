@@ -1,8 +1,19 @@
 # 更新记录
 
-## 未发布
+## 2.7.0+20 — 2026-12-10
 
 - Headless：`search`、`multi-search`、`ranking get`、`categories get`、`tags search` 的漫画列表以及 `comic get` 的漫画详情默认不再返回简介 `description`，减少输出体积与 AI 读取的 token；需要时加 `--with-description`。搜索和详情均不返回评论内容（详情只有评论数）。CLI、HTTP API 与 Docker 行为一致。
+- 新增 MCP 接入：`mcp_server.py`（stdio，适用于 Claude Desktop、Claude Code、Cursor 等）和网关的 `POST /mcp`（Streamable HTTP），提供搜索、多标签搜索、排行、分类、标签、详情、书库、下载和请求查询等工具；用法见新文档 [AI 接入 Headless](doc/headless_ai.md)。
+- HTTP 网关：`POST /v1/commands` 和 `GET /v1/requests/<id>` 支持 `?wait=秒数` 等待结果；支持 `Idempotency-Key` 请求头，网络中断后重新提交不会重复执行（`headless_client.py --request-file` 自动使用）；429、503 附 `Retry-After`，连接过多时返回 503 `overloaded` 而不是直接断开。
+- 失败结果新增 `retryable` 与 `retryAfterMs`，区分可等待重试的错误（限流、超时、网络、繁忙）与需要修正或用户处理的错误（不存在、参数错误、登录、Cloudflare）；漫画源 HTTP 429 返回 `rate_limited`。
+- 漫画源请求节流：所有漫画源读取（搜索、排行、分类、详情、扫描）按漫画源排队并保持间隔；收到 429 时该漫画源冷却 5 秒起、连续限流时加倍至最长 2 分钟，并遵从 `Retry-After`；404 等不会成功的错误不再重试。图形界面各平台的多标签搜索和标签筛选同样生效。`/v1/status` 新增各漫画源的节流状态。
+- 队列：通过 API 提交的相同只读查询在排队、执行中或 60 秒内刚完成时共用同一请求；多标签搜索和筛选扫描最多占 2 个查询位置，避免长扫描占满；查询位置可用 `VENERA_QUERY_SLOTS`、`VENERA_HEAVY_QUERY_SLOTS` 调整；API 结果保留 15 分钟（最多 1000 条），查询结果只保存在内存不写日志；作业记录只保留最近 200 条已结束的作业；请求日志的写入合并，减少磁盘写入。
+- `multi-search` 新增时间预算 `--scan-budget`（默认 240 秒）：用完时返回已找到的结果（`complete:false`）而不是整体超时；返回 `searchId`，可用 `--search-id` 直接翻页（不再请求漫画源）、`--resume` 续跑或多读几页。默认执行时限改为 6 分钟。
+- `search`、`categories get`、`tags search` 的 `--filter` 新增扫描模式：`--scan-pages`、`--limit`、`--start auto|input|current`、`--scan-budget`，与图形界面的“筛选标签”一样连续读取多页并在本地筛选，返回 `filter.nextPage`/`nextCursor` 供继续。
+- `help <命令>` 返回单个命令的参数、选项类型与说明；传入不支持的选项时，错误信息列出可用选项。
+- Windows 支持常驻 worker：`service serve --socket tcp://127.0.0.1:PORT`，以 IPC 密钥文件（`--ipc-token-file`）验证网关连接；Linux/macOS 也可使用。`headless_client.py` 在 Windows 上可用。
+- 可选输出规则（全部默认关闭，默认原样输出）：在已有的标签名单过滤之外，新增全字段替换为 `[hidden]`、整本排除、拦截含名单词的查询、漫画字段白名单和只读 token；可用 `--config-file` 规则组文件为不同 token 设置不同规则，修改后自动生效。
+- Linux、macOS、Windows 发布包的 `headless/` 目录新增 `ai_filter.py`、`mcp_tools.py`、`mcp_server.py`、`ai-profiles.example.json` 与 `headless_ai.md`。
 
 ## 2.6.0+19 — 2026-12-09
 

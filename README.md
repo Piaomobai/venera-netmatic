@@ -37,7 +37,7 @@ Venera Netmatic 是基于开源漫画阅读器 [Venera](https://github.com/vener
 
 版本变更见 [更新记录](CHANGELOG.md)。
 
-Linux 无桌面部署和 AI HTTP 接入：[Docker 与 Headless 服务](doc/docker_headless.md)；脚本命令：[Headless CLI](doc/headless_doc.md)。
+Linux 无桌面部署和 AI HTTP 接入：[Docker 与 Headless 服务](doc/docker_headless.md)；脚本命令：[Headless CLI](doc/headless_doc.md)；AI 助手通过 MCP 或 HTTP 接入：[AI 接入 Headless](doc/headless_ai.md)。
 
 - 阅读本地漫画；
 - 使用 JavaScript 创建和加载漫画源；
@@ -47,7 +47,8 @@ Linux 无桌面部署和 AI HTTP 接入：[Docker 与 Headless 服务](doc/docke
 - 在漫画源支持时查看评论、标签等信息；
 - 在漫画源支持时登录、评论和评分；
 - 连接 NAS、管理远程媒体库并执行同步任务；
-- 创建定时扫描、排行监控和增量下载任务。
+- 创建定时扫描、排行监控和增量下载任务；
+- AI 接入 Headless：MCP（stdio 与 HTTP）、等待结果、安全重试、按漫画源节流与限流冷却、长扫描续跑，以及默认关闭的可选输出规则和只读 token；Linux、macOS、Windows 与 Docker 均可运行，详见 [AI 接入 Headless](doc/headless_ai.md)。
 
 ## 从源码构建
 
@@ -77,6 +78,7 @@ flutter build apk
 - [定时任务文档](doc/scheduled_tasks.md)
 - [Headless 模式文档](doc/headless_doc.md)
 - [Headless 漫画源登录](doc/headless_auth.md)
+- [AI 接入 Headless](doc/headless_ai.md)
 - [导入漫画文档](doc/import_comic.md)
 
 手动运行 [多平台发布工作流](.github/workflows/test-release.yml) 时，选择要构建的提交并填入与 `pubspec.yaml` 一致的 `v<主版本>.<次版本>.<修订号>` 标签。`CHANGELOG.md` 必须有对应版本条目。已有标签须指向本次构建的提交；若同名 Release 已存在，工作流会直接失败中止，不会修改或覆盖既有 Release 及附件。发布新代码时请使用新版本和标签。

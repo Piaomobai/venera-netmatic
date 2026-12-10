@@ -8,7 +8,7 @@
 
 ```mermaid
 flowchart LR
-    AI[AI / 脚本客户端] -->|Bearer HTTP| API[API 网关容器 / Python]
+    AI[AI / 脚本客户端] -->|Bearer HTTP 或 MCP| API[API 网关容器 / Python]
     API -->|Unix socket| W[worker 容器 / Flutter]
     T[定时检查] --> W
     W --> Q[统一命令队列]
@@ -18,7 +18,7 @@ flowchart LR
 
 - API 网关和 worker 位于不同容器、不同进程。网关只挂载 IPC 卷及 API 密钥文件，不挂载 `/data`，也不直接执行 Flutter 命令。
 - worker 持有数据目录锁，统一维护 SQLite、下载队列、源账号、NAS 连接和调度引擎。定时任务与 AI 写入命令经过同一个队列，不会启动另一个调度进程抢占目录。
-- 最多并发 4 个查询，慢速 NAS 查询最多占 1 个位置。搜索等交互查询可以越过排队写请求，前台写请求优先于 NAS/自动调度，写请求等待 30 秒后提升优先级避免饿死。导入配置、更新源保持独占屏障。图片下载仍使用原有下载并发设置；完整规则见 [CLI 服务入口](headless_doc.md#统一服务入口)。
+- 最多并发 4 个查询，慢速 NAS 查询最多占 1 个位置，多标签搜索和筛选扫描最多占 2 个位置（worker 环境变量 `VENERA_QUERY_SLOTS`、`VENERA_HEAVY_QUERY_SLOTS` 可调，可写入 `.env`）。搜索等交互查询可以越过排队写请求，前台写请求优先于 NAS/自动调度，写请求等待 30 秒后提升优先级避免饿死。导入配置、更新源保持独占屏障。图片下载仍使用原有下载并发设置；完整规则见 [CLI 服务入口](headless_doc.md#统一服务入口)。
 - worker 和网关均使用 UID/GID `10001:10001`。默认命名卷由镜像预设权限初始化，避免依赖宿主机 UID。
 
 ## 启动
@@ -61,19 +61,22 @@ worker 使用容器默认 UTC 时区。每日、每周及 cron 计划按 worker 
 |---|---|
 | `GET /healthz` | 网关和 worker 连通性，返回 200 或 503，不返回账号数据 |
 | `POST /v1/source-auth` | 异步源账号操作；凭据只在内存转发，不进入请求日志 |
-| `GET /v1/status` | worker PID、按优先级统计的排队数、运行请求、查询列表、调度进度及队列限制 |
-| `POST /v1/commands` | `{"args":["search","source-key","关键词","--page","1"]}`，成功返回 202 和 request ID |
-| `GET /v1/requests` | 当前请求和最近 100 条终态记录的摘要，不返回命令参数 |
-| `GET /v1/requests/<id>` | 状态、优先级、排队/执行截止时间、`stopRequested`、进度、完整结果及 `exitCode` |
+| `GET /v1/status` | worker PID、按优先级统计的排队数、运行请求、查询列表、调度进度、队列限制，以及各漫画源的请求节流状态 `sources` |
+| `POST /v1/commands` | `{"args":["search","source-key","关键词","--page","1"]}`，成功返回 202 和 request ID；加 `?wait=秒数`（0–60）时等待结束，结束则返回 200 及完整结果；可带 `Idempotency-Key` 请求头安全重试 |
+| `GET /v1/requests` | 当前请求和保留中的终态记录摘要，不返回命令参数 |
+| `GET /v1/requests/<id>` | 状态、优先级、排队/执行截止时间、`stopRequested`、进度、完整结果及 `exitCode`；同样支持 `?wait=` |
 | `POST /v1/requests/<id>/cancel` | 请求体 `{}`，协作取消排队或执行中的请求 |
+| `POST /mcp` | MCP（Streamable HTTP，JSON 响应），工具列表与用法见 [AI 接入 Headless](headless_ai.md) |
 
 HTTP 202 只表示请求已持久化接收。轮询状态，直到 `completed`、`failed`、`cancelled` 或 `interrupted`；只有 `completed` 且 `exitCode: 0` 表示该命令成功。`downloads add --enqueue-only` 的命令成功仅表示下载队列已保存，查看其内部 `result.status` 判断是否需要执行下载。
 
-响应外层为 `{"ok":true,"data":...}`。命令最终结果中的 `result` 复用 CLI 协议。鉴权失败返回 401；参数错误 400；找不到请求 404；达到相应优先级的队列容量时返回 429；worker 不可用返回 503。后台排队上限 192，非交互请求合计 224，总排队上限 256，为交互查询保留 32 个名额。单请求体上限 256 KiB，命令最多 64 个字符串、合计 65536 字符；最终结果上限 1 MiB，查询请使用分页。
+响应外层为 `{"ok":true,"data":...}`。命令最终结果中的 `result` 复用 CLI 协议。鉴权失败返回 401；参数错误 400；只读 token 提交写入命令 403；找不到请求 404；`Idempotency-Key` 用于不同命令 409；达到相应优先级的队列容量时返回 429；worker 不可用或网关同时处理的连接超过 32 个时返回 503。429 和 503 附 `Retry-After` 响应头。命令失败时 `result` 含 `retryable` 和可能的 `retryAfterMs`，见 [错误与重试](headless_ai.md#错误与重试)。后台排队上限 192，非交互请求合计 224，总排队上限 256，为交互查询保留 32 个名额。单请求体上限 256 KiB，命令最多 64 个字符串、合计 65536 字符；最终结果上限 1 MiB，查询请使用分页。
 
 请求摘要中的 `priority` 为 `interactive`、`normal` 或 `background`，由服务按命令类型设置。`queueDeadlineAt` 是排队截止时间，`timeoutMs` 为执行预算；开始执行后提供 `startedAt`、`executionDeadlineAt`。状态及请求查询、取消 RPC 不经过业务排队。
 
-如果 AI 通过 HTTP 接入，可在 Compose 项目的 `.env` 中打开标签显示过滤，并设置名单：
+### AI 输出规则
+
+网关默认原样返回结果。如果个别 AI 模型因标签文本拒绝继续对话，可在 Compose 项目的 `.env` 中打开标签显示过滤，并设置名单：
 
 ```dotenv
 VENERA_AI_HIDE_TAGS=true
@@ -82,6 +85,28 @@ VENERA_AI_HIDDEN_TAG_FRAGMENTS='["示例词段"]'
 ```
 
 开关默认关闭，两个名单默认均为空。即使已经设置名单，也需要显式启用。关闭时将 `VENERA_AI_HIDE_TAGS` 改为 `false`，可保留名单供以后使用。开关支持 `true/false/1/0`。它是网关的启动配置，HTTP 请求不能修改。
+
+同一个 `.env` 还可以打开以下规则，全部默认关闭，含义见 [输出规则](headless_ai.md#输出规则可选默认全部关闭)：
+
+```dotenv
+VENERA_AI_FILTER_ALL_FIELDS=false   # 标题、简介等文本中的匹配词替换为 [hidden]
+VENERA_AI_EXCLUDE_MATCHING=false    # 整本移除匹配的漫画
+VENERA_AI_BLOCK_QUERIES=false       # 拒绝含名单词的查询
+VENERA_AI_COMIC_FIELDS='["title","tags"]'  # 字段白名单，留空为不限制
+VENERA_AI_READ_ONLY=false           # 只读 token
+```
+
+需要为不同 AI 客户端使用不同 token 和规则时，准备规则组文件（参考 `docker/ai-profiles.example.json`），连同额外的 token 文件挂载到网关容器，例如在 `compose.override.yaml` 中：
+
+```yaml
+services:
+  api:
+    volumes:
+      - ./ai-profiles.json:/run/venera-ai/profiles.json:ro
+      - ./.secrets/strict-token:/run/venera-ai/strict-token:ro
+```
+
+在 `.env` 中设置 `VENERA_AI_CONFIG_FILE=/run/venera-ai/profiles.json`，规则组文件里的 `tokenFile` 写容器内路径 `/run/venera-ai/strict-token`。额外的 token 文件须对 UID 10001 可读。之后修改规则组文件或 token 文件无需重启，网关在 1 秒内自动重新读取。
 
 首次使用时运行 `docker compose up -d --no-deps --build api` 更新已部署的 API。之后修改开关或名单，运行 `docker compose up -d --no-deps api` 让 Compose 应用新配置。独立 Python 网关使用方法见 [CLI 文档](headless_doc.md)。
 
@@ -119,7 +144,7 @@ while True:
 
 ## 持久化、取消与重启
 
-`/data` 包含数据库、源配置、下载队列、作业及 `service_requests.json`。该日志保存未完成排队请求及最近 100 条终态结果，权限 `0600`；网关看不到文件。API 重启不会停止下载或调度。
+`/data` 包含数据库、源配置、下载队列、作业及 `service_requests.json`。该日志保存未完成排队请求、15 分钟内的 API 请求记录（最多 1000 条）以及 API 和内部各自最近 100 条终态记录，权限 `0600`；查询类结果只保存在内存，不写入日志；网关看不到文件。API 重启不会停止下载或调度。
 
 worker 正常退出时停止接收请求，协作取消执行中的任务，等待文件写入结束，并保留排队请求。启动后恢复未过期的请求。过期请求以 `queue_timeout` / 124 结束。排队期限会持久化，停机时间也计入。旧日志用原创建时间和默认预算补算。上次正在执行的通用请求标记为 `interrupted`。调度任务按自身的计划、启动执行和重试规则运行。
 

@@ -1,5 +1,6 @@
 """Authenticated HTTP gateway. The Flutter/scheduler process owns all data.
-This process has only a Unix socket and API credential, never the app volume.
+This process has only the worker endpoint and API credentials, never the app
+volume. It also serves MCP (Streamable HTTP) on /mcp.
 """
 import argparse
 import hmac
@@ -8,52 +9,97 @@ import json
 import os
 from pathlib import Path
 import signal
+import socket
 import threading
-import unicodedata
-from urllib.parse import urlsplit
-from ipc_client import call_worker
+import time
+from urllib.parse import parse_qs, urlsplit
+
+from ai_filter import (READ_COMMANDS, Profile, filter_comic_tags,  # noqa: F401
+                       load_config, normalize_tag)
+from ipc_client import call_worker, read_token
+import mcp_tools
 
 MAX_BODY = 256 * 1024
 MAX_CONCURRENT_REQUESTS = 32
 MAX_KEEPALIVE_REQUESTS = 16
+MAX_WAIT_SECONDS = 60
+TERMINAL = {'completed', 'failed', 'cancelled', 'interrupted'}
+RETRY_AFTER = {'queue_full': 5, 'worker_unavailable': 5, 'busy': 2, 'overloaded': 1}
 
-def normalize_tag(tag):
-    return unicodedata.normalize('NFKC', tag).strip().casefold()
 
-def filter_comic_tags(value, hidden_tags, hidden_fragments):
-    """Filter comic tag fields in a decoded worker response."""
-    def visible(tags, namespace=None):
-        kept = []
-        for tag in tags:
-            if isinstance(tag, str):
-                normalized = normalize_tag(tag)
-                _, _, unqualified = normalized.partition(':')
-                qualified = normalize_tag(f'{namespace}:{tag}') if namespace else normalized
-                if (
-                    normalized in hidden_tags
-                    or unqualified.strip() in hidden_tags
-                    or qualified in hidden_tags
-                    or any(fragment in normalized for fragment in hidden_fragments)
-                ):
-                    continue
-            kept.append(tag)
-        return kept
+class Settings:
+    """Tokens and profiles. The optional config file and token files are
+    re-read when they change, or on SIGHUP, without restarting."""
 
-    if isinstance(value, list):
-        for entry in value:
-            filter_comic_tags(entry, hidden_tags, hidden_fragments)
-    elif isinstance(value, dict):
-        tags = value.get('tags')
-        if isinstance(tags, list):
-            value['tags'] = visible(tags)
-        elif isinstance(tags, dict):
-            value['tags'] = {
-                group: visible(tags_in_group, group) if isinstance(tags_in_group, list) else tags_in_group
-                for group, tags_in_group in tags.items()
-            }
-        for key, entry in value.items():
-            if key != 'tags':
-                filter_comic_tags(entry, hidden_tags, hidden_fragments)
+    def __init__(self, token_file, default_profile, config_file=None):
+        self.token_file = token_file
+        self.default_profile = default_profile
+        self.config_file = config_file
+        self.lock = threading.Lock()
+        self.stamp = None
+        self.checked = 0.0
+        self.tokens = {}
+        self.reload(force=True)
+
+    def _stamp(self):
+        paths = [self.token_file] + ([self.config_file] if self.config_file else [])
+        paths += [p for p, _ in getattr(self, 'extra_tokens', [])]
+        stamps = []
+        for path in paths:
+            try:
+                info = os.stat(path)
+                stamps.append((path, info.st_mtime_ns, info.st_size))
+            except OSError:
+                stamps.append((path, None, None))
+        return tuple(stamps)
+
+    def reload(self, force=False):
+        with self.lock:
+            now = time.monotonic()
+            if not force and now - self.checked < 1:
+                return
+            self.checked = now
+            stamp = self._stamp()
+            if not force and stamp == self.stamp:
+                return
+            profiles = {'default': self.default_profile}
+            extra = []
+            if self.config_file:
+                loaded, extra = load_config(self.config_file)
+                if 'default' in loaded:
+                    profiles['default'] = loaded['default']
+                profiles.update({k: v for k, v in loaded.items() if k != 'default'})
+            tokens = {}
+            main = Path(self.token_file).read_text().strip()
+            _check_token(main)
+            tokens[main] = profiles['default']
+            for path, name in extra:
+                value = Path(path).read_text().strip()
+                _check_token(value)
+                tokens[value] = profiles[name]
+            self.extra_tokens = extra
+            self.tokens = tokens
+            self.stamp = self._stamp()
+
+    def profile_for(self, header):
+        try:
+            self.reload()
+        except (OSError, ValueError):
+            pass  # Keep serving with the last valid configuration.
+        if not header.startswith('Bearer '):
+            return None
+        supplied = header[7:].encode()
+        match = None
+        for token, profile in self.tokens.items():
+            if hmac.compare_digest(supplied, token.encode()):
+                match = profile
+        return match
+
+
+def _check_token(token):
+    if len(token) < 32 or any(c.isspace() for c in token):
+        raise ValueError('API token must contain at least 32 non-whitespace characters')
+
 
 class Gateway(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
@@ -62,36 +108,56 @@ class Gateway(http.server.BaseHTTPRequestHandler):
         # Do not log request paths, tokens, searches or command arguments.
         pass
 
-    def reply(self, status, body):
-        data = json.dumps(body, ensure_ascii=False).encode()
+    def reply(self, status, body, headers=None):
+        data = b'' if body is None else json.dumps(body, ensure_ascii=False).encode()
         self.send_response(status)
-        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        if body is not None:
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(data)))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
         if getattr(self, 'close_connection', False):
             self.send_header('Connection', 'close')
         self.end_headers()
         self.wfile.write(data)
 
-    def rpc(self, message, success=200):
-        try:
-            result = call_worker(self.server.worker_socket, message)
-        except (OSError, ValueError):
-            return self.reply(503, {'ok': False, 'code': 'worker_unavailable'})
-        if result.get('ok'):
-            if self.server.hide_tags and (self.server.hidden_tags or self.server.hidden_tag_fragments):
-                filter_comic_tags(
-                    result.get('data'), self.server.hidden_tags, self.server.hidden_tag_fragments
-                )
-            return self.reply(success, result)
+    def worker(self, message, timeout=5):
+        return call_worker(self.server.worker_socket, message, timeout=timeout,
+                           token=self.server.ipc_token)
+
+    def failure(self, result):
         code = result.get('code')
-        status = 404 if code == 'not_found' else 429 if code == 'queue_full' else 400
-        self.reply(status, result)
+        status = (404 if code == 'not_found' else 429 if code == 'queue_full'
+                  else 409 if code == 'idempotency_conflict' else 400)
+        headers = {}
+        if code in RETRY_AFTER:
+            headers['Retry-After'] = str(RETRY_AFTER[code])
+        return status, headers
+
+    def rpc(self, message, success=200, timeout=5):
+        try:
+            result = self.worker(message, timeout=timeout)
+        except (OSError, ValueError):
+            return self.reply(503, {'ok': False, 'code': 'worker_unavailable'},
+                              {'Retry-After': '5'})
+        if result.get('ok'):
+            return self.reply(success, self.filtered(result))
+        status, headers = self.failure(result)
+        self.reply(status, result, headers)
+
+    def filtered(self, result):
+        data = result.get('data')
+        if isinstance(data, dict) and 'result' in data:
+            self.profile.apply_request(data)
+        elif isinstance(data, dict) and isinstance(data.get('requests'), list):
+            pass  # Summaries carry no command arguments or results.
+        return result
 
     def authorized(self):
-        value = self.headers.get('Authorization', '')
-        if not hmac.compare_digest(value.encode(), ('Bearer ' + self.server.api_token).encode()):
+        profile = self.server.settings.profile_for(self.headers.get('Authorization', ''))
+        if profile is None:
             self.close_connection = True
             self.reply(401, {'ok': False, 'code': 'unauthorized'})
             return False
@@ -100,6 +166,7 @@ class Gateway(http.server.BaseHTTPRequestHandler):
             self.close_connection = True
             self.reply(403, {'ok': False, 'code': 'origin_not_allowed'})
             return False
+        self.profile = profile
         return True
 
     def handle(self):
@@ -112,6 +179,59 @@ class Gateway(http.server.BaseHTTPRequestHandler):
         if self._request_count >= MAX_KEEPALIVE_REQUESTS:
             self.close_connection = True
 
+    def wait_seconds(self, query):
+        values = parse_qs(query).get('wait')
+        if not values:
+            return 0
+        try:
+            value = float(values[0])
+        except ValueError:
+            raise ValueError('wait must be a number of seconds')
+        if not 0 <= value <= MAX_WAIT_SECONDS:
+            raise ValueError(f'wait must be between 0 and {MAX_WAIT_SECONDS}')
+        return value
+
+    def follow(self, request_id, wait):
+        """Poll the worker until the request is terminal or `wait` elapses."""
+        deadline = time.monotonic() + wait
+        delay = 0.05
+        while True:
+            result = self.worker({'op': 'get', 'id': request_id})
+            if not result.get('ok'):
+                return result
+            if result['data'].get('state') in TERMINAL or time.monotonic() >= deadline:
+                return result
+            time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
+            delay = min(delay * 2, 0.5)
+
+    def submit(self, args, wait, idempotency_key=None):
+        """Submit a command and optionally wait. Returns (status, body, headers)."""
+        if self.profile.read_only:
+            command = _command_name(args)
+            if command not in READ_COMMANDS:
+                return 403, {'ok': False, 'code': 'read_only',
+                             'message': 'This token may only run read-only commands.'}, {}
+        blocked = self.profile.blocked_argument(args)
+        if blocked is not None:
+            return 400, {'ok': False, 'code': 'blocked_term',
+                         'message': 'The request contains a term blocked for this client.'}, {}
+        message = {'op': 'submit', 'args': args}
+        if idempotency_key is not None:
+            message['idempotencyKey'] = idempotency_key
+        try:
+            result = self.worker(message, timeout=30)
+            if result.get('ok') and wait:
+                followed = self.follow(result['data']['id'], wait)
+                if followed.get('ok'):
+                    result = followed
+        except (OSError, ValueError):
+            return 503, {'ok': False, 'code': 'worker_unavailable'}, {'Retry-After': '5'}
+        if not result.get('ok'):
+            status, headers = self.failure(result)
+            return status, result, headers
+        terminal = result['data'].get('state') in TERMINAL
+        return (200 if terminal else 202), self.filtered(result), {}
+
     def do_GET(self):
         if 'transfer-encoding' in self.headers:
             self.close_connection = True
@@ -120,63 +240,196 @@ class Gateway(http.server.BaseHTTPRequestHandler):
         if cl_values and cl_values != ['0']:
             self.close_connection = True
             return self.reply(400, {'ok': False, 'code': 'invalid_body'})
-        path = urlsplit(self.path).path
+        parts = urlsplit(self.path)
+        path = parts.path
         if path == '/healthz':
             try:
-                ready = call_worker(self.server.worker_socket, {'op': 'health'}, timeout=2).get('ok', False)
+                ready = self.worker({'op': 'health'}, timeout=2).get('ok', False)
             except (OSError, ValueError):
                 ready = False
             return self.reply(200 if ready else 503, {'ok': ready})
         if not self.authorized():
             return
+        if path == '/mcp':
+            return self.reply(405, {'ok': False, 'code': 'method_not_allowed'},
+                              {'Allow': 'POST'})
         if path == '/v1/status':
             return self.rpc({'op': 'status'})
         if path == '/v1/requests':
             return self.rpc({'op': 'list'})
         if path.startswith('/v1/requests/') and path.count('/') == 3:
-            return self.rpc({'op': 'get', 'id': path.rsplit('/', 1)[1]})
+            try:
+                wait = self.wait_seconds(parts.query)
+            except ValueError as error:
+                return self.reply(400, {'ok': False, 'code': 'invalid_arguments',
+                                        'message': str(error)})
+            request_id = path.rsplit('/', 1)[1]
+            if not wait:
+                return self.rpc({'op': 'get', 'id': request_id})
+            try:
+                result = self.follow(request_id, wait)
+            except (OSError, ValueError):
+                return self.reply(503, {'ok': False, 'code': 'worker_unavailable'},
+                                  {'Retry-After': '5'})
+            if result.get('ok'):
+                return self.reply(200, self.filtered(result))
+            status, headers = self.failure(result)
+            return self.reply(status, result, headers)
         self.reply(404, {'ok': False, 'code': 'not_found'})
 
-    def do_POST(self):
-        if not self.authorized():
-            return
+    def read_body(self):
         # Refuse ambiguous/chunked bodies and cap allocations before parsing.
         if 'transfer-encoding' in self.headers:
-            self.close_connection = True
-            return self.reply(400, {'ok': False, 'code': 'invalid_body'})
+            raise _BodyError(400, 'invalid_body')
         cl_values = self.headers.get_all('Content-Length')
         if not cl_values:
-            self.close_connection = True
-            return self.reply(411, {'ok': False, 'code': 'length_required'})
+            raise _BodyError(411, 'length_required')
         if len(cl_values) != 1 or not (cl_values[0].isascii() and cl_values[0].isdigit()):
-            self.close_connection = True
-            return self.reply(400, {'ok': False, 'code': 'invalid_body'})
+            raise _BodyError(400, 'invalid_body')
         length = int(cl_values[0])
         if length > MAX_BODY:
-            self.close_connection = True
-            return self.reply(413, {'ok': False, 'code': 'body_too_large'})
+            raise _BodyError(413, 'body_too_large')
         try:
             raw = self.rfile.read(length)
             if len(raw) != length:
                 raise ValueError('truncated body')
-            body = json.loads(raw)
-            if not isinstance(body, dict):
-                raise ValueError()
+            return json.loads(raw)
         except (ValueError, OSError, RecursionError):
+            raise _BodyError(400, 'invalid_json')
+
+    def do_POST(self):
+        if not self.authorized():
+            return
+        try:
+            body = self.read_body()
+        except _BodyError as error:
+            self.close_connection = True
+            return self.reply(error.status, {'ok': False, 'code': error.code})
+        parts = urlsplit(self.path)
+        path = parts.path
+        if path == '/mcp':
+            return self.mcp(body)
+        if not isinstance(body, dict):
             self.close_connection = True
             return self.reply(400, {'ok': False, 'code': 'invalid_json'})
-        path = urlsplit(self.path).path
         if path == '/v1/commands':
             if set(body) - {'args'} or not isinstance(body.get('args'), list):
                 return self.reply(400, {'ok': False, 'code': 'invalid_arguments'})
-            return self.rpc({'op': 'submit', 'args': body['args']}, success=202)
+            try:
+                wait = self.wait_seconds(parts.query)
+            except ValueError as error:
+                return self.reply(400, {'ok': False, 'code': 'invalid_arguments',
+                                        'message': str(error)})
+            key = self.headers.get('Idempotency-Key')
+            if key is not None and (not key or len(key) > 128 or not key.isascii()
+                                    or any(c.isspace() for c in key)):
+                return self.reply(400, {'ok': False, 'code': 'invalid_arguments',
+                                        'message': 'Invalid Idempotency-Key'})
+            status, result, headers = self.submit(body['args'], wait, key)
+            return self.reply(status, result, headers)
         if path == '/v1/source-auth':
+            if self.profile.read_only:
+                return self.reply(403, {'ok': False, 'code': 'read_only'})
             if set(body) - {'sourceKey', 'action', 'credentials', 'replace', 'timeout', 'queueTimeout'}:
                 return self.reply(400, {'ok': False, 'code': 'invalid_arguments'})
-            return self.rpc({'op': 'source_auth', **body}, success=202)
+            return self.rpc({'op': 'source_auth', **body}, success=202, timeout=30)
         if path.startswith('/v1/requests/') and path.endswith('/cancel') and path.count('/') == 4:
-            return self.rpc({'op': 'cancel', 'id': path.split('/')[3]})
+            request_id = path.split('/')[3]
+            if self.profile.read_only:
+                try:
+                    item = self.worker({'op': 'get', 'id': request_id})
+                except (OSError, ValueError):
+                    return self.reply(503, {'ok': False, 'code': 'worker_unavailable'})
+                if item.get('ok') and item['data'].get('command') not in READ_COMMANDS:
+                    return self.reply(403, {'ok': False, 'code': 'read_only'})
+            return self.rpc({'op': 'cancel', 'id': request_id})
         self.reply(404, {'ok': False, 'code': 'not_found'})
+
+    # --- MCP (Streamable HTTP, JSON responses) -------------------------------
+    def mcp_run(self, name, args):
+        if name == '__request__':
+            request_id, cancel = args
+            op = {'op': 'cancel' if cancel else 'get', 'id': request_id}
+            if cancel and self.profile.read_only:
+                item = self.worker({'op': 'get', 'id': request_id})
+                if item.get('ok') and item['data'].get('command') not in READ_COMMANDS:
+                    return _error_record('read_only', 'This token is read-only.')
+            result = self.worker(op)
+            if not cancel and result.get('ok') and result['data'].get('state') not in TERMINAL:
+                result = self.follow(request_id, 20)
+        else:
+            status, result, _ = self.submit(args, 25)
+            if status == 503:
+                return _error_record('worker_unavailable', 'The worker is unavailable.', True)
+        if not result.get('ok'):
+            return _error_record(result.get('code', 'request_failed'),
+                                 result.get('message', 'Request failed.'),
+                                 result.get('code') in RETRY_AFTER)
+        return self.filtered(result)['data']
+
+    def mcp(self, body):
+        def run(name, args):
+            try:
+                return self.mcp_run(name, args)
+            except (OSError, ValueError):
+                return _error_record('worker_unavailable', 'The worker is unavailable.', True)
+
+        messages = body if isinstance(body, list) else [body]
+        responses = []
+        for message in messages:
+            response = mcp_tools.handle(message, run, read_only=self.profile.read_only)
+            if response is not None:
+                responses.append(response)
+        if not responses:
+            return self.reply(202, None)
+        return self.reply(200, responses if isinstance(body, list) else responses[0])
+
+
+def _command_name(args):
+    positional = []
+    literal = False
+    skip = False
+    for arg in args:
+        if skip:
+            skip = False
+            continue
+        if not isinstance(arg, str):
+            return None
+        if not literal and arg == '--':
+            literal = True
+            continue
+        if not literal and arg.startswith('--'):
+            name = arg[2:].split('=', 1)[0]
+            if '=' not in arg and name not in _FLAGS:
+                skip = True
+            continue
+        positional.append(arg)
+        if len(positional) == 2:
+            break
+    if not positional:
+        return None
+    if positional[0] in _SINGLE_COMMANDS:
+        return positional[0]
+    return ' '.join(positional[:2])
+
+
+# Mirrors CliRequest: these flags take no value, these commands are one word.
+_FLAGS = {'json', 'ignore-disheadless-log', 'disabled', 'run-on-start', 'enqueue-only',
+          'credentials-stdin', 'replace', 'no-fuzzy', 'partial', 'with-description'}
+_SINGLE_COMMANDS = {'help', 'search', 'multi-search', 'updatesubscribe'}
+
+
+def _error_record(code, message, retryable=False):
+    return {'state': 'failed', 'result': {'status': 'error', 'code': code,
+                                          'message': message, 'retryable': retryable}}
+
+
+class _BodyError(Exception):
+    def __init__(self, status, code):
+        super().__init__(code)
+        self.status = status
+        self.code = code
+
 
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
@@ -190,6 +443,16 @@ class Server(http.server.ThreadingHTTPServer):
 
     def process_request(self, request, client_address):
         if not self._concurrency.acquire(blocking=False):
+            # Tell the client to back off instead of dropping the connection.
+            try:
+                body = b'{"ok":false,"code":"overloaded"}'
+                request.sendall(
+                    b'HTTP/1.1 503 Service Unavailable\r\n'
+                    b'Content-Type: application/json\r\nRetry-After: 1\r\n'
+                    b'Connection: close\r\nContent-Length: '
+                    + str(len(body)).encode() + b'\r\n\r\n' + body)
+            except OSError:
+                pass
             self.shutdown_request(request)
             return
         super().process_request(request, client_address)
@@ -200,12 +463,18 @@ class Server(http.server.ThreadingHTTPServer):
         finally:
             self._concurrency.release()
 
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--socket', default=os.environ.get('VENERA_WORKER_SOCKET', '/run/venera/worker.sock'))
+    parser.add_argument('--socket', default=os.environ.get('VENERA_WORKER_SOCKET', '/run/venera/worker.sock'),
+                        help='Worker Unix socket path, or tcp://127.0.0.1:PORT')
+    parser.add_argument('--ipc-token-file', default=os.environ.get('VENERA_IPC_TOKEN_FILE'),
+                        help='IPC token file for a TCP worker endpoint')
     parser.add_argument('--host', default=os.environ.get('VENERA_API_HOST', '127.0.0.1'))
     parser.add_argument('--port', type=int, default=int(os.environ.get('VENERA_API_PORT', '8080')))
     parser.add_argument('--token-file', default=os.environ.get('VENERA_API_TOKEN_FILE', '/run/secrets/api_token'))
+    parser.add_argument('--config-file', default=os.environ.get('VENERA_AI_CONFIG_FILE') or None,
+                        help='Optional JSON file with client profiles and extra tokens')
     parser.add_argument('--hide-tags', action=argparse.BooleanOptionalAction, default=None,
                         help='Enable tag filtering in HTTP comic results (default: disabled)')
     parser.add_argument('--hidden-tags', default=os.environ.get('VENERA_AI_HIDDEN_TAGS', '[]'),
@@ -215,12 +484,15 @@ def main():
                         help='JSON array of substrings to match in HTTP comic tags')
     options = parser.parse_args()
 
-    hide_tags = options.hide_tags
-    if hide_tags is None:
-        value = os.environ.get('VENERA_AI_HIDE_TAGS', 'false').strip().casefold()
+    def switch(flag, name):
+        if flag is not None:
+            return flag
+        value = os.environ.get(name, 'false').strip().casefold()
         if value not in ('true', 'false', '1', '0'):
-            parser.error('VENERA_AI_HIDE_TAGS must be true, false, 1 or 0')
-        hide_tags = value in ('true', '1')
+            parser.error(f'{name} must be true, false, 1 or 0')
+        return value in ('true', '1')
+
+    hide_tags = switch(options.hide_tags, 'VENERA_AI_HIDE_TAGS')
 
     def parse_tags(option, value):
         try:
@@ -229,30 +501,56 @@ def main():
                 not isinstance(tag, str) or not normalize_tag(tag) for tag in tags
             ):
                 raise ValueError()
-            return frozenset(normalize_tag(tag) for tag in tags)
+            return tags
         except ValueError:
             parser.error(f'{option} must be a JSON array of nonempty strings')
 
-    hidden_tags = parse_tags('--hidden-tags', options.hidden_tags)
-    hidden_fragments = parse_tags('--hidden-tag-fragments', options.hidden_tag_fragments)
-    token = Path(options.token_file).read_text().strip()
-    if len(token) < 32 or any(c.isspace() for c in token):
-        parser.error('API token must contain at least 32 non-whitespace characters')
+    fields = os.environ.get('VENERA_AI_COMIC_FIELDS', '').strip()
+    default = Profile(
+        'default',
+        hideTags=hide_tags,
+        hiddenTags=parse_tags('--hidden-tags', options.hidden_tags),
+        hiddenTagFragments=parse_tags('--hidden-tag-fragments', options.hidden_tag_fragments),
+        filterAllFields=switch(None, 'VENERA_AI_FILTER_ALL_FIELDS'),
+        excludeMatchingComics=switch(None, 'VENERA_AI_EXCLUDE_MATCHING'),
+        blockMatchingQueries=switch(None, 'VENERA_AI_BLOCK_QUERIES'),
+        comicFields=parse_tags('VENERA_AI_COMIC_FIELDS', fields) if fields else None,
+        readOnly=switch(None, 'VENERA_AI_READ_ONLY'),
+    )
+    try:
+        settings = Settings(options.token_file, default, options.config_file)
+    except ValueError as error:
+        parser.error(str(error))
+    ipc_token = read_token(options.ipc_token_file) if options.ipc_token_file else None
+    if options.socket.startswith('tcp://') and not ipc_token:
+        parser.error('A tcp:// worker endpoint requires --ipc-token-file')
+    family = socket.AF_INET6 if ':' in options.host else socket.AF_INET
+    Server.address_family = family
     server = Server((options.host, options.port), Gateway)
     server.worker_socket = options.socket
-    server.api_token = token
-    server.hide_tags = hide_tags
-    server.hidden_tags = hidden_tags
-    server.hidden_tag_fragments = hidden_fragments
+    server.ipc_token = ipc_token
+    server.settings = settings
+
     def stop(*_):
         threading.Thread(target=server.shutdown, daemon=True).start()
+
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
+    if hasattr(signal, 'SIGHUP'):
+        signal.signal(signal.SIGHUP, lambda *_: _safe_reload(settings))
     print(json.dumps({'ready': True, 'port': server.server_port, 'pid': os.getpid()}), flush=True)
     try:
         server.serve_forever(poll_interval=0.2)
     finally:
         server.server_close()
+
+
+def _safe_reload(settings):
+    try:
+        settings.reload(force=True)
+    except (OSError, ValueError):
+        pass
+
 
 if __name__ == '__main__':
     main()

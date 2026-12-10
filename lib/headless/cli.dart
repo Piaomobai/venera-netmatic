@@ -1,15 +1,46 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:venera_netmatic/foundation/async_control.dart';
+import 'package:venera_netmatic/utils/request_throttle.dart';
 import 'credentials.dart';
 
 class CliException implements Exception {
-  const CliException(this.code, this.message, {this.exitCode = 1});
+  const CliException(
+    this.code,
+    this.message, {
+    this.exitCode = 1,
+    this.retryAfter,
+  });
   final String code;
   final String message;
   final int exitCode;
+
+  /// Suggested wait before retrying, when the cause is known to be transient.
+  final Duration? retryAfter;
   @override
   String toString() => message;
+}
+
+/// Error codes a client may retry unchanged after waiting.
+const retryableErrorCodes = {
+  'network_error',
+  'timeout',
+  'queue_timeout',
+  'queue_full',
+  'rate_limited',
+  'auth_rate_limited',
+  'interrupted',
+  'stopping',
+  'busy',
+  'worker_unavailable',
+};
+
+/// Whether a failed result can be retried unchanged. Source errors are
+/// classified from their message: missing resources or parse errors are not.
+bool isRetryableError(String? code, String message) {
+  if (code == null) return false;
+  if (retryableErrorCodes.contains(code)) return true;
+  return code == 'source_error' && SourceRequestThrottle.isRetryable(message);
 }
 
 class CliResult {
@@ -19,17 +50,21 @@ class CliResult {
     this.status = 'success',
     this.code,
     this.exitCode = 0,
+    this.retryAfterMs,
   });
   final Object? data;
   final String message;
   final String status;
   final String? code;
   final int exitCode;
+  final int? retryAfterMs;
   Map<String, dynamic> toJson() => {
     'protocolVersion': 1,
     'status': status,
     'message': message,
     if (code != null) 'code': code,
+    if (status == 'error') 'retryable': isRetryableError(code, message),
+    if (retryAfterMs != null) 'retryAfterMs': retryAfterMs,
     'data': data,
   };
 }
@@ -63,10 +98,18 @@ class CliRequest {
     'partial',
     'with-description',
   };
+  // Options that collect several source pages through the local tag filter.
+  static const _scanOptions = {
+    'filter',
+    'scan-pages',
+    'start',
+    'limit',
+    'scan-budget',
+  };
   // command -> (minimum positional arguments, maximum, accepted options).
   static const specs = <String, (int, int, Set<String>)>{
-    'help': (0, 0, {}),
-    'service serve': (0, 0, {'socket'}),
+    'help': (0, 2, {}),
+    'service serve': (0, 0, {'socket', 'ipc-token-file'}),
     'sources list': (0, 0, {}),
     'sources status': (1, 1, {}),
     'sources login': (
@@ -80,10 +123,10 @@ class CliRequest {
     'search': (
       2,
       2,
-      {'page', 'cursor', 'options', 'filter', 'with-description'},
+      {'page', 'cursor', 'options', ..._scanOptions, 'with-description'},
     ),
     'multi-search': (
-      1,
+      0,
       32,
       {
         'sources',
@@ -97,6 +140,9 @@ class CliRequest {
         'partial',
         'request-interval',
         'with-description',
+        'search-id',
+        'resume',
+        'scan-budget',
       },
     ),
     'ranking options': (1, 1, {}),
@@ -106,13 +152,13 @@ class CliRequest {
     'categories get': (
       2,
       2,
-      {'param', 'options', 'page', 'filter', 'with-description'},
+      {'param', 'options', 'page', ..._scanOptions, 'with-description'},
     ),
     'tags resolve': (3, 3, {}),
     'tags search': (
       3,
       3,
-      {'page', 'cursor', 'options', 'filter', 'with-description'},
+      {'page', 'cursor', 'options', ..._scanOptions, 'with-description'},
     ),
     'comic get': (2, 2, {'with-description'}),
     'comic chapters': (2, 2, {}),
@@ -260,7 +306,8 @@ class CliRequest {
       if (!_global.contains(key) && !spec.$3.contains(key)) {
         throw CliException(
           'invalid_arguments',
-          'Unsupported option --$key for $command.',
+          'Unsupported option --$key for $command. Valid options: '
+              '${spec.$3.isEmpty ? '(none)' : (spec.$3.toList()..sort()).map((e) => '--$e').join(', ')}.',
           exitCode: 2,
         );
       }
@@ -280,6 +327,39 @@ class CliRequest {
     result.integer('offset', 0, min: 0);
     result.integer('max-queries', 4, min: 1, max: 8);
     result.integer('pages', 1, min: 1, max: 3);
+    result.integer('scan-pages', 1, min: 1, max: 100);
+    result.integer('scan-budget', 240, min: 1, max: 3600);
+    if (options.containsKey('start')) {
+      final allowed = command == 'multi-search'
+          ? const ['auto', 'input']
+          : const ['auto', 'input', 'current'];
+      if (!allowed.contains(options['start'])) {
+        throw CliException(
+          'invalid_arguments',
+          '--start must be ${allowed.join(', ')}.',
+          exitCode: 2,
+        );
+      }
+    }
+    if (['search', 'categories get', 'tags search'].contains(command) &&
+        (options.containsKey('scan-pages') ||
+            options.containsKey('start') ||
+            options.containsKey('limit') ||
+            options.containsKey('scan-budget')) &&
+        !options.containsKey('filter')) {
+      throw const CliException(
+        'invalid_arguments',
+        '--scan-pages, --start, --limit and --scan-budget require --filter.',
+        exitCode: 2,
+      );
+    }
+    if (options.containsKey('search-id') && options.containsKey('resume')) {
+      throw const CliException(
+        'invalid_arguments',
+        'Use either --search-id or --resume.',
+        exitCode: 2,
+      );
+    }
     for (final key in ['config', 'schedule']) {
       if (options.containsKey(key)) result.object(key);
     }
@@ -410,6 +490,7 @@ Future<CliResult> cliGuard(Future<CliResult> Function() action) async {
       code: e.code,
       message: e.message,
       exitCode: e.exitCode,
+      retryAfterMs: e.retryAfter?.inMilliseconds,
     );
   } on TimeoutException {
     return const CliResult(

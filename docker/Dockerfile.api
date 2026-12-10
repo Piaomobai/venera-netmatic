@@ -2,7 +2,7 @@ FROM python:3.12-slim-bookworm
 RUN useradd --create-home --uid 10001 venera \
     && mkdir -p /run/venera && chown venera:venera /run/venera
 WORKDIR /opt/venera
-COPY docker/api_server.py docker/ipc_client.py ./
+COPY docker/api_server.py docker/ipc_client.py docker/ai_filter.py docker/mcp_tools.py docker/mcp_server.py ./
 COPY LICENSE ./
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     VENERA_WORKER_SOCKET=/run/venera/worker.sock \

@@ -217,8 +217,11 @@ jobs:
       - run: flutter build macos --release
       - name: Package macOS app
         run: |
-          mkdir -p dist
-          ditto -c -k --sequesterRsrc --keepParent "build/macos/Build/Products/Release/Venera Netmatic.app" "dist/${RELEASE_BASENAME}-macos-arm64-unsigned.zip"
+          mkdir -p dist staging/headless
+          ditto "build/macos/Build/Products/Release/Venera Netmatic.app" "staging/Venera Netmatic.app"
+          cp docker/api_server.py docker/ipc_client.py docker/headless_client.py docker/ai_filter.py docker/mcp_tools.py docker/mcp_server.py docker/ai-tags.env.example docker/ai-profiles.example.json staging/headless/
+          cp doc/headless_doc.md doc/docker_headless.md doc/headless_auth.md doc/headless_ai.md staging/headless/
+          (cd staging && ditto -c -k --sequesterRsrc . "../dist/${RELEASE_BASENAME}-macos-arm64-unsigned.zip")
       - uses: actions/upload-artifact@v7
         with:
           name: macos
@@ -253,6 +256,10 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $headless = "build/windows/x64/runner/Release/headless"
+          New-Item -ItemType Directory -Force -Path $headless | Out-Null
+          Copy-Item docker/api_server.py, docker/ipc_client.py, docker/headless_client.py, docker/ai_filter.py, docker/mcp_tools.py, docker/mcp_server.py, docker/ai-tags.env.example, docker/ai-profiles.example.json -Destination $headless
+          Copy-Item doc/headless_doc.md, doc/docker_headless.md, doc/headless_auth.md, doc/headless_ai.md -Destination $headless
           Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath "dist/${env:RELEASE_BASENAME}-windows-x64.zip"
       - uses: actions/upload-artifact@v7
         with:
@@ -284,8 +291,8 @@ jobs:
         run: |
           mkdir -p dist
           mkdir -p build/linux/x64/release/bundle/headless
-          cp docker/api_server.py docker/ipc_client.py docker/headless_client.py docker/ai-tags.env.example build/linux/x64/release/bundle/headless/
-          cp doc/headless_doc.md doc/docker_headless.md doc/headless_auth.md build/linux/x64/release/bundle/headless/
+          cp docker/api_server.py docker/ipc_client.py docker/headless_client.py docker/ai_filter.py docker/mcp_tools.py docker/mcp_server.py docker/ai-tags.env.example docker/ai-profiles.example.json build/linux/x64/release/bundle/headless/
+          cp doc/headless_doc.md doc/docker_headless.md doc/headless_auth.md doc/headless_ai.md build/linux/x64/release/bundle/headless/
           tar -C build/linux/x64/release -czf "dist/${RELEASE_BASENAME}-linux-x64.tar.gz" bundle
       - uses: actions/upload-artifact@v7
         with:

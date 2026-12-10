@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:uuid/uuid.dart';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
@@ -17,6 +18,9 @@ import 'package:venera_netmatic/foundation/scheduler/task.dart';
 import 'package:venera_netmatic/foundation/scheduler/tasks/comic_download_planner.dart';
 import 'package:venera_netmatic/network/download.dart';
 import 'package:venera_netmatic/pages/comic_source_page.dart';
+import 'package:venera_netmatic/pages/multi_tag_search_page.dart'
+    show MultiTagSourceFetcher;
+import 'package:venera_netmatic/pages/tag_filter.dart' show plainTagTerm;
 import 'package:venera_netmatic/utils/data_sync.dart';
 import 'package:venera_netmatic/utils/filtered_pager.dart';
 import 'package:venera_netmatic/utils/multi_tag_search.dart';
@@ -24,6 +28,7 @@ import 'package:venera_netmatic/utils/request_throttle.dart';
 import 'cli.dart';
 import 'download_queue.dart';
 import 'download_session.dart';
+import 'help.dart';
 import 'jobs.dart';
 import 'credentials.dart';
 import 'source_auth.dart';
@@ -61,9 +66,50 @@ class HeadlessCommands {
     ),
   );
 
-  T checked<T>(Res<T> result) {
+  /// Per-request source spacing from `--request-interval`; it can only make
+  /// requests slower than the app-wide interval, never faster.
+  Duration? get requestInterval =>
+      request.options.containsKey('request-interval')
+      ? Duration(
+          milliseconds: request.integer(
+            'request-interval',
+            300,
+            min: 0,
+            max: 10000,
+          ),
+        )
+      : null;
+
+  /// Every comic source read goes through the shared throttle: requests to the
+  /// same source are serialized and spaced, transient failures back off and
+  /// rate-limited sources cool down before the next request.
+  Future<Res<T>> sourceRead<T>(
+    String sourceKey,
+    Future<Res<T>> Function() load,
+  ) => network(
+    SourceRequestThrottle.instance.run(
+      sourceKey,
+      load,
+      isCancelled: () => control.cancelled || control.timedOut,
+      minInterval: requestInterval,
+    ),
+  );
+
+  T checked<T>(Res<T> result, [String? sourceKey]) {
     if (result.error) {
       final message = result.errorMessage!;
+      if (SourceRequestThrottle.isRateLimited(message)) {
+        final wait = sourceKey == null
+            ? null
+            : SourceRequestThrottle.instance.cooldownRemaining(sourceKey);
+        throw CliException(
+          'rate_limited',
+          'The comic source is limiting requests. Wait before retrying.',
+          retryAfter: wait == null || wait == Duration.zero
+              ? SourceRequestThrottle.instance.rateLimitCooldown
+              : wait,
+        );
+      }
       if (message.contains('authentication_required') ||
           message.contains('Not logged in')) {
         throw const CliException(
@@ -128,7 +174,7 @@ class HeadlessCommands {
         'This source cannot load comic details.',
       );
     }
-    return checked(await network(s.loadComicInfo!(id)));
+    return checked(await sourceRead(s.key, () => s.loadComicInfo!(id)), s.key);
   }
 
   NasConnection connection(String id) {
@@ -193,13 +239,20 @@ class HeadlessCommands {
   };
 
   Future<List<CategoryComicsOptions>> categoryOptions(
+    String sourceKey,
     CategoryComicsData data,
     String category,
     String? param,
   ) async {
     final options = data.optionsLoader == null
         ? data.options ?? const <CategoryComicsOptions>[]
-        : checked(await network(data.optionsLoader!(category, param)));
+        : checked(
+            await sourceRead(
+              sourceKey,
+              () => data.optionsLoader!(category, param),
+            ),
+            sourceKey,
+          );
     control.check();
     return options
         .where(
@@ -231,7 +284,7 @@ class HeadlessCommands {
         'Source does not support category browsing.',
       );
     }
-    final available = await categoryOptions(categories, category, param);
+    final available = await categoryOptions(s.key, categories, category, param);
     if (optionsOnly) {
       return CliResult({
         'sourceKey': s.key,
@@ -267,15 +320,31 @@ class HeadlessCommands {
         exitCode: 2,
       );
     }
+    if (scanMode) {
+      final scan = await scanFiltered(
+        s: s,
+        baseTerms: [category],
+        loadPage: (page) => categories.load(category, param, options, page),
+        startPage: request.integer('page', 1, min: 1),
+      );
+      return CliResult({
+        'sourceKey': s.key,
+        'category': category,
+        'param': param,
+        ...scan,
+        'pagination': 'page',
+      });
+    }
     final number = request.integer('page', 1, min: 1);
-    final result = await network(
-      categories.load(category, param, options, number),
+    final result = await sourceRead(
+      s.key,
+      () => categories.load(category, param, options, number),
     );
     return CliResult({
       'sourceKey': s.key,
       'category': category,
       'param': param,
-      ...filterItems(checked(result), [category]),
+      ...filterItems(checked(result, s.key), [category]),
       'pagination': 'page',
       'page': number,
       'maxPage': result.subData,
@@ -293,6 +362,264 @@ class HeadlessCommands {
     return json;
   }
 
+  /// 扫描模式：`--filter` 搭配 `--scan-pages`、`--limit` 或
+  /// `--start auto|input` 时，连续读取多个来源页并在本地筛选，与 GUI 的
+  /// “筛选标签”相同。
+  bool get scanMode =>
+      request.options.containsKey('filter') &&
+      (request.options.containsKey('scan-pages') ||
+          request.options.containsKey('scan-budget') ||
+          request.options.containsKey('limit') ||
+          (request.options['start'] ?? 'current') != 'current');
+
+  /// 扫描的时间预算：到期后停止并返回已找到的结果。显式传入 `--timeout`
+  /// 时预算不超过它减 5 秒，保证部分结果能在执行期限前返回。
+  Duration get scanBudget {
+    var budget = Duration(
+      seconds: request.integer('scan-budget', 240, min: 1, max: 3600),
+    );
+    if (request.options.containsKey('timeout')) {
+      final hard = request.integer('timeout', 60, min: 1, max: 86400) - 5;
+      final limit = Duration(seconds: hard < 1 ? 1 : hard);
+      if (limit < budget) budget = limit;
+    }
+    return budget;
+  }
+
+  MultiTagQueryExpander appExpander({List<String> extraSynonyms = const []}) =>
+      MultiTagQueryExpander.forApp(
+        enableFuzzy: appdata.settings['multiTagSearchFuzzy'] != false,
+        customSynonyms: [
+          (appdata.settings['multiTagSearchSynonyms'] as String?) ?? '',
+          ...extraSynonyms,
+        ].join('\n'),
+      );
+
+  /// 筛选词与当前标签、分类的冲突检查，返回可用的词和被拒绝的词。
+  (List<String>, List<Map<String, dynamic>>) checkFilterTerms(
+    List<String> baseTerms,
+    MultiTagQueryExpander expander,
+  ) {
+    final checks = checkTagFilterTerms(
+      baseTerms: baseTerms
+          .expand(splitMultiTagInput)
+          .where((t) => !t.startsWith('language:'))
+          .toList(),
+      existing: const [],
+      input: request.strings('filter')!.expand(splitMultiTagInput).toList(),
+      expander: expander,
+    );
+    return (
+      checks.where((c) => c.ok).map((c) => c.term).toList(),
+      [
+        for (final c in checks)
+          if (!c.ok)
+            {'term': c.term, 'reason': c.issue!.name, 'conflictsWith': c.other},
+      ],
+    );
+  }
+
+  /// 连续扫描来源页并在本地筛选，直到凑够 `--limit` 本、扫描了
+  /// `--scan-pages` 页、来源到底或用完时间预算。`--start auto|input` 时
+  /// 可改从最少见（或第一个）追加标签在同一漫画源搜索，其余条件在本地校验。
+  /// 继续扫描时把返回的 `filter.nextPage`（游标分页为 `filter.nextCursor`）
+  /// 作为下一次的 `--page`（`--cursor`）。
+  Future<Map<String, dynamic>> scanFiltered({
+    required ComicSource s,
+    required List<String> baseTerms,
+    Future<Res<List<Comic>>> Function(int page)? loadPage,
+    Future<Res<List<Comic>>> Function(String? cursor)? loadNext,
+    required int startPage,
+    String? startCursor,
+  }) async {
+    final expander = appExpander();
+    final (accepted, rejected) = checkFilterTerms(baseTerms, expander);
+    final filterGroups = expander.expandAll(accepted);
+    final filter = LocalTagFilter(filterGroups, expander.normalize);
+    final scanPages = request.integer('scan-pages', 1, min: 1, max: 100);
+    final limit = request.integer('limit', 50, min: 1, max: 1000);
+    final strategy = request.options['start'] ?? 'current';
+    final budget = scanBudget;
+    final deadline = DateTime.now().add(budget);
+    final cursors = <int, String?>{startPage: startCursor};
+    final rawCache = <int, Res<List<Comic>>>{};
+    Future<Res<List<Comic>>> raw(int page) async {
+      if (loadPage != null) return loadPage(page);
+      if (!cursors.containsKey(page)) return const Res([]);
+      final res = await loadNext!(cursors[page]);
+      if (res.success) {
+        final next = res.subData;
+        if (res.data.isNotEmpty && next is String && next.isNotEmpty) {
+          cursors[page + 1] = next;
+        }
+        return Res(res.data);
+      }
+      return Res(null, errorMessage: res.errorMessage);
+    }
+
+    Future<Res<List<Comic>>> cached(int page) async {
+      final hit = rawCache[page];
+      if (hit != null) return hit;
+      final res = await SourceRequestThrottle.instance.run(
+        s.key,
+        () => raw(page),
+        isCancelled: () => control.cancelled || control.timedOut,
+        minInterval: requestInterval,
+      );
+      if (res.success) rawCache[page] = res;
+      return res;
+    }
+
+    FilteredFetch fetch = filteredFetchFromPages(cached, filter);
+    MultiTagSourceFetcher? fetcher;
+    String? startTag;
+    final positive = filterGroups.where((g) => !g.excluded).toList();
+    if (strategy != 'current' &&
+        loadPage != null &&
+        s.searchPageData != null &&
+        positive.isNotEmpty) {
+      final adapter = MultiTagSourceAdapter.fromComicSource(
+        s,
+        minInterval: requestInterval,
+        isCancelled: () => control.cancelled || control.timedOut,
+      );
+      MultiTagTermGroup? start;
+      if (strategy == 'input') {
+        start = positive.first;
+      } else {
+        // 自动：比较当前列表与各筛选词的结果量，从最少见的开始。
+        final first = await control.wait(cached(1), timeout: budget);
+        int? baseSize;
+        if (first.success) {
+          final max = first.subData;
+          baseSize = first.data.isEmpty
+              ? 0
+              : (max is int && max > 0 ? max : null);
+        }
+        final sizes = <int?>[baseSize];
+        for (final g in positive) {
+          sizes.add(
+            await control.wait(estimateGroupSize(adapter, g), timeout: budget),
+          );
+        }
+        final best = pickRarest(sizes);
+        if (best != null && best != 0) start = positive[best - 1];
+      }
+      if (start != null) {
+        final baseGroups = expander.expandAll(baseTerms.map(plainTagTerm));
+        final chosen = start;
+        fetcher = MultiTagSourceFetcher(
+          adapter: adapter,
+          groups: [
+            chosen,
+            ...baseGroups,
+            ...filterGroups.where((g) => !identical(g, chosen)),
+          ],
+          normalize: expander.normalize,
+          maxQueries:
+              ((appdata.settings['multiTagSearchMaxQueries'] as num?) ?? 4)
+                  .toInt()
+                  .clamp(1, 8),
+        );
+        fetch = fetcher.call;
+        startTag = chosen.input;
+      }
+    }
+
+    final items = <Comic>[];
+    final seen = <String>{};
+    final partial = <(Comic, int)>[];
+    final partialSeen = <String>{};
+    var rawCount = 0;
+    var unverified = 0;
+    var untagged = 0;
+    var scanned = 0;
+    var page = startPage;
+    var hasMore = true;
+    String stopReason;
+    String? error;
+    try {
+      while (true) {
+        if (scanned >= scanPages) {
+          stopReason = 'scanLimit';
+          break;
+        }
+        if (items.length >= limit) {
+          stopReason = 'limit';
+          break;
+        }
+        final remaining = deadline.difference(DateTime.now());
+        if (remaining <= Duration.zero) {
+          stopReason = 'budget';
+          break;
+        }
+        Res<FilteredFetchResult> res;
+        try {
+          res = await control.wait(fetch(page), timeout: remaining);
+        } on TimeoutException {
+          stopReason = 'budget';
+          break;
+        }
+        if (res.error) {
+          if (scanned == 0) {
+            checked(Res<void>(null, errorMessage: res.errorMessage), s.key);
+          }
+          error = res.errorMessage;
+          stopReason = 'error';
+          break;
+        }
+        scanned++;
+        final r = res.data;
+        rawCount += r.rawCount;
+        unverified += r.unverified;
+        untagged += r.untagged;
+        for (final c in r.items) {
+          if (seen.add(c.id)) items.add(c);
+        }
+        for (final (c, n) in r.partial) {
+          if (!seen.contains(c.id) && partialSeen.add(c.id)) {
+            partial.add((c, n));
+          }
+        }
+        hasMore = r.hasMore;
+        page++;
+        if (!hasMore) {
+          stopReason = 'exhausted';
+          break;
+        }
+      }
+    } finally {
+      fetcher?.cancel();
+    }
+    partial.removeWhere((e) => seen.contains(e.$1.id));
+    partial.sort((a, b) => b.$2.compareTo(a.$2));
+    return {
+      'items': items.map(listComicJson).toList(),
+      'filter': {
+        'terms': accepted,
+        'rejected': rejected,
+        'strategy': startTag == null ? 'current' : strategy,
+        if (startTag != null) 'startTag': startTag,
+        'rawCount': rawCount,
+        'matched': items.length,
+        'unverified': unverified,
+        'untagged': untagged,
+        'partial': [
+          for (final (comic, n) in partial)
+            {...listComicJson(comic), 'matchedTags': n},
+        ],
+        'startPage': startPage,
+        'scannedPages': scanned,
+        'exhausted': !hasMore,
+        'stopReason': stopReason,
+        if (error != null) 'error': error,
+        'nextPage': hasMore ? page : null,
+        if (loadNext != null && startTag == null)
+          'nextCursor': hasMore ? cursors[page] : null,
+      },
+    };
+  }
+
   /// `--filter`：按追加的标签在本地筛选这一页结果，与 GUI 的“筛选标签”一致。
   /// 只筛选当前这一页，需要更多结果时由调用方继续翻页。
   Map<String, dynamic> filterItems(List<Comic> items, List<String> baseTerms) {
@@ -300,21 +627,8 @@ class HeadlessCommands {
     if (terms == null) {
       return {'items': items.map(listComicJson).toList()};
     }
-    final expander = MultiTagQueryExpander.forApp(
-      enableFuzzy: appdata.settings['multiTagSearchFuzzy'] != false,
-      customSynonyms:
-          (appdata.settings['multiTagSearchSynonyms'] as String?) ?? '',
-    );
-    final checks = checkTagFilterTerms(
-      baseTerms: baseTerms
-          .expand(splitMultiTagInput)
-          .where((t) => !t.startsWith('language:'))
-          .toList(),
-      existing: const [],
-      input: terms.expand(splitMultiTagInput).toList(),
-      expander: expander,
-    );
-    final accepted = checks.where((c) => c.ok).map((c) => c.term).toList();
+    final expander = appExpander();
+    final (accepted, rejected) = checkFilterTerms(baseTerms, expander);
     final filter = LocalTagFilter(
       expander.expandAll(accepted),
       expander.normalize,
@@ -324,15 +638,7 @@ class HeadlessCommands {
       'items': result.items.map(listComicJson).toList(),
       'filter': {
         'terms': accepted,
-        'rejected': [
-          for (final c in checks)
-            if (!c.ok)
-              {
-                'term': c.term,
-                'reason': c.issue!.name,
-                'conflictsWith': c.other,
-              },
-        ],
+        'rejected': rejected,
         'rawCount': result.rawCount,
         'matched': result.items.length,
         'unverified': result.unverified,
@@ -383,27 +689,55 @@ class HeadlessCommands {
     }
     Res<List<Comic>> result;
     String pagination;
-    if (request.options.containsKey('cursor') || search.loadPage == null) {
-      if (search.loadNext == null || request.options.containsKey('page')) {
-        throw const CliException(
-          'invalid_arguments',
-          'This search requires cursor pagination.',
-          exitCode: 2,
-        );
-      }
-      result = await network(
-        search.loadNext!(query, request.options['cursor'], options),
+    final useCursor =
+        request.options.containsKey('cursor') || search.loadPage == null;
+    if (useCursor &&
+        (search.loadNext == null || request.options.containsKey('page'))) {
+      throw const CliException(
+        'invalid_arguments',
+        'This search requires cursor pagination.',
+        exitCode: 2,
+      );
+    }
+    if (scanMode) {
+      final scan = await scanFiltered(
+        s: s,
+        baseTerms: [query],
+        loadPage: useCursor
+            ? null
+            : (page) => search.loadPage!(query, page, options),
+        loadNext: useCursor
+            ? (cursor) => search.loadNext!(query, cursor, options)
+            : null,
+        startPage: useCursor ? 1 : request.integer('page', 1, min: 1),
+        startCursor: request.options['cursor'],
+      );
+      return CliResult({
+        'sourceKey': s.key,
+        ...scan,
+        'pagination': useCursor ? 'cursor' : 'page',
+      });
+    }
+    if (useCursor) {
+      result = await sourceRead(
+        s.key,
+        () => search.loadNext!(query, request.options['cursor'], options),
       );
       pagination = 'cursor';
     } else {
-      result = await network(
-        search.loadPage!(query, request.integer('page', 1, min: 1), options),
+      result = await sourceRead(
+        s.key,
+        () => search.loadPage!(
+          query,
+          request.integer('page', 1, min: 1),
+          options,
+        ),
       );
       pagination = 'page';
     }
     return CliResult({
       'sourceKey': s.key,
-      ...filterItems(checked(result), [query]),
+      ...filterItems(checked(result, s.key), [query]),
       'pagination': pagination,
       if (pagination == 'page') 'page': request.integer('page', 1),
       if (pagination == 'page') 'maxPage': result.subData,
@@ -413,21 +747,53 @@ class HeadlessCommands {
 
   /// 多标签模糊搜索：与 GUI 的“多标签模糊搜索”页面共用同一套扩展、
   /// 查询计划、并发控制和本地校验逻辑。
+  ///
+  /// 结果保存在本进程内（常驻 worker 中保留 30 分钟），返回 `searchId`：
+  /// `--search-id ID --offset N` 直接翻页，不再请求漫画源；
+  /// `--resume ID` 补完未完成的查询，或在已完成时每个查询多读 `--pages` 页。
   Future<CliResult> multiSearch() async {
+    final searchId = request.options['search-id'];
+    final resumeId = request.options['resume'];
+    if (searchId != null || resumeId != null) {
+      if (args.isNotEmpty) {
+        throw const CliException(
+          'invalid_arguments',
+          'Do not pass tags with --search-id or --resume.',
+          exitCode: 2,
+        );
+      }
+      final session = MultiSearchSession.find(searchId ?? resumeId!);
+      if (session == null) {
+        throw const CliException(
+          'search_expired',
+          'The search is no longer cached. Run multi-search again.',
+        );
+      }
+      if (resumeId != null) {
+        await _runMultiSearch(session, resume: true);
+      }
+      return CliResult(_multiSearchResult(session));
+    }
+    if (args.isEmpty) {
+      throw const CliException(
+        'invalid_arguments',
+        'Provide at least one tag, --search-id or --resume.',
+        exitCode: 2,
+      );
+    }
     final input = args
         .map((a) => a.contains(RegExp(r'\s')) ? '"$a"' : a)
         .join(' ');
     final terms = splitMultiTagInput(input);
-    final customSynonyms = [
-      (appdata.settings['multiTagSearchSynonyms'] as String?) ?? '',
-      ...?request.strings('synonyms'),
-    ].join('\n');
     final fuzzy =
         !request.options.containsKey('no-fuzzy') &&
         appdata.settings['multiTagSearchFuzzy'] != false;
     final expander = MultiTagQueryExpander.forApp(
       enableFuzzy: fuzzy,
-      customSynonyms: customSynonyms,
+      customSynonyms: [
+        (appdata.settings['multiTagSearchSynonyms'] as String?) ?? '',
+        ...?request.strings('synonyms'),
+      ].join('\n'),
     );
     final groups = expander.expandAll(terms);
     if (groups.where((g) => !g.excluded).isEmpty) {
@@ -464,9 +830,16 @@ class HeadlessCommands {
     if (keys.isEmpty) {
       throw const CliException('not_found', 'No searchable comic sources.');
     }
+    late final MultiSearchSession session;
     final sources = <MultiTagSourceAdapter>[];
     for (final key in keys) {
-      sources.add(MultiTagSourceAdapter.fromComicSource(await source(key)));
+      sources.add(
+        MultiTagSourceAdapter.fromComicSource(
+          await source(key),
+          minInterval: requestInterval,
+          isCancelled: () => session.cancelled,
+        ),
+      );
     }
 
     final maxQueries = request.integer(
@@ -497,89 +870,141 @@ class HeadlessCommands {
         exitCode: 2,
       );
     }
-    final start = MultiTagStartStrategy.parse(startOption);
-    SourceRequestThrottle.instance.interval = Duration(
-      milliseconds: request.integer(
-        'request-interval',
-        ((appdata.settings['sourceRequestInterval'] as num?) ?? 300).toInt(),
-        min: 0,
-        max: 10000,
+    session = MultiSearchSession(
+      keys: keys,
+      sources: sources,
+      groups: groups,
+      normalize: expander.normalize,
+      start: MultiTagStartStrategy.parse(startOption as String),
+      options: MultiTagSearchOptions(
+        maxQueriesPerTerm: maxQueries,
+        pagesPerQuery: pages,
+        requestTimeout: const Duration(seconds: 60),
       ),
+      fuzzy: fuzzy,
     );
-    final searchOptions = MultiTagSearchOptions(
-      maxQueriesPerTerm: maxQueries,
-      pagesPerQuery: pages,
-      requestTimeout: const Duration(seconds: 60),
-    );
-    // 自动模式下每个源各自估算结果量，从最少见的标签开始搜索。
-    final runners = <MultiTagSearchRunner>[];
-    final startTerms = <String, String>{};
+    await _runMultiSearch(session, resume: false);
+    MultiSearchSession.store(session);
+    return CliResult(_multiSearchResult(session));
+  }
+
+  /// 在时间预算内执行（或续跑）一次多标签搜索。预算用完时停止并保留已找到
+  /// 的结果，`complete` 为 false，可用 `--resume` 继续。
+  Future<void> _runMultiSearch(
+    MultiSearchSession session, {
+    required bool resume,
+  }) async {
+    if (session.running) {
+      throw const CliException(
+        'busy',
+        'This search is already running. Wait for it to finish.',
+        retryAfter: Duration(seconds: 5),
+      );
+    }
+    if (resume && session.complete) {
+      session.targetPages =
+          (session.targetPages + session.options.pagesPerQuery).clamp(1, 50);
+    }
+    session.running = true;
+    session.cancelled = false;
+    final budget = scanBudget;
+    var budgetHit = false;
     Future<void> runAll() async {
-      if (start == MultiTagStartStrategy.auto &&
-          groups.where((g) => !g.excluded).length > 1) {
-        await Future.wait(
-          sources.map((source) async {
-            final ordered = await orderGroupsForSource(
-              source,
-              groups,
-              start,
-              options: searchOptions,
-            );
-            startTerms[source.key] = ordered
-                .firstWhere((g) => !g.excluded)
-                .input;
-            final runner = MultiTagSearchRunner(
-              sources: [source],
-              groups: ordered,
-              normalize: expander.normalize,
-              options: searchOptions,
-            );
-            runners.add(runner);
-            await runner.run();
-          }),
+      if (session.runners.isEmpty) {
+        if (session.start == MultiTagStartStrategy.auto &&
+            session.groups.where((g) => !g.excluded).length > 1) {
+          // 自动模式下每个源各自估算结果量，从最少见的标签开始搜索。
+          await Future.wait(
+            session.sources.map((source) async {
+              final ordered = await orderGroupsForSource(
+                source,
+                session.groups,
+                session.start,
+                options: session.options,
+              );
+              session.startTerms[source.key] = ordered
+                  .firstWhere((g) => !g.excluded)
+                  .input;
+              final runner = MultiTagSearchRunner(
+                sources: [source],
+                groups: ordered,
+                normalize: session.normalize,
+                options: session.options,
+              );
+              session.runners.add(runner);
+              if (session.cancelled) return;
+              await runner.run(pageCount: session.targetPages);
+            }),
+          );
+          return;
+        }
+        session.runners.add(
+          MultiTagSearchRunner(
+            sources: session.sources,
+            groups: session.groups,
+            normalize: session.normalize,
+            options: session.options,
+          ),
         );
-      } else {
-        final runner = MultiTagSearchRunner(
-          sources: sources,
-          groups: groups,
-          normalize: expander.normalize,
-          options: searchOptions,
-        );
-        runners.add(runner);
-        await runner.run();
       }
+      await Future.wait(
+        session.runners.map((r) => r.run(pageCount: session.targetPages)),
+      );
     }
 
+    final hit = Completer<void>();
+    final timer = Timer(budget, () {
+      budgetHit = true;
+      hit.complete();
+    });
     try {
+      final run = runAll();
       await control.wait(
-        runAll(),
-        timeout: Duration(
-          seconds: request.integer('timeout', 300, min: 1, max: 86400),
-        ),
+        Future.any([run, hit.future]),
+        timeout: budget + const Duration(seconds: 5),
       );
+      if (budgetHit) {
+        session.cancelled = true;
+        for (final r in session.runners) {
+          r.cancel();
+        }
+      }
+      session.complete = !budgetHit;
+      session.stopReason = budgetHit ? 'budget' : null;
     } catch (_) {
-      for (final r in runners) {
+      session.cancelled = true;
+      for (final r in session.runners) {
         r.cancel();
       }
+      session.complete = false;
       rethrow;
+    } finally {
+      timer.cancel();
+      session.running = false;
+      session.touch();
     }
-
-    final statuses = [
-      for (final key in keys)
-        for (final r in runners)
-          if (r.statuses[key] != null) r.statuses[key]!,
-    ];
-    final results = [for (final r in runners) ...r.results];
-    final partial = [for (final r in runners) ...r.partial.values]
-      ..sort((a, b) => b.$2.compareTo(a.$2));
-    if (results.isEmpty &&
+    final statuses = session.statuses;
+    if (session.results.isEmpty &&
+        statuses.isNotEmpty &&
         statuses.every((s) => s.state == MultiTagSourceState.error)) {
-      // 所有源均失败时沿用单源搜索的错误分类（登录、网络等）。
-      checked(Res<void>(null, errorMessage: statuses.first.errors.first));
+      // 所有源均失败时沿用单源搜索的错误分类（登录、网络、限流等）。
+      checked(
+        Res<void>(null, errorMessage: statuses.first.errors.first),
+        statuses.first.source.key,
+      );
     }
+  }
+
+  Map<String, dynamic> _multiSearchResult(MultiSearchSession session) {
+    final results = session.results;
+    final partial = session.partial;
     final offset = request.integer('offset', 0);
     final limit = request.integer('limit', 50, min: 1, max: 1000);
-    return CliResult({
+    final groups = session.groups;
+    return {
+      'searchId': session.id,
+      'complete': session.complete,
+      if (session.stopReason != null) 'stopReason': session.stopReason,
       'groups': [
         for (final g in groups)
           {
@@ -600,18 +1025,18 @@ class HeadlessCommands {
           },
       ],
       'options': {
-        'sources': keys,
-        'maxQueries': maxQueries,
-        'pages': pages,
-        'fuzzy': fuzzy,
-        'start': start.name,
+        'sources': session.keys,
+        'maxQueries': session.options.maxQueriesPerTerm,
+        'pages': session.targetPages,
+        'fuzzy': session.fuzzy,
+        'start': session.start.name,
       },
       'sources': [
-        for (final s in statuses)
+        for (final s in session.statuses)
           {
             'sourceKey': s.source.key,
-            if (startTerms[s.source.key] != null)
-              'startTag': startTerms[s.source.key],
+            if (session.startTerms[s.source.key] != null)
+              'startTag': session.startTerms[s.source.key],
             'state': s.state.name,
             'requests': s.totalRequests,
             'finishedRequests': s.finishedRequests,
@@ -635,36 +1060,31 @@ class HeadlessCommands {
       'nextOffset': offset + limit < results.length ? offset + limit : null,
       if (request.options.containsKey('partial'))
         'partial': [
-          for (final (comic, n) in partial.take(limit))
+          for (final (comic, n) in partial.skip(offset).take(limit))
             {...listComicJson(comic), 'matchedTags': n},
         ],
-    });
+    };
   }
 
   Future<CliResult> execute() async {
     control.check();
+    SourceRequestThrottle.instance.interval = Duration(
+      milliseconds: ((appdata.settings['sourceRequestInterval'] as num?) ?? 300)
+          .toInt()
+          .clamp(0, 10000),
+    );
     switch (request.command) {
       case 'help':
-        return CliResult({
-          'globalOptions': ['--timeout SECONDS', '--queue-timeout SECONDS'],
-          'commands': CliRequest.specs.entries
-              .where(
-                (e) => ![
-                  'service serve',
-                  'scheduler serve',
-                  'downloads step',
-                ].contains(e.key),
-              )
-              .map(
-                (e) => {
-                  'command': e.key,
-                  'minArguments': e.value.$1,
-                  'maxArguments': e.value.$2,
-                  'options': e.value.$3.toList(),
-                },
-              )
-              .toList(),
-        });
+        return CliResult(
+          helpData(
+            request,
+            service: true,
+            extra: const {
+              'globalOptions': ['--timeout SECONDS', '--queue-timeout SECONDS'],
+              'commandHelp': 'help <command> describes arguments and options.',
+            },
+          ),
+        );
       case 'sources list':
         return CliResult({
           'loadErrors': ComicSourceManager().loadErrors,
@@ -783,18 +1203,20 @@ class HeadlessCommands {
               exitCode: 2,
             );
           }
-          result = await network(
-            ranking.loadWithNext!(args[1], request.options['cursor']),
+          result = await sourceRead(
+            s.key,
+            () => ranking.loadWithNext!(args[1], request.options['cursor']),
           );
         } else {
-          result = await network(
-            ranking.load!(args[1], request.integer('page', 1, min: 1)),
+          result = await sourceRead(
+            s.key,
+            () => ranking.load!(args[1], request.integer('page', 1, min: 1)),
           );
         }
         return CliResult({
           'sourceKey': s.key,
           'option': args[1],
-          'items': checked(result).map(listComicJson).toList(),
+          'items': checked(result, s.key).map(listComicJson).toList(),
           'pagination': useCursor ? 'cursor' : 'page',
           if (useCursor) 'nextCursor': result.subData,
           if (!useCursor) ...{
@@ -1564,5 +1986,84 @@ class HeadlessCommands {
       code: failed > 0 ? 'task_failed' : null,
       exitCode: failed > 0 ? 1 : 0,
     );
+  }
+}
+
+/// 一次多标签搜索的结果，保存在进程内供翻页与续跑使用。
+class MultiSearchSession {
+  MultiSearchSession({
+    required this.keys,
+    required this.sources,
+    required this.groups,
+    required this.normalize,
+    required this.start,
+    required this.options,
+    required this.fuzzy,
+  }) : targetPages = options.pagesPerQuery;
+
+  static const ttl = Duration(minutes: 30);
+  static const maxSessions = 20;
+  static final Map<String, MultiSearchSession> _sessions = {};
+
+  final String id = const Uuid().v4();
+  final List<String> keys;
+  final List<MultiTagSourceAdapter> sources;
+  final List<MultiTagTermGroup> groups;
+  final String Function(String) normalize;
+  final MultiTagStartStrategy start;
+  final MultiTagSearchOptions options;
+  final bool fuzzy;
+  final List<MultiTagSearchRunner> runners = [];
+  final Map<String, String> startTerms = {};
+  int targetPages;
+  bool complete = false;
+  bool running = false;
+  bool cancelled = false;
+  String? stopReason;
+  DateTime touched = DateTime.now();
+
+  void touch() => touched = DateTime.now();
+
+  List<MultiTagSourceStatus> get statuses => [
+    for (final key in keys)
+      for (final r in runners)
+        if (r.statuses[key] != null) r.statuses[key]!,
+  ];
+
+  List<MultiTagSearchResult> get results => [
+    for (final r in runners) ...r.results,
+  ];
+
+  List<(Comic, int)> get partial =>
+      [for (final r in runners) ...r.partial.values]
+        ..sort((a, b) => b.$2.compareTo(a.$2));
+
+  static void _prune() {
+    final now = DateTime.now();
+    _sessions.removeWhere(
+      (_, s) => !s.running && now.difference(s.touched) > ttl,
+    );
+    while (_sessions.length > maxSessions) {
+      final oldest = _sessions.values
+          .where((s) => !s.running)
+          .fold<MultiSearchSession?>(
+            null,
+            (a, b) => a == null || b.touched.isBefore(a.touched) ? b : a,
+          );
+      if (oldest == null) break;
+      _sessions.remove(oldest.id);
+    }
+  }
+
+  static void store(MultiSearchSession session) {
+    _sessions[session.id] = session;
+    _prune();
+  }
+
+  static MultiSearchSession? find(String id) {
+    _prune();
+    final session = _sessions[id];
+    session?.touch();
+    return session;
   }
 }

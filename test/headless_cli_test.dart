@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:venera_netmatic/foundation/process_lock.dart';
 import 'package:venera_netmatic/headless/cli.dart';
+import 'package:venera_netmatic/headless/help.dart';
+import 'package:venera_netmatic/headless/service.dart';
 import 'package:venera_netmatic/headless/jobs.dart';
 
 void main() {
@@ -36,11 +38,7 @@ void main() {
   });
 
   test('round-trips valued options whose value begins with double dashes', () {
-    final parsed = CliRequest.parse([
-      'library',
-      'list',
-      '--query=--help',
-    ]);
+    final parsed = CliRequest.parse(['library', 'list', '--query=--help']);
     final reparsed = CliRequest.parse(parsed.toArguments());
     expect(reparsed.command, 'library list');
     expect(reparsed.options['query'], '--help');
@@ -64,6 +62,14 @@ void main() {
     ['updatesubscribe', '--update-comic-by-id-type', 'id'],
     ['scheduler', 'create', 'nasSync', '--config', '[]'],
     ['library', 'list', '--password', 'secret'],
+    ['search', 's', 'q', '--scan-pages', '3'],
+    ['search', 's', 'q', '--scan-budget', '30'],
+    ['search', 's', 'q', '--filter', '["a"]', '--scan-pages', '101'],
+    ['search', 's', 'q', '--filter', '["a"]', '--scan-budget', '0'],
+    ['search', 's', 'q', '--filter', '["a"]', '--start', 'first'],
+    ['multi-search', 'a', '--start', 'current'],
+    ['multi-search', '--search-id', 'x', '--resume', 'x'],
+    ['comic', 'chapters', 's', 'id', '--with-description'],
   ]) {
     test('invalid syntax is rejected before bootstrap: $args', () {
       expect(
@@ -80,6 +86,127 @@ void main() {
     expect(result.exitCode, 1);
     expect(jsonDecode(jsonEncode(result.toJson()))['code'], 'sync_failed');
     expect(result.status, 'error');
+  });
+
+  test('error results say whether a retry may succeed', () async {
+    final limited = await cliGuard(
+      () async => throw const CliException(
+        'rate_limited',
+        'Too many requests',
+        retryAfter: Duration(seconds: 30),
+      ),
+    );
+    expect(limited.toJson()['retryable'], isTrue);
+    expect(limited.toJson()['retryAfterMs'], 30000);
+    final missing = await cliGuard(
+      () async =>
+          throw const CliException('source_error', 'HTTP 404 not found'),
+    );
+    expect(missing.toJson()['retryable'], isFalse);
+    final flaky = await cliGuard(
+      () async => throw const CliException('source_error', 'HTTP 503'),
+    );
+    expect(flaky.toJson()['retryable'], isTrue);
+    expect(const CliResult({}).toJson().containsKey('retryable'), isFalse);
+  });
+
+  test('unsupported options list the valid ones', () {
+    expect(
+      () => CliRequest.parse(['comic', 'get', 's', 'id', '--page', '1']),
+      throwsA(
+        isA<CliException>().having(
+          (e) => e.message,
+          'message',
+          contains('--with-description'),
+        ),
+      ),
+    );
+  });
+
+  test('scan options are accepted with --filter', () {
+    final request = CliRequest.parse([
+      'categories',
+      'get',
+      's',
+      'c',
+      '--filter',
+      '["a"]',
+      '--scan-pages',
+      '20',
+      '--scan-budget',
+      '60',
+      '--start',
+      'auto',
+      '--limit',
+      '10',
+    ]);
+    expect(request.options['scan-budget'], '60');
+    final multi = CliRequest.parse(['multi-search', '--resume', 'abc']);
+    expect(multi.arguments, isEmpty);
+  });
+
+  test('help describes one command with its options', () {
+    final data = helpData(
+      CliRequest.parse(['help', 'categories', 'get']),
+      service: true,
+    );
+    expect(data['command'], 'categories get');
+    expect(data['description'], isNotEmpty);
+    final options = {for (final o in data['options'] as List) o['name']: o};
+    expect(options.keys, containsAll(['--filter', '--scan-pages', '--page']));
+    expect(options['--scan-pages']['type'], 'integer');
+    expect(
+      (data['globalOptions'] as List).map((o) => o['name']),
+      contains('--queue-timeout'),
+    );
+    expect(
+      () => helpData(
+        CliRequest.parse(['help', 'service', 'serve']),
+        service: true,
+      ),
+      throwsA(isA<CliException>()),
+    );
+  });
+
+  test('every command and option has help text', () {
+    for (final entry in CliRequest.specs.entries) {
+      if (entry.key == 'downloads step') continue; // internal
+      expect(commandSummaries[entry.key], isNotNull, reason: entry.key);
+      for (final option in entry.value.$3) {
+        expect(optionHelp[option], isNotNull, reason: '${entry.key} --$option');
+      }
+    }
+  });
+
+  test('service TCP endpoints must be loopback', () {
+    expect(HeadlessService.parseTcpEndpoint('tcp://127.0.0.1:8765')?.$2, 8765);
+    expect(HeadlessService.parseTcpEndpoint('tcp://[::1]:8765'), isNotNull);
+    expect(HeadlessService.parseTcpEndpoint('tcp://localhost:9000'), isNotNull);
+    expect(HeadlessService.parseTcpEndpoint('tcp://0.0.0.0:8765'), isNull);
+    expect(HeadlessService.parseTcpEndpoint('tcp://192.168.1.2:8765'), isNull);
+    expect(HeadlessService.parseTcpEndpoint('tcp://127.0.0.1'), isNull);
+    expect(HeadlessService.parseTcpEndpoint('/tmp/worker.sock'), isNull);
+  });
+
+  test('IPC token is created once and reused', () async {
+    final temp = await Directory.systemTemp.createTemp('venera-ipc-');
+    try {
+      final path = '${temp.path}/ipc-token';
+      final first = await HeadlessService.loadOrCreateIpcToken(path);
+      expect(first.length, greaterThanOrEqualTo(32));
+      expect(await HeadlessService.loadOrCreateIpcToken(path), first);
+      if (!Platform.isWindows) {
+        final mode = (await File(path).stat()).mode & 0x1ff;
+        expect(mode, 0x180);
+      }
+      await File(path).writeAsString('short');
+      await expectLater(
+        HeadlessService.loadOrCreateIpcToken(path),
+        throwsA(isA<CliException>()),
+      );
+    } finally {
+      await temp.delete(recursive: true);
+    }
   });
 
   test('unexpected errors and timeouts are terminal errors', () async {
@@ -115,6 +242,31 @@ void main() {
       }
     },
   );
+
+  test('job journal keeps active jobs and the latest 200 finished', () async {
+    final temp = await Directory.systemTemp.createTemp('headless-jobs-');
+    try {
+      final jobs = CliJobs(temp.path);
+      final active = await jobs.create('download', {'n': -1});
+      await jobs.update(active, 'running');
+      final finished = <String>[];
+      for (var i = 0; i < 205; i++) {
+        final id = await jobs.create('sync', {'n': i});
+        await jobs.update(id, i.isEven ? 'failed' : 'completed');
+        finished.add(id);
+      }
+      final restored = CliJobs(temp.path);
+      await restored.load();
+      expect(restored.find(active), isNotNull);
+      expect(restored.find(finished.first), isNull);
+      expect(restored.find(finished[4]), isNull);
+      expect(restored.find(finished[5]), isNotNull);
+      expect(restored.find(finished.last)!['state'], 'failed');
+      expect(jobs.find(finished.first), isNull);
+    } finally {
+      await temp.delete(recursive: true);
+    }
+  });
 
   test(
     'OS lock excludes a second process and is reusable after release',

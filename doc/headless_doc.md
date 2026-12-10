@@ -16,7 +16,9 @@ macOS 需要直接调用应用内的可执行文件，例如：
 
 macOS 的 headless 从原生入口启动独立 Flutter 引擎，跳过主窗口与菜单加载，并禁止应用激活。连续执行 CLI 命令不会弹出黑色窗口、抢占前台或出现临时 Dock 图标。
 
-Windows 的可执行文件为 `venera-netmatic.exe`。在 PowerShell 中从解压目录运行 `.\venera-netmatic.exe --headless --json help`。下文的独立 CLI 示例可用对应平台的可执行文件路径替换，常驻 worker 支持 Linux/macOS。
+Windows 的可执行文件为 `venera-netmatic.exe`。在 PowerShell 中从解压目录运行 `.\venera-netmatic.exe --headless --json help`。下文的独立 CLI 示例可用对应平台的可执行文件路径替换。常驻 worker 在 Linux/macOS 使用 Unix socket，在 Windows 使用本机 TCP，见 [统一服务入口](#统一服务入口)。
+
+让 AI 助手通过 MCP 或 HTTP 使用 Headless，见 [AI 接入 Headless](headless_ai.md)。
 
 ## 输出、状态和退出码
 
@@ -26,7 +28,7 @@ Windows 的可执行文件为 `venera-netmatic.exe`。在 PowerShell 中从解�
 {"protocolVersion":1,"status":"success","message":"Completed.","data":{}}
 ```
 
-失败结果包含稳定的 `code` 字段。`queued` 表示仅保存了下载队列，`skipped` 表示请求无需执行。仅入队不表示文件已经下载。
+失败结果包含稳定的 `code` 字段，以及 `retryable`（等待后原样重试是否可能成功）；漫画源限流等情况另有建议等待时间 `retryAfterMs`。漫画源返回 HTTP 429 时错误码为 `rate_limited`。完整列表见 [错误与重试](headless_ai.md#错误与重试)。`queued` 表示仅保存了下载队列，`skipped` 表示请求无需执行。仅入队不表示文件已经下载。
 
 | 退出码 | 含义 |
 |---|---|
@@ -44,7 +46,7 @@ Windows 的可执行文件为 `venera-netmatic.exe`。在 PowerShell 中从解�
 - `--json`：严格 JSON 行输出；日志与结果分离。
 - `--data-dir PATH`：使用独立配置、Cookie、数据库、队列和任务日志目录。未指定时使用 GUI 的默认目录。
 - `--cache-dir PATH`：指定缓存目录。使用独立 data-dir 时，默认缓存位于其中的 `cache` 子目录。
-- `--timeout SECONDS`：1–86400 秒，覆盖命令执行期限。普通查询默认 60 秒；NAS 查询/测试 2 分钟；调度执行 1 小时；NAS 传输 6 小时；配置同步和源更新 5 分钟。下载命令默认没有整批执行期限，仍可显式设置 `--timeout`；默认每本连续 5 分钟无进展时暂停该次尝试。常驻 `service serve` / `scheduler serve` 没有默认进程寿命限制。写入和传输超时后等待当前安全提交或回滚，因此不是强制终止时间。
+- `--timeout SECONDS`：1–86400 秒，覆盖命令执行期限。普通查询默认 60 秒；`multi-search` 及 `--filter` 扫描模式 6 分钟；NAS 查询/测试 2 分钟；调度执行 1 小时；NAS 传输 6 小时；配置同步和源更新 5 分钟。下载命令默认没有整批执行期限，仍可显式设置 `--timeout`；默认每本连续 5 分钟无进展时暂停该次尝试。常驻 `service serve` / `scheduler serve` 没有默认进程寿命限制。写入和传输超时后等待当前安全提交或回滚，因此不是强制终止时间。
 - `--queue-timeout SECONDS`：1–86400 秒，仅用于向常驻服务提交的命令，限制执行前的排队时间。单次 CLI 传入此选项会返回参数错误。
 - `--ignore-disheadless-log`：兼容旧参数；headless 默认不输出常规应用日志。
 - `--`：后续内容按位置参数读取，可用于以 `--` 开头的搜索词。
@@ -75,9 +77,20 @@ python3 ./api_server.py --socket /short/path/worker.sock \
   --token-file /private/api-token --host 127.0.0.1 --port 8080
 ```
 
-服务目前支持 Linux/macOS。API 网关与 Flutter worker 分进程；API 只转发请求，不打开数据目录。worker 独占数据目录和数据库，持续检查到期任务。请不要为同一个目录再启动 `scheduler serve` 或额外 CLI。
+Windows 没有可供网关连接的 Unix socket，worker 改为监听本机 TCP，并以 IPC 密钥文件验证连接：
 
-Linux Release 在 `bundle/headless/` 中附带 `api_server.py`、`ipc_client.py`、`headless_client.py`、`ai-tags.env.example` 和本说明。裸机运行网关需要 Python 3.9 或更高版本。worker 还需要 Flutter Linux 的显示环境，无桌面宿主机可使用 [Docker 部署](docker_headless.md)。
+```powershell
+.\venera-netmatic.exe --headless --json service serve `
+  --socket tcp://127.0.0.1:8765 --ipc-token-file C:\private\ipc-token
+python .\headless\api_server.py --socket tcp://127.0.0.1:8765 `
+  --ipc-token-file C:\private\ipc-token --token-file C:\private\api-token
+```
+
+TCP 只接受 `127.0.0.1`、`[::1]` 或 `localhost`。密钥文件不存在时 worker 自动生成；不传 `--ipc-token-file` 时默认为数据目录下的 `ipc-token`，启动输出的 `ipcTokenFile` 字段给出实际路径。Linux/macOS 也可使用 TCP 方式。
+
+API 网关与 Flutter worker 分进程；API 只转发请求，不打开数据目录。worker 独占数据目录和数据库，持续检查到期任务。请不要为同一个目录再启动 `scheduler serve` 或额外 CLI。
+
+Linux Release 在 `bundle/headless/` 中附带 `api_server.py`、`ipc_client.py`、`headless_client.py`、`ai_filter.py`、`mcp_tools.py`、`mcp_server.py`、`ai-tags.env.example`、`ai-profiles.example.json` 和本说明；macOS 与 Windows 压缩包的 `headless/` 目录内容相同。裸机运行网关需要 Python 3.9 或更高版本。MCP 接入、`?wait` 长轮询、`Idempotency-Key` 和只读 token 见 [AI 接入 Headless](headless_ai.md)。worker 还需要 Flutter Linux 的显示环境，无桌面宿主机可使用 [Docker 部署](docker_headless.md)。
 
 网关提供可选的标签显示过滤，默认关闭。进入 `bundle/headless/`，复制 `ai-tags.env.example` 为自己的 `ai-tags.env`，设置 `VENERA_AI_HIDE_TAGS=true`，并填写 `VENERA_AI_HIDDEN_TAGS`（完整标签）和 `VENERA_AI_HIDDEN_TAG_FRAGMENTS`（标签中的词段）。文件中的两个名单均使用 JSON 字符串数组。然后加载配置并使用已有 worker 的 socket 和 token 启动网关：
 
@@ -89,11 +102,11 @@ python3 ./api_server.py --socket /short/path/worker.sock \
   --token-file /private/api-token --host 127.0.0.1 --port 8080
 ```
 
-也可以直接传入 `--hide-tags --hidden-tags '["示例标签"]' --hidden-tag-fragments '["示例词段"]'`。显式的 `--hide-tags` 或 `--no-hide-tags` 优先于 `VENERA_AI_HIDE_TAGS` 环境变量。名单与开关在启动时读取，修改后需重启网关。systemd 部署可在已有网关服务中用 `EnvironmentFile=/absolute/path/ai-tags.env` 加载配置，然后重启该服务。`.env` 只由 Compose 自动加载，独立运行 Python 时请使用上述方式加载环境变量。
+也可以直接传入 `--hide-tags --hidden-tags '["示例标签"]' --hidden-tag-fragments '["示例词段"]'`。显式的 `--hide-tags` 或 `--no-hide-tags` 优先于 `VENERA_AI_HIDE_TAGS` 环境变量。环境变量和命令行参数在启动时读取，修改后需重启网关；改用 `--config-file` 规则组文件时，修改后自动生效。更多可选规则（整本排除、全字段替换、拦截查询、字段白名单、只读 token、按 token 区分规则组）见 [输出规则](headless_ai.md#输出规则可选默认全部关闭)，全部默认关闭。systemd 部署可在已有网关服务中用 `EnvironmentFile=/absolute/path/ai-tags.env` 加载配置，然后重启该服务。`.env` 只由 Compose 自动加载，独立运行 Python 时请使用上述方式加载环境变量。
 
 过滤仅调整 HTTP 返回的作品 `tags` 字段，作品仍可通过书名、排行和详情查询返回。过滤范围与匹配规则见 [Docker 与服务入口](docker_headless.md)。普通 CLI 的 `--headless` 输出使用原始标签，接入 AI 时请连接此网关。
 
-搜索、详情和列表等交互查询可越过等待中的写请求，包括排队的 NAS 同步；普通传输和排行榜扫描执行期间仍可处理这些查询。最多并发 4 个查询，其中慢速 NAS 查询/连接测试最多占 1 个位置。后台请求最多排队 192 条，所有非交互请求合计最多 224 条，为交互查询保留 32 个排队名额，总上限 256 条。
+搜索、详情和列表等交互查询可越过等待中的写请求，包括排队的 NAS 同步；普通传输和排行榜扫描执行期间仍可处理这些查询。最多并发 4 个查询，其中慢速 NAS 查询/连接测试最多占 1 个位置，多标签搜索和 `--filter` 扫描最多占 2 个位置；可用 worker 环境变量 `VENERA_QUERY_SLOTS`、`VENERA_HEAVY_QUERY_SLOTS`（1–16）调整。通过 API 提交的相同只读查询在排队、执行中或 60 秒内刚完成时共用同一个请求，不重复请求漫画源。后台请求最多排队 192 条，所有非交互请求合计最多 224 条，为交互查询保留 32 个排队名额，总上限 256 条。
 
 写入仍一次执行一个；前台写请求优先于 NAS 传输和自动调度，等待超过 30 秒的写请求恢复按到达时间排序。NAS 后台工作在交互查询活跃时先延后最多 2 秒，随后可与查询并行。WebDAV 导入、源更新等需要独占数据的操作保持安全屏障：前台独占写请求等待 1 秒或连续放行 8 个交互查询后，暂停接收新查询，待已有查询结束再执行；后台独占操作使用 30 秒等待阈值。已开始的独占操作期间，查询等待或按自己的排队期限退出。图片下载仍使用已有下载并发设置。
 
@@ -101,7 +114,7 @@ python3 ./api_server.py --socket /short/path/worker.sock \
 
 自动调度每次只执行一项到期任务，结束后交回写入执行位。NAS 定时同步可让扫描、下载规划先执行；NAS 任务逾期 5 分钟后恢复按到期时间排序。排行榜逐页、逐漫画详情读取、等待初始化和节流等待均检查取消；单次源读取默认上限 60 秒。NAS 文件枚举、哈希分块和传输文件边界也检查取消，已开始的文件安装或上传提交会先安全结束。
 
-HTTP 命令异步返回 request ID，使用该 ID 查询结果或取消。已接受的排队请求和最近 100 条终态结果保存在 worker 数据目录；网关重启不影响任务。worker 重启后恢复排队请求，执行中请求标为 `interrupted`，不会自动重做可能有副作用的命令。下载会话另行持久化续跑意图，按下文规则恢复下载。已保存的下载队列可以通过 `downloads run` 继续；定时任务仍按自身的恢复和重试规则运行。`--enqueue-only` 只保存下载队列，需要另行提交 `downloads run`。
+HTTP 命令异步返回 request ID，使用该 ID 查询结果或取消。已接受的排队请求、15 分钟内的 API 结果（最多 1000 条）以及 API 和内部各自最近 100 条终态记录保存在 worker 数据目录；查询结果只保存在内存，worker 重启后这些记录标为 `resultExpired`。网关重启不影响任务。worker 重启后恢复排队请求，执行中请求标为 `interrupted`，不会自动重做可能有副作用的命令。下载会话另行持久化续跑意图，按下文规则恢复下载。已保存的下载队列可以通过 `downloads run` 继续；定时任务仍按自身的恢复和重试规则运行。`--enqueue-only` 只保存下载队列，需要另行提交 `downloads run`。
 
 接口、鉴权、错误码和部署示例见 [Docker 与服务入口](docker_headless.md)。
 
@@ -109,22 +122,22 @@ HTTP 命令异步返回 request ID，使用该 ID 查询结果或取消。已接
 
 | 命令 | 功能及选项 |
 |---|---|
-| `help` / `--help` | 输出命令及参数清单，不打开数据目录 |
+| `help` / `--help` | 输出命令及参数清单，不打开数据目录；`help <命令>`（如 `help categories get`）返回该命令的参数、选项类型和说明 |
 | `sources list` | 已安装源、搜索筛选项、支持的能力、登录状态和脚本加载错误 |
 | `sources status <sourceKey>` | 登录能力及本地会话状态，不返回凭据 |
 | `sources login <sourceKey>` | `--credentials-file PATH` 或 `--credentials-stdin`；`--replace` 显式换号 |
 | `sources logout <sourceKey>` | 清理源会话，保留设置，支持重复退出 |
 | `sources verify <sourceKey>` | 远端校验当前会话，不自动重登 |
 | `sources reauth <sourceKey>` | 使用已保存密码重新认证 |
-| `search <sourceKey> <query>` | 单源搜索；`--page N` 或 `--cursor VALUE`；`--options '["value"]'`；`--filter '["标签"]'` 在本页结果中追加标签筛选；`--with-description` 返回简介 |
-| `multi-search <tag> [tag...]` | 多标签模糊搜索：本地扩展繁简、同义词和标签对照后跨源搜索并校验所有标签；`--sources/--max-queries/--pages/--no-fuzzy/--synonyms/--start auto\|input/--partial/--request-interval MS/--offset/--limit/--with-description`，详见 [多标签模糊搜索](multi_tag_search.md#headless-用法) |
+| `search <sourceKey> <query>` | 单源搜索；`--page N` 或 `--cursor VALUE`；`--options '["value"]'`；`--filter '["标签"]'` 在本页结果中追加标签筛选，加 `--scan-pages/--limit/--start/--scan-budget` 时连续扫描多页；`--with-description` 返回简介 |
+| `multi-search <tag> [tag...]` | 多标签模糊搜索：本地扩展繁简、同义词和标签对照后跨源搜索并校验所有标签；`--sources/--max-queries/--pages/--no-fuzzy/--synonyms/--start auto\|input/--partial/--request-interval MS/--offset/--limit/--with-description/--scan-budget`；`--search-id ID` 翻阅已有结果，`--resume ID` 续跑，详见 [多标签模糊搜索](multi_tag_search.md#headless-用法) |
 | `ranking options <sourceKey>` | 源支持的排行周期及分页方式 |
 | `ranking get <sourceKey> <option>` | 读取排行；`--page N` 或 `--cursor VALUE`；`--with-description` 返回简介 |
 | `categories list <sourceKey>` | 完整分类/标签目录及查询目标，支持 `--query/--offset/--limit`；随机展示分组也返回完整目录 |
 | `categories options <sourceKey> <category>` | 分类筛选值及默认值，可传 `--param`；等待源动态选项加载 |
-| `categories get <sourceKey> <category>` | 分类漫画；`--param VALUE --options '["value"]' --page N`；`--filter '["标签"]'` 在本页结果中追加标签筛选，见 [筛选单页结果](multi_tag_search.md#筛选单页结果--filter)；`--with-description` 返回简介 |
+| `categories get <sourceKey> <category>` | 分类漫画；`--param VALUE --options '["value"]' --page N`；`--filter '["标签"]'` 在本页结果中追加标签筛选，可连续扫描多页，见 [筛选单页结果](multi_tag_search.md#筛选单页结果--filter)；`--with-description` 返回简介 |
 | `tags resolve <sourceKey> <namespace> <tag>` | 将详情标签解析为源定义的搜索/分类目标；不启动 GUI |
-| `tags search <sourceKey> <namespace> <tag>` | 按 App 点击标签的源规则直接查询漫画；支持 `--page/--cursor/--options`，以及 `--filter '["标签"]'` 追加标签筛选；`--with-description` 返回简介 |
+| `tags search <sourceKey> <namespace> <tag>` | 按 App 点击标签的源规则直接查询漫画；支持 `--page/--cursor/--options`，以及 `--filter '["标签"]'` 追加标签筛选（可连续扫描多页）；`--with-description` 返回简介 |
 | `comic get <sourceKey> <comicId>` | 漫画详情；默认不含简介，`--with-description` 返回简介 |
 | `comic chapters <sourceKey> <comicId>` | 章节目录 |
 | `library list` | 本地书库 |

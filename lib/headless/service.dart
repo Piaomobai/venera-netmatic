@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/scheduler/engine.dart';
 import 'package:venera_netmatic/utils/io.dart' show overrideIO;
+import 'package:venera_netmatic/utils/request_throttle.dart';
 import 'cli.dart';
 import 'commands.dart';
 import 'jobs.dart';
@@ -26,26 +28,96 @@ class HeadlessService {
   final Set<Socket> _activeClients = {};
   static const _maxConcurrentClients = 32;
 
-  Future<CliResult> serve() async {
-    if (Platform.isWindows) {
+  /// Shared secret for loopback TCP IPC; null for Unix sockets, which rely on
+  /// file permissions instead.
+  String? _ipcToken;
+  String? _ipcTokenPath;
+
+  /// `tcp://127.0.0.1:PORT` (or `[::1]`/`localhost`) for loopback TCP IPC,
+  /// used on Windows where Unix sockets are unavailable to the gateway.
+  static (InternetAddress, int)? parseTcpEndpoint(String value) {
+    final uri = Uri.tryParse(value);
+    if (uri == null || uri.scheme != 'tcp' || !uri.hasPort || uri.port < 1) {
+      return null;
+    }
+    final host = uri.host;
+    if (host == '127.0.0.1' || host == 'localhost') {
+      return (InternetAddress.loopbackIPv4, uri.port);
+    }
+    if (host == '::1') return (InternetAddress.loopbackIPv6, uri.port);
+    return null;
+  }
+
+  /// Reads the IPC token, creating a random one when the file does not exist.
+  static Future<String> loadOrCreateIpcToken(String path) async {
+    final file = File(path);
+    if (!await file.exists()) {
+      await file.parent.create(recursive: true);
+      final random = Random.secure();
+      final token = base64Url
+          .encode(List<int>.generate(36, (_) => random.nextInt(256)))
+          .replaceAll('=', '');
+      try {
+        await file.create(exclusive: true);
+        if (!Platform.isWindows) await Process.run('chmod', ['600', path]);
+        await file.writeAsString(token, flush: true);
+      } on FileSystemException {
+        // Another process created it first; read theirs below.
+      }
+    }
+    final token = (await file.readAsString()).trim();
+    if (token.length < 32 || token.contains(RegExp(r'\s'))) {
       throw const CliException(
-        'unsupported',
-        'The service socket currently requires Linux or macOS.',
+        'invalid_arguments',
+        'The IPC token must contain at least 32 non-whitespace characters.',
+        exitCode: 2,
       );
     }
+    return token;
+  }
+
+  Future<CliResult> serve() async {
     final path = request.options['socket'];
+    final tcp = path == null ? null : parseTcpEndpoint(path);
+    if (path != null && path.startsWith('tcp:') && tcp == null) {
+      throw const CliException(
+        'invalid_arguments',
+        'TCP IPC must use a loopback address, such as tcp://127.0.0.1:8765.',
+        exitCode: 2,
+      );
+    }
+    if (tcp != null) {
+      final tokenPath =
+          request.options['ipc-token-file'] ?? '${App.dataPath}/ipc-token';
+      _ipcToken = await loadOrCreateIpcToken(tokenPath);
+      _ipcTokenPath = tokenPath;
+      return _serve(path!, tcp: tcp);
+    }
+    if (Platform.isWindows) {
+      throw const CliException(
+        'invalid_arguments',
+        'On Windows use --socket tcp://127.0.0.1:PORT.',
+        exitCode: 2,
+      );
+    }
     if (path == null ||
         !path.startsWith('/') ||
         utf8.encode(path).length > (Platform.isMacOS ? 100 : 104)) {
       throw const CliException(
         'invalid_arguments',
-        'Provide a short absolute --socket path.',
+        'Provide a short absolute --socket path or tcp://127.0.0.1:PORT.',
         exitCode: 2,
       );
     }
+    return _serve(path);
+  }
+
+  Future<CliResult> _serve(String path, {(InternetAddress, int)? tcp}) async {
     final socketFile = File(path);
-    await socketFile.parent.create(recursive: true);
-    final type = await FileSystemEntity.type(path, followLinks: false);
+    if (tcp == null) await socketFile.parent.create(recursive: true);
+    final type = tcp != null
+        ? FileSystemEntityType.notFound
+        : await FileSystemEntity.type(path, followLinks: false);
     if (type != FileSystemEntityType.notFound) {
       if (type != FileSystemEntityType.unixDomainSock) {
         throw const CliException(
@@ -85,6 +157,7 @@ class HeadlessService {
     );
     queue = ServiceQueue(
       directory: App.dataPath,
+      policy: ServiceQueuePolicy.fromEnvironment(Platform.environment),
       execute: (request, control, progress) => overrideIO(() async {
         final outcome = await HeadlessCommands(
           request,
@@ -123,11 +196,24 @@ class HeadlessService {
     );
     await queue.load();
     await downloads.load();
-    final server = await ServerSocket.bind(
-      InternetAddress(path, type: InternetAddressType.unix),
-      0,
-    );
-    await Process.run('chmod', ['660', path]);
+    final ServerSocket server;
+    if (tcp != null) {
+      try {
+        server = await ServerSocket.bind(tcp.$1, tcp.$2);
+      } on SocketException {
+        throw const CliException(
+          'app_busy',
+          'The service port is already in use.',
+          exitCode: 3,
+        );
+      }
+    } else {
+      server = await ServerSocket.bind(
+        InternetAddress(path, type: InternetAddressType.unix),
+        0,
+      );
+      await Process.run('chmod', ['660', path]);
+    }
     final subscription = server.listen((socket) {
       if (closing || _activeClients.length >= _maxConcurrentClients) {
         try {
@@ -171,7 +257,13 @@ class HeadlessService {
       unawaited(downloads.tick());
     });
     queue.start();
-    report({'state': 'ready', 'mode': 'service', 'pid': pid, 'socket': path});
+    report({
+      'state': 'ready',
+      'mode': 'service',
+      'pid': pid,
+      'socket': path,
+      if (_ipcTokenPath != null) 'ipcTokenFile': _ipcTokenPath,
+    });
     try {
       while (!control.cancelled && !control.timedOut) {
         await Future<void>.delayed(const Duration(milliseconds: 100));
@@ -192,8 +284,9 @@ class HeadlessService {
           await queue.shutdown();
         } finally {
           engine.close();
-          if (await FileSystemEntity.type(path, followLinks: false) !=
-              FileSystemEntityType.notFound) {
+          if (tcp == null &&
+              await FileSystemEntity.type(path, followLinks: false) !=
+                  FileSystemEntityType.notFound) {
             await socketFile.delete();
           }
         }
@@ -237,6 +330,12 @@ class HeadlessService {
           'Expected a JSON object.',
         );
       }
+      if (_ipcToken != null) {
+        final auth = message.remove('auth');
+        if (auth is! String || !_constantTimeEquals(auth, _ipcToken!)) {
+          throw const CliException('unauthorized', 'Invalid IPC token.');
+        }
+      }
       final result = await _rpc(message);
       socket.write('${jsonEncode(result)}\n');
       await socket.flush();
@@ -278,6 +377,7 @@ class HeadlessService {
             'schedulerActiveTaskId': engine.activeTaskId,
             'schedulerProgress': engine.activeProgress,
             'downloadSession': downloads.status,
+            'sources': SourceRequestThrottle.instance.snapshot(),
           },
         };
       case 'list':
@@ -301,7 +401,17 @@ class HeadlessService {
         if (message['args'] is! List) {
           throw const CliException('invalid_arguments', 'Expected args array.');
         }
-        final item = await queue.submit(message['args'] as List);
+        final key = message['idempotencyKey'];
+        if (key != null && key is! String) {
+          throw const CliException(
+            'invalid_arguments',
+            'Expected a string idempotency key.',
+          );
+        }
+        final item = await queue.submit(
+          message['args'] as List,
+          idempotencyKey: key as String?,
+        );
         return {'ok': true, 'data': item.summary()};
       case 'source_auth':
         const allowed = {
@@ -377,5 +487,15 @@ class HeadlessService {
           'Unknown worker operation.',
         );
     }
+  }
+
+  static bool _constantTimeEquals(String a, String b) {
+    final x = utf8.encode(a);
+    final y = utf8.encode(b);
+    var diff = x.length ^ y.length;
+    for (var i = 0; i < x.length && i < y.length; i++) {
+      diff |= x[i] ^ y[i];
+    }
+    return diff == 0;
   }
 }

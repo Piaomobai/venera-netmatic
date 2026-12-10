@@ -339,10 +339,14 @@ void main() {
       var throttle = SourceRequestThrottle.instance;
       var oldInterval = throttle.interval;
       var oldDelay = throttle.retryDelay;
+      var oldCooldown = throttle.rateLimitCooldown;
       addTearDown(() {
         throttle.interval = oldInterval;
         throttle.retryDelay = oldDelay;
+        throttle.rateLimitCooldown = oldCooldown;
+        throttle.resetForTesting();
       });
+      throttle.rateLimitCooldown = const Duration(milliseconds: 1);
       throttle.interval = const Duration(milliseconds: 40);
       throttle.retryDelay = const Duration(milliseconds: 1);
       var starts = <DateTime>[];
@@ -381,6 +385,61 @@ void main() {
       });
       expect(res.error, isTrue);
       expect(calls, 1, reason: 'Cloudflare 验证需要用户操作，不重试');
+
+      calls = 0;
+      res = await throttle.run('w', () async {
+        calls++;
+        return const Res<int>(null, errorMessage: 'HTTP 404 not found');
+      });
+      expect(calls, 1, reason: '找不到资源时重试没有意义');
+    });
+
+    test('rate limits put the source into a cooldown', () async {
+      var throttle = SourceRequestThrottle.instance;
+      var oldInterval = throttle.interval;
+      var oldDelay = throttle.retryDelay;
+      var oldCooldown = throttle.rateLimitCooldown;
+      addTearDown(() {
+        throttle.interval = oldInterval;
+        throttle.retryDelay = oldDelay;
+        throttle.rateLimitCooldown = oldCooldown;
+        throttle.resetForTesting();
+      });
+      throttle.interval = Duration.zero;
+      throttle.retryDelay = const Duration(milliseconds: 1);
+      throttle.rateLimitCooldown = const Duration(milliseconds: 120);
+      var res = await throttle.run(
+        'rl',
+        () async => const Res<int>(null, errorMessage: 'Too Many Requests'),
+        maxRetries: 0,
+      );
+      expect(res.error, isTrue);
+      expect(throttle.cooldownRemaining('rl'), greaterThan(Duration.zero));
+      var stats = throttle.snapshot()['rl']!;
+      expect(stats['rateLimited'], 1);
+      expect(stats['cooldownRemainingMs'], greaterThan(0));
+      var started = DateTime.now();
+      res = await throttle.run('rl', () async => const Res(1));
+      expect(res.data, 1);
+      expect(
+        DateTime.now().difference(started).inMilliseconds,
+        greaterThanOrEqualTo(80),
+      );
+      // 单次调用只能把间隔调大。
+      var starts = <DateTime>[];
+      await Future.wait([
+        for (var i = 0; i < 2; i++)
+          throttle.run('slow', () async {
+            starts.add(DateTime.now());
+            return const Res(1);
+          }, minInterval: const Duration(milliseconds: 60)),
+      ]);
+      expect(
+        starts[1].difference(starts[0]).inMilliseconds,
+        greaterThanOrEqualTo(50),
+      );
+      expect(SourceRequestThrottle.retryAfter('Retry-After: 30'),
+          const Duration(seconds: 30));
     });
   });
 }

@@ -77,16 +77,22 @@ class CliJobs {
   }
 
   Future<void> _save() {
-    // Keep every unfinished job, plus the most recent 200 terminal jobs.
+    // Keep every queued or running job, plus the most recent 200 finished
+    // jobs, including failed and interrupted ones.
     var terminal = 0;
     final retained = _jobs.reversed
         .where((job) {
-          if (!['completed', 'cancelled'].contains(job['state'])) return true;
+          if (['queued', 'running'].contains(job['state'])) return true;
           return ++terminal <= 200;
         })
         .toList()
         .reversed
         .toList();
+    if (retained.length != _jobs.length) {
+      _jobs
+        ..clear()
+        ..addAll(retained);
+    }
     final data = jsonEncode(retained);
     final write = _writes.then((_) async {
       final temporary = File('$directory/headless_jobs.json.tmp');

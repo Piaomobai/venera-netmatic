@@ -1,0 +1,361 @@
+#!/usr/bin/env python3
+"""Gateway features for AI clients: profiles, waiting, idempotency, MCP and
+loopback TCP workers. Uses a fake worker; run with python3 -m unittest."""
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import select
+import socketserver
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'docker'))
+import mcp_tools  # noqa: E402
+
+COMICS = [
+    {'id': 'a', 'title': 'Plain book', 'tags': ['Adventure'], 'cover': 'http://x/a',
+     'sourceKey': 'src'},
+    {'id': 'b', 'title': 'Other book', 'tags': ['HiddenTag', 'Adventure'],
+     'cover': 'http://x/b', 'sourceKey': 'src'},
+    {'id': 'c', 'title': 'Title with SecretWord', 'tags': [], 'cover': 'http://x/c',
+     'sourceKey': 'src'},
+]
+
+
+class State:
+    def __init__(self):
+        self.requests = {}
+        self.keys = {}
+        self.submitted = []
+        self.token = None
+
+    def result_for(self, args):
+        command = ' '.join(a for a in args[:2] if not a.startswith('--'))
+        if args[0] == 'search':
+            command = 'search'
+            data = {'items': json.loads(json.dumps(COMICS)), 'page': 1,
+                    'filter': {'terms': ['HiddenTag'], 'partial': []}}
+        elif args[:2] == ['comic', 'get']:
+            data = {'comicId': 'b', 'sourceKey': 'src', 'title': 'Other book',
+                    'description': 'About SecretWord', 'tags': {'Tags': ['HiddenTag']}}
+        elif args[:2] == ['categories', 'list']:
+            data = {'items': [{'name': 'HiddenTag'}, {'name': 'Visible'}]}
+        else:
+            data = {'ok': True}
+        return command, {'status': 'success', 'message': 'Completed.', 'data': data}
+
+
+STATE = State()
+
+
+class Worker(socketserver.StreamRequestHandler):
+    def handle(self):
+        message = json.loads(self.rfile.readline())
+        if STATE.token is not None and message.pop('auth', None) != STATE.token:
+            response = {'ok': False, 'code': 'unauthorized'}
+        elif message['op'] == 'health':
+            response = {'ok': True}
+        elif message['op'] == 'submit':
+            args = message['args']
+            key = message.get('idempotencyKey')
+            if key and key in STATE.keys:
+                request_id = STATE.keys[key]
+            else:
+                STATE.submitted.append(args)
+                request_id = f'r{len(STATE.requests) + 1}'
+                command, result = STATE.result_for(args)
+                slow = args[-1] == 'slow'
+                STATE.requests[request_id] = {
+                    'id': request_id, 'command': command,
+                    'ready_at': time.monotonic() + (0.6 if slow else 0.1),
+                    'result': result}
+                if key:
+                    STATE.keys[key] = request_id
+            response = {'ok': True, 'data': {'id': request_id, 'state': 'queued'}}
+        elif message['op'] in ('get', 'cancel'):
+            record = STATE.requests.get(message['id'])
+            if record is None:
+                response = {'ok': False, 'code': 'not_found'}
+            elif time.monotonic() < record['ready_at']:
+                response = {'ok': True, 'data': {'id': record['id'], 'state': 'running',
+                                                 'command': record['command']}}
+            else:
+                response = {'ok': True, 'data': {
+                    'id': record['id'], 'state': 'completed', 'command': record['command'],
+                    'result': json.loads(json.dumps(record['result'])), 'exitCode': 0}}
+        else:
+            response = {'ok': True, 'data': {}}
+        self.wfile.write(json.dumps(response).encode() + b'\n')
+
+
+class TcpWorker(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+class UnixWorker(socketserver.ThreadingUnixStreamServer):
+    daemon_threads = True
+
+
+class GatewayAiTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory(prefix='venera-ai-', dir='/tmp')
+        cls.root = Path(cls.temp.name)
+        cls.socket = cls.root / 'w.sock'
+        cls.token = 'main-token-' + 'x' * 32
+        cls.strict = 'strict-token-' + 'y' * 32
+        cls.token_file = cls.root / 'token'
+        cls.token_file.write_text(cls.token)
+        (cls.root / 'strict').write_text(cls.strict)
+        cls.worker = UnixWorker(str(cls.socket), Worker)
+        threading.Thread(target=cls.worker.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.worker.shutdown()
+        cls.worker.server_close()
+        cls.temp.cleanup()
+
+    def setUp(self):
+        STATE.__init__()
+
+    @contextmanager
+    def gateway(self, *flags, socket=None, **environment):
+        env = {k: v for k, v in os.environ.items() if not k.startswith('VENERA_')}
+        env.update(environment)
+        command = [sys.executable, '-B', str(ROOT / 'docker/api_server.py'),
+                   '--socket', socket or str(self.socket), '--token-file',
+                   str(self.token_file), '--host', '127.0.0.1', '--port', '0', *flags]
+        with subprocess.Popen(command, env=env, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True) as process:
+            try:
+                self.assertTrue(select.select([process.stdout], [], [], 5)[0])
+                line = process.stdout.readline()
+                if not line:
+                    self.fail(process.stderr.read())
+                yield 'http://127.0.0.1:' + str(json.loads(line)['port'])
+            finally:
+                process.terminate()
+                process.wait(timeout=5)
+
+    def call(self, base, path, body=None, token=None, headers=None):
+        all_headers = {'Content-Type': 'application/json',
+                       'Authorization': 'Bearer ' + (token or self.token),
+                       **(headers or {})}
+        request = urllib.request.Request(
+            base + path, None if body is None else json.dumps(body).encode(), all_headers)
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                raw = response.read()
+                return response.status, json.loads(raw) if raw else None, response.headers
+        except urllib.error.HTTPError as error:
+            return error.code, json.load(error), error.headers
+
+    def wait_result(self, base, args, token=None):
+        status, body, _ = self.call(base, '/v1/commands?wait=5', {'args': args}, token)
+        self.assertEqual(status, 200, body)
+        return body['data']['result']['data']
+
+    def write_config(self, config):
+        path = self.root / 'ai.json'
+        path.write_text(json.dumps(config))
+        return path
+
+    def test_default_returns_results_unchanged_and_waits(self):
+        with self.gateway() as base:
+            data = self.wait_result(base, ['search', 'src', 'q'])
+            self.assertEqual(data['items'], COMICS)
+            status, body, _ = self.call(base, '/v1/commands', {'args': ['search', 'src', 'slow']})
+            self.assertEqual(status, 202)
+            request_id = body['data']['id']
+            status, body, _ = self.call(base, f'/v1/requests/{request_id}?wait=5')
+            self.assertEqual(body['data']['state'], 'completed')
+            status, body, _ = self.call(base, '/v1/commands?wait=99', {'args': ['help']})
+            self.assertEqual(status, 400)
+
+    def test_idempotency_key_is_forwarded(self):
+        with self.gateway() as base:
+            first = self.call(base, '/v1/commands', {'args': ['downloads', 'run']},
+                              headers={'Idempotency-Key': 'k-1'})[1]
+            second = self.call(base, '/v1/commands', {'args': ['downloads', 'run']},
+                               headers={'Idempotency-Key': 'k-1'})[1]
+            self.assertEqual(first['data']['id'], second['data']['id'])
+            self.assertEqual(len(STATE.submitted), 1)
+            status, _, _ = self.call(base, '/v1/commands', {'args': ['help']},
+                                     headers={'Idempotency-Key': 'bad key'})
+            self.assertEqual(status, 400)
+
+    def test_profiles_apply_per_token_and_reload(self):
+        config = self.write_config({
+            'profiles': {'strict': {
+                'hideTags': True, 'hiddenTags': ['HiddenTag'],
+                'hiddenTagFragments': ['secretword'], 'filterAllFields': True,
+                'excludeMatchingComics': True, 'blockMatchingQueries': True,
+                'comicFields': ['title', 'tags'], 'readOnly': True}},
+            'tokens': [{'tokenFile': str(self.root / 'strict'), 'profile': 'strict'}],
+        })
+        with self.gateway('--config-file', str(config)) as base:
+            # The main token keeps the default profile: unchanged output.
+            self.assertEqual(self.wait_result(base, ['search', 'src', 'q'])['items'], COMICS)
+            strict = self.wait_result(base, ['search', 'src', 'q'], self.strict)
+            self.assertEqual(strict['items'], [
+                {'id': 'a', 'title': 'Plain book', 'tags': ['Adventure'], 'sourceKey': 'src'}])
+            self.assertEqual(strict['hiddenCount'], 2)
+            self.assertEqual(strict['filter']['terms'], [])
+            detail = self.wait_result(base, ['comic', 'get', 'src', 'b'], self.strict)
+            self.assertEqual(detail, {'comicId': 'b', 'sourceKey': 'src', 'hidden': True})
+            catalog = self.wait_result(base, ['categories', 'list', 'src'], self.strict)
+            self.assertEqual(catalog['items'], [{'name': 'Visible'}])
+            status, body, _ = self.call(base, '/v1/commands',
+                                        {'args': ['search', 'src', 'hiddentag']}, self.strict)
+            self.assertEqual((status, body['code']), (400, 'blocked_term'))
+            status, body, _ = self.call(
+                base, '/v1/commands',
+                {'args': ['search', 'src', 'x', '--filter', '["HiddenTag"]']}, self.strict)
+            self.assertEqual(body['code'], 'blocked_term')
+            status, body, _ = self.call(base, '/v1/commands',
+                                        {'args': ['downloads', 'run']}, self.strict)
+            self.assertEqual((status, body['code']), (403, 'read_only'))
+            # Hot reload: relax the profile without restarting the gateway.
+            time.sleep(1.1)
+            self.write_config({
+                'profiles': {'strict': {'readOnly': True}},
+                'tokens': [{'tokenFile': str(self.root / 'strict'), 'profile': 'strict'}],
+            })
+            time.sleep(0.1)
+            relaxed = self.wait_result(base, ['search', 'src', 'q'], self.strict)
+            self.assertEqual(relaxed['items'], COMICS)
+
+    def test_filter_all_fields_redacts_text_and_keeps_ids(self):
+        with self.gateway(VENERA_AI_HIDE_TAGS='true',
+                          VENERA_AI_HIDDEN_TAG_FRAGMENTS='["secretword"]',
+                          VENERA_AI_FILTER_ALL_FIELDS='true') as base:
+            data = self.wait_result(base, ['search', 'src', 'q'])
+            self.assertEqual(data['items'][2]['title'], 'Title with [hidden]')
+            self.assertEqual(len(data['items']), 3, 'Exclusion stays off unless enabled')
+            detail = self.wait_result(base, ['comic', 'get', 'src', 'b'])
+            self.assertEqual(detail['description'], 'About [hidden]')
+            self.assertEqual(detail['comicId'], 'b')
+
+    def test_mcp_endpoint_lists_and_calls_tools(self):
+        config = self.write_config({
+            'profiles': {'ro': {'readOnly': True}},
+            'tokens': [{'tokenFile': str(self.root / 'strict'), 'profile': 'ro'}],
+        })
+        with self.gateway('--config-file', str(config)) as base:
+            status, body, _ = self.call(base, '/mcp', {
+                'jsonrpc': '2.0', 'id': 1, 'method': 'initialize',
+                'params': {'protocolVersion': '2025-06-18', 'capabilities': {},
+                           'clientInfo': {'name': 'test', 'version': '1'}}})
+            self.assertEqual(body['result']['protocolVersion'], '2025-06-18')
+            status, body, _ = self.call(base, '/mcp', {
+                'jsonrpc': '2.0', 'method': 'notifications/initialized'})
+            self.assertEqual(status, 202)
+            _, body, _ = self.call(base, '/mcp', {'jsonrpc': '2.0', 'id': 2,
+                                                  'method': 'tools/list'})
+            names = {t['name'] for t in body['result']['tools']}
+            self.assertIn('venera_download', names)
+            _, body, _ = self.call(base, '/mcp', {'jsonrpc': '2.0', 'id': 2,
+                                                  'method': 'tools/list'}, self.strict)
+            names = {t['name'] for t in body['result']['tools']}
+            self.assertNotIn('venera_download', names)
+            _, body, _ = self.call(base, '/mcp', {
+                'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call',
+                'params': {'name': 'venera_search',
+                           'arguments': {'sourceKey': 'src', 'query': '-q', 'page': 2}}})
+            self.assertFalse(body['result']['isError'])
+            self.assertEqual(json.loads(body['result']['content'][0]['text'])['items'], COMICS)
+            self.assertEqual(STATE.submitted[-1], ['search', '--page', '2', 'src', '--', '-q'])
+            _, body, _ = self.call(base, '/mcp', {
+                'jsonrpc': '2.0', 'id': 4, 'method': 'tools/call',
+                'params': {'name': 'venera_search', 'arguments': {'sourceKey': 'src'}}})
+            self.assertEqual(body['error']['code'], -32602)
+            _, body, _ = self.call(base, '/mcp', {
+                'jsonrpc': '2.0', 'id': 5, 'method': 'tools/call',
+                'params': {'name': 'venera_command', 'arguments': {'args': ['downloads', 'run']}}},
+                self.strict)
+            self.assertTrue(body['result']['isError'])
+            self.assertIn('read_only', body['result']['content'][0]['text'])
+
+    def test_tcp_worker_requires_the_ipc_token(self):
+        STATE.token = 'ipc-' + 'z' * 40
+        token_file = self.root / 'ipc'
+        token_file.write_text(STATE.token)
+        server = TcpWorker(('127.0.0.1', 0), Worker)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        endpoint = f'tcp://127.0.0.1:{server.server_address[1]}'
+        try:
+            with self.gateway('--ipc-token-file', str(token_file), socket=endpoint) as base:
+                self.assertEqual(self.wait_result(base, ['search', 'src', 'q'])['items'], COMICS)
+            process = subprocess.run(
+                [sys.executable, '-B', str(ROOT / 'docker/api_server.py'), '--socket', endpoint,
+                 '--token-file', str(self.token_file), '--port', '0'],
+                capture_output=True, text=True, timeout=5,
+                env={k: v for k, v in os.environ.items() if not k.startswith('VENERA_')})
+            self.assertEqual(process.returncode, 2)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
+class McpArgsTest(unittest.TestCase):
+    def test_tool_arguments_become_safe_cli_arguments(self):
+        self.assertEqual(
+            mcp_tools.build_args('venera_multi_search',
+                                 {'tags': ['全彩', '-ntr'], 'limit': 5, 'partial': True}),
+            ['multi-search', '--partial', '--limit', '5', '--', '全彩', '-ntr'])
+        self.assertEqual(
+            mcp_tools.build_args('venera_category_comics',
+                                 {'sourceKey': 's', 'category': '--x', 'filter': ['a'],
+                                  'scanPages': 3}),
+            ['categories', 'get', '--filter', '["a"]', '--scan-pages', '3', 's', '--', '--x'])
+        self.assertEqual(
+            mcp_tools.build_args('venera_search',
+                                 {'sourceKey': 's', 'query': 'q', 'filter': ['a'],
+                                  'scanBudget': 60}),
+            ['search', '--filter', '["a"]', '--scan-budget', '60', 's', '--', 'q'])
+        self.assertEqual(
+            mcp_tools.build_args('venera_multi_search', {'resume': 'abc', 'scanBudget': 30}),
+            ['multi-search', '--resume', 'abc', '--scan-budget', '30'])
+        self.assertEqual(mcp_tools.build_args('venera_ranking', {'sourceKey': 's'}),
+                         ['ranking', 'options', 's'])
+        with self.assertRaises(mcp_tools.ToolError):
+            mcp_tools.build_args('venera_search', {'sourceKey': 's', 'query': 'q', 'x': 1})
+
+    def test_stdio_server_round_trip(self):
+        import io
+        import mcp_server
+
+        class FakeGateway:
+            read_only = False
+
+            def run(self, name, args):
+                return {'state': 'completed', 'result': {'status': 'success',
+                                                        'data': {'args': args}}}
+
+        stdin = io.StringIO('\n'.join([
+            json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {}}),
+            json.dumps({'jsonrpc': '2.0', 'method': 'notifications/initialized'}),
+            json.dumps({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {
+                'name': 'venera_comic', 'arguments': {'sourceKey': 's', 'comicId': '1'}}}),
+        ]) + '\n')
+        stdout = io.StringIO()
+        mcp_server.serve(FakeGateway(), stdin, stdout)
+        lines = [json.loads(line) for line in stdout.getvalue().splitlines()]
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(lines[0]['result']['serverInfo']['name'], 'venera-netmatic')
+        self.assertEqual(json.loads(lines[1]['result']['content'][0]['text']),
+                         {'args': ['comic', 'get', 's', '--', '1']})
+
+
+if __name__ == '__main__':
+    unittest.main()

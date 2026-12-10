@@ -114,7 +114,8 @@ void main() {
       ['multi-search', 'x', '--pages', '0'],
       ['multi-search', 'x', '--sources', 'multi-a'],
       ['multi-search', 'x', '--no-fuzzy=1'],
-      ['multi-search'],
+      ['multi-search', 'x', '--start', 'current'],
+      ['multi-search', '--search-id', 'a', '--resume', 'a'],
     ]) {
       expect(
         () => CliRequest.parse(bad),
@@ -289,6 +290,158 @@ void main() {
     expect(partial.single['matchedTags'], 1);
 
     final bad = await run(['multi-search', '全彩', '--start', 'x']);
+    expect(bad.code, 'invalid_arguments');
+  });
+
+  test('multi-search caches results by searchId and pages without requests',
+      () async {
+    final first = await run([
+      'multi-search',
+      '連褲襪',
+      '--sources',
+      '["multi-a"]',
+      '--limit',
+      '1',
+    ]);
+    expect(first.status, 'success', reason: first.message);
+    final data = first.data as Map<String, dynamic>;
+    expect(data['complete'], isTrue);
+    expect(data['total'], 3);
+    expect(data['nextOffset'], 1);
+    final id = data['searchId'] as String;
+    final sent = queries.length;
+    final next = await run([
+      'multi-search',
+      '--search-id',
+      id,
+      '--offset',
+      '1',
+      '--limit',
+      '1',
+    ]);
+    expect(next.status, 'success', reason: next.message);
+    expect((next.data as Map)['items'][0]['id'], '2');
+    expect(queries.length, sent, reason: '翻页不再请求漫画源');
+
+    final resumed = await run(['multi-search', '--resume', id]);
+    expect(resumed.status, 'success', reason: resumed.message);
+    expect((resumed.data as Map)['options']['pages'], 2);
+    expect(queries.length, greaterThan(sent));
+
+    final expired = await run(['multi-search', '--search-id', 'nope']);
+    expect(expired.code, 'search_expired');
+    final mixed = await run(['multi-search', '全彩', '--search-id', id]);
+    expect(mixed.code, 'invalid_arguments');
+    final empty = await run(['multi-search']);
+    expect(empty.code, 'invalid_arguments');
+  });
+
+  test('multi-search returns partial results when the budget runs out',
+      () async {
+    var slow = true;
+    ComicSourceManager().add(
+      _MultiSource(
+        'multi-slow',
+        SearchPageData(null, (query, page, options) async {
+          if (query.contains('彩') && slow) {
+            await Future<void>.delayed(const Duration(seconds: 3));
+          }
+          return Res([_comic('s$page', 'multi-slow', ['連褲絲襪', '全彩'])]);
+        }, null),
+      ),
+    );
+    addTearDown(() => ComicSourceManager().remove('multi-slow'));
+    final result = await run([
+      'multi-search',
+      '連褲襪',
+      '全彩',
+      '--sources',
+      '["multi-slow","multi-a"]',
+      '--start',
+      'input',
+      '--scan-budget',
+      '1',
+    ]);
+    expect(result.status, 'success', reason: result.message);
+    final data = result.data as Map<String, dynamic>;
+    expect(data['complete'], isFalse);
+    expect(data['stopReason'], 'budget');
+    slow = false;
+    final resumed = await run([
+      'multi-search',
+      '--resume',
+      data['searchId'] as String,
+    ]);
+    expect(resumed.status, 'success', reason: resumed.message);
+    expect((resumed.data as Map)['complete'], isTrue);
+    final ids = ((resumed.data as Map)['items'] as List).map((e) => e['id']);
+    expect(ids, contains('s1'));
+  });
+
+  test('filters scan several pages and report where to continue', () async {
+    final pages = <int>[];
+    ComicSourceManager().add(
+      _MultiSource(
+        'scan-a',
+        SearchPageData(null, (query, page, options) async {
+          pages.add(page);
+          return Res([
+            _comic('p${page}a', 'scan-a', ['全彩']),
+            _comic('p${page}b', 'scan-a', page.isEven ? ['全彩', '連褲絲襪'] : ['全彩']),
+          ], subData: 5);
+        }, null),
+      ),
+    );
+    addTearDown(() => ComicSourceManager().remove('scan-a'));
+    final result = await run([
+      'search',
+      'scan-a',
+      '全彩',
+      '--filter',
+      '["連褲襪"]',
+      '--scan-pages',
+      '3',
+    ]);
+    expect(result.status, 'success', reason: result.message);
+    final data = result.data as Map<String, dynamic>;
+    expect((data['items'] as List).map((e) => e['id']), ['p2b']);
+    final filter = data['filter'] as Map<String, dynamic>;
+    expect(filter['scannedPages'], 3);
+    expect(filter['nextPage'], 4);
+    expect(filter['stopReason'], 'scanLimit');
+    expect(pages, [1, 2, 3]);
+
+    pages.clear();
+    final rest = await run([
+      'search',
+      'scan-a',
+      '全彩',
+      '--filter',
+      '["連褲襪"]',
+      '--scan-pages',
+      '10',
+      '--page',
+      '4',
+    ]);
+    final restFilter = (rest.data as Map)['filter'] as Map;
+    expect(restFilter['stopReason'], 'exhausted');
+    expect(restFilter['nextPage'], isNull);
+    expect(((rest.data as Map)['items'] as List).map((e) => e['id']), ['p4b']);
+
+    final limited = await run([
+      'search',
+      'scan-a',
+      '全彩',
+      '--filter',
+      '["連褲襪"]',
+      '--scan-pages',
+      '10',
+      '--limit',
+      '1',
+    ]);
+    expect(((limited.data as Map)['filter'] as Map)['stopReason'], 'limit');
+
+    final bad = await run(['search', 'scan-a', 'x', '--scan-pages', '2']);
     expect(bad.code, 'invalid_arguments');
   });
 }

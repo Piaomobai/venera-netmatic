@@ -1,6 +1,9 @@
 /// Explicit limits also apply to one-shot CLI commands. Downloads use idle
 /// detection by default; other ordinary requests retain an execution budget.
-Duration? defaultExecutionTimeout(String command) {
+Duration? defaultExecutionTimeout(
+  String command, {
+  Map<String, String> options = const {},
+}) {
   if ([
     'service serve',
     'scheduler serve',
@@ -24,6 +27,17 @@ Duration? defaultExecutionTimeout(String command) {
   ].contains(command)) {
     return const Duration(minutes: 5);
   }
+  // Scans stop on their own --scan-budget (default 240 s) and return what
+  // they found; the hard limit leaves room for that partial result.
+  if (command == 'multi-search' ||
+      (['search', 'categories get', 'tags search'].contains(command) &&
+          options.containsKey('filter') &&
+          (options.containsKey('scan-pages') ||
+              options.containsKey('scan-budget') ||
+              options.containsKey('limit') ||
+              (options['start'] ?? 'current') != 'current'))) {
+    return const Duration(minutes: 6);
+  }
   if (['nas test', 'nas library'].contains(command)) {
     return const Duration(minutes: 2);
   }
@@ -43,7 +57,14 @@ class ServiceQueuePolicy {
     this.maxPending = 256,
     this.reservedInteractivePending = 32,
     this.maxBackgroundPending = 192,
+    this.maxConcurrentQueries = 4,
+    this.maxHeavyQueries = 2,
+    this.resultCacheTtl = const Duration(seconds: 60),
+    this.apiResultRetention = const Duration(minutes: 15),
+    this.terminalRecordLimit = 100,
   }) : assert(maxPending > reservedInteractivePending),
+       assert(maxConcurrentQueries > 0),
+       assert(maxHeavyQueries > 0),
        assert(reservedInteractivePending >= 0),
        assert(maxBackgroundPending > 0),
        assert(maxBackgroundPending <= maxPending - reservedInteractivePending);
@@ -59,4 +80,38 @@ class ServiceQueuePolicy {
   final int maxPending;
   final int reservedInteractivePending;
   final int maxBackgroundPending;
+
+  /// Queries running at once (search, details, lists).
+  final int maxConcurrentQueries;
+
+  /// Long scans (multi-search, multi-page filters) running at once, within
+  /// [maxConcurrentQueries], so they cannot occupy every query slot.
+  final int maxHeavyQueries;
+
+  /// Identical read-only source queries completed within this window return
+  /// the earlier request instead of contacting the source again.
+  final Duration resultCacheTtl;
+
+  /// API request results are kept at least this long for polling clients,
+  /// even when internal scheduler or download records churn.
+  final Duration apiResultRetention;
+
+  /// Terminal records kept per origin group (API, internal) beyond retention.
+  final int terminalRecordLimit;
+
+  /// Reads `VENERA_QUERY_SLOTS` and `VENERA_HEAVY_QUERY_SLOTS` (1–16).
+  factory ServiceQueuePolicy.fromEnvironment(Map<String, String> env) {
+    int read(String name, int fallback) {
+      final value = int.tryParse(env[name] ?? '');
+      if (value == null || value < 1 || value > 16) return fallback;
+      return value;
+    }
+
+    final queries = read('VENERA_QUERY_SLOTS', 4);
+    final heavy = read('VENERA_HEAVY_QUERY_SLOTS', 2);
+    return ServiceQueuePolicy(
+      maxConcurrentQueries: queries,
+      maxHeavyQueries: heavy > queries ? queries : heavy,
+    );
+  }
 }

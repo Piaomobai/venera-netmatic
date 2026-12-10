@@ -12,6 +12,7 @@ import 'package:venera_netmatic/foundation/scheduler/engine.dart';
 import 'package:venera_netmatic/init.dart';
 import 'package:venera_netmatic/utils/io.dart' show overrideIO;
 import 'headless/cli.dart';
+import 'headless/help.dart';
 import 'headless/commands.dart';
 import 'headless/jobs.dart';
 import 'headless/service.dart';
@@ -236,8 +237,12 @@ Future<void> runHeadlessMode(List<String> args) async {
           'windows' => r'.\venera-netmatic.exe',
           _ => '<app-executable>',
         };
+        if (request.arguments.isNotEmpty) {
+          return CliResult(helpData(request, service: false));
+        }
         return CliResult({
           'usage': '$executable --headless [--json] <command> [arguments] [options]',
+          'commandHelp': 'help <command> describes arguments and options.',
           'commands':
               Map.fromEntries(
                 CliRequest.specs.entries.where(
@@ -245,6 +250,7 @@ Future<void> runHeadlessMode(List<String> args) async {
                 ),
               ).map(
                 (name, spec) => MapEntry(name, {
+                  'description': commandSummaries[name] ?? '',
                   'minArguments': spec.$1,
                   'maxArguments': spec.$2,
                   'options': spec.$3.toList(),
@@ -294,7 +300,7 @@ Future<void> runHeadlessMode(List<String> args) async {
           ? Duration(
               seconds: request.integer('timeout', 60, min: 1, max: 86400),
             )
-          : defaultExecutionTimeout(request.command);
+          : defaultExecutionTimeout(request.command, options: request.options);
       if (executionTimeout != null) {
         timeout = Timer(executionTimeout, () {
           control.timedOut = true;

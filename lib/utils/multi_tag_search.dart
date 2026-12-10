@@ -391,6 +391,8 @@ class MultiTagSourceAdapter {
   factory MultiTagSourceAdapter.fromComicSource(
     ComicSource source, {
     bool throttled = true,
+    Duration? minInterval,
+    bool Function()? isCancelled,
   }) {
     final data = source.searchPageData!;
     final options = (data.searchOptions ?? [])
@@ -444,6 +446,8 @@ class MultiTagSourceAdapter {
             ? await SourceRequestThrottle.instance.run(
                 source.key,
                 () => raw(keyword, page),
+                minInterval: minInterval,
+                isCancelled: isCancelled,
               )
             : await raw(keyword, page);
         if (res.success) cache[id] = res;
@@ -716,6 +720,10 @@ class MultiTagSearchRunner {
 
   void cancel() => _cancelled = true;
 
+  /// 已经读取过的“源、关键词、页”，值表示读取后是否继续读下一页。
+  /// 续跑时跳过这些请求，不重复计数。
+  final Map<String, bool> _visited = {};
+
   int get totalRequests =>
       statuses.values.fold(0, (a, b) => a + b.totalRequests);
 
@@ -737,7 +745,11 @@ class MultiTagSearchRunner {
   }
 
   /// 执行搜索；每当有新结果或状态变化时调用 [onUpdate]。
-  Future<void> run({void Function()? onUpdate}) async {
+  ///
+  /// 传入 [pageCount] 时覆盖每个查询读取的页数，用于续跑：已经读取过的页
+  /// 直接跳过，只请求新的页，结果累加到同一个 runner 中。
+  Future<void> run({void Function()? onUpdate, int? pageCount}) async {
+    if (pageCount != null) _cancelled = false;
     var limiter = _Limiter(
       options.maxConcurrency < 1 ? 1 : options.maxConcurrency,
     );
@@ -749,7 +761,8 @@ class MultiTagSearchRunner {
     Future<void> runSource(MultiTagSourceAdapter source) async {
       var status = statuses[source.key]!;
       var plan = planQueriesForSource(source, groups, options);
-      var pages = options.pagesPerQuery < 1 ? 1 : options.pagesPerQuery;
+      var pages =
+          pageCount ?? (options.pagesPerQuery < 1 ? 1 : options.pagesPerQuery);
       status.totalRequests = plan.length * pages;
       if (plan.isEmpty) {
         status.state = MultiTagSourceState.done;
@@ -761,6 +774,12 @@ class MultiTagSearchRunner {
         var first = options.startPage < 1 ? 1 : options.startPage;
         for (var page = first; page < first + pages; page++) {
           if (_cancelled) return;
+          var visitKey = '${source.key}\u0000${query.keyword}\u0000$page';
+          var visited = _visited[visitKey];
+          if (visited != null) {
+            if (!visited) break;
+            continue;
+          }
           Res<List<Comic>> res;
           try {
             res = await limiter.run(() {
@@ -779,10 +798,12 @@ class MultiTagSearchRunner {
           if (res.error) {
             var msg = res.errorMessage ?? 'Unknown error';
             if (!status.errors.contains(msg)) status.errors.add(msg);
+            // 出错的页不记录，续跑时重新请求。
             onUpdate?.call();
             break; // 本查询后续分页不再请求
           }
           var comics = res.data;
+          _visited[visitKey] = comics.isNotEmpty;
           status.rawResults += comics.length;
           for (var comic in comics) {
             _accept(comic, source.key, query, others, excluded, status);

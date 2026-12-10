@@ -1,9 +1,11 @@
-/// 批量扫描（标签筛选、多标签搜索）时对漫画源请求的保护：
-/// 同一漫画源的请求按顺序发送并保持最小间隔，失败时按指数退避重试，
-/// 以免短时间内请求过多过快导致漫画源无响应或报错（例如 HTTP 429）。
+/// 对漫画源请求的保护，GUI 的批量扫描（标签筛选、多标签搜索）与 Headless
+/// 的所有源读取共用：同一漫画源的请求按顺序发送并保持最小间隔，失败时按指数
+/// 退避重试；漫画源返回限流（HTTP 429 等）时，该源进入冷却期，期间同源请求
+/// 一律等待，避免短时间内请求过多过快导致漫画源无响应、报错或封号。
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:venera_netmatic/foundation/res.dart';
 
@@ -12,7 +14,8 @@ class SourceRequestThrottle {
 
   static final instance = SourceRequestThrottle._();
 
-  /// 同一漫画源两次请求之间的最小间隔。
+  /// 同一漫画源两次请求之间的最小间隔（全局设置）。
+  /// 单次调用可通过 `minInterval` 要求更长的间隔，但不能更短。
   Duration interval = const Duration(milliseconds: 300);
 
   /// 失败后最多重试的次数。
@@ -24,22 +27,88 @@ class SourceRequestThrottle {
   /// 单个请求的超时时间。
   Duration timeout = const Duration(seconds: 30);
 
+  /// 漫画源返回限流后的首次冷却时间；连续限流时翻倍，最长 [maxCooldown]。
+  Duration rateLimitCooldown = const Duration(seconds: 5);
+
+  /// 冷却时间上限。
+  Duration maxCooldown = const Duration(minutes: 2);
+
   final Map<String, Future<void>> _chains = {};
 
   final Map<String, DateTime> _lastStart = {};
 
-  /// 依序发送 [task]：等待同源上一个请求开始后至少 [interval]。
-  Future<T> schedule<T>(String sourceKey, Future<T> Function() task) {
-    var completer = Completer<T>();
-    var previous = _chains[sourceKey] ?? Future<void>.value();
+  final Map<String, DateTime> _cooldownUntil = {};
+
+  final Map<String, Duration> _cooldownStep = {};
+
+  final Map<String, SourceThrottleStats> _stats = {};
+
+  /// 清除冷却与统计，仅供测试使用。
+  void resetForTesting() {
+    _cooldownUntil.clear();
+    _cooldownStep.clear();
+    _stats.clear();
+    _lastStart.clear();
+  }
+
+  /// 各漫画源的排队、限流与错误统计，供 Headless 状态接口使用。
+  Map<String, Map<String, dynamic>> snapshot() {
+    final now = DateTime.now();
+    return {
+      for (final e in _stats.entries)
+        e.key: {
+          'pending': e.value.pending,
+          'requests': e.value.requests,
+          'errors': e.value.errors,
+          'rateLimited': e.value.rateLimited,
+          if (e.value.lastError != null) 'lastError': e.value.lastError,
+          if (e.value.lastErrorAt != null)
+            'lastErrorAt': e.value.lastErrorAt!.toUtc().toIso8601String(),
+          'cooldownRemainingMs': math.max(
+            0,
+            (_cooldownUntil[e.key]?.difference(now).inMilliseconds ?? 0),
+          ),
+        },
+    };
+  }
+
+  /// 该源冷却期剩余时间；不在冷却期时为 [Duration.zero]。
+  Duration cooldownRemaining(String sourceKey) {
+    final until = _cooldownUntil[sourceKey];
+    if (until == null) return Duration.zero;
+    final left = until.difference(DateTime.now());
+    return left.isNegative ? Duration.zero : left;
+  }
+
+  SourceThrottleStats _statsFor(String key) =>
+      _stats.putIfAbsent(key, SourceThrottleStats.new);
+
+  /// 依序发送 [task]：等待同源上一个请求开始后至少 [interval]
+  /// （或 [minInterval]，取较大者），并等待冷却期结束。
+  Future<T> schedule<T>(
+    String sourceKey,
+    Future<T> Function() task, {
+    Duration? minInterval,
+  }) {
+    final completer = Completer<T>();
+    final previous = _chains[sourceKey] ?? Future<void>.value();
+    final stats = _statsFor(sourceKey)..pending += 1;
     late Future<void> chain;
     chain = previous.then((_) async {
-      var last = _lastStart[sourceKey];
-      if (last != null && interval > Duration.zero) {
-        var wait = interval - DateTime.now().difference(last);
+      final gap = minInterval != null && minInterval > interval
+          ? minInterval
+          : interval;
+      final last = _lastStart[sourceKey];
+      if (last != null && gap > Duration.zero) {
+        final wait = gap - DateTime.now().difference(last);
         if (wait > Duration.zero) await Future<void>.delayed(wait);
       }
+      final cooldown = cooldownRemaining(sourceKey);
+      if (cooldown > Duration.zero) await Future<void>.delayed(cooldown);
       _lastStart[sourceKey] = DateTime.now();
+      stats
+        ..pending -= 1
+        ..requests += 1;
       // 同一漫画源的请求逐个完成，避免并发打满。
       try {
         completer.complete(await task());
@@ -54,16 +123,21 @@ class SourceRequestThrottle {
     return completer.future;
   }
 
-  /// 带间隔、超时与重试地执行一个漫画源请求。
-  /// [isCancelled] 为 true 时不再重试。
+  /// 带间隔、冷却、超时与重试地执行一个漫画源请求。
+  /// [isCancelled] 为 true 时不再重试；[minInterval] 只能把间隔调大；
+  /// [maxRetries] 覆盖默认重试次数。
   Future<Res<T>> run<T>(
     String sourceKey,
     Future<Res<T>> Function() request, {
     bool Function()? isCancelled,
+    Duration? minInterval,
+    Duration? requestTimeout,
+    int? maxRetries,
   }) async {
     var delay = retryDelay;
+    final retries = maxRetries ?? this.maxRetries;
     Res<T> res = const Res(null, errorMessage: 'Unknown error');
-    for (var attempt = 0; attempt <= maxRetries; attempt++) {
+    for (var attempt = 0; attempt <= retries; attempt++) {
       if (attempt > 0) {
         if (isCancelled?.call() ?? false) break;
         await Future<void>.delayed(delay);
@@ -71,26 +145,99 @@ class SourceRequestThrottle {
         if (isCancelled?.call() ?? false) break;
       }
       try {
-        res = await schedule(sourceKey, () => request().timeout(timeout));
+        res = await schedule(
+          sourceKey,
+          () => request().timeout(requestTimeout ?? timeout),
+          minInterval: minInterval,
+        );
       } on TimeoutException {
         res = const Res(null, errorMessage: 'Request timed out');
       } catch (e) {
         res = Res(null, errorMessage: e.toString());
       }
-      if (!res.error || !isRetryable(res.errorMessage)) break;
+      if (!res.error) {
+        _cooldownStep.remove(sourceKey);
+        break;
+      }
+      final stats = _statsFor(sourceKey)
+        ..errors += 1
+        ..lastError = _shorten(res.errorMessage)
+        ..lastErrorAt = DateTime.now();
+      if (isRateLimited(res.errorMessage)) {
+        stats.rateLimited++;
+        _enterCooldown(sourceKey, retryAfter(res.errorMessage));
+      }
+      if (!isRetryable(res.errorMessage)) break;
     }
     return res;
   }
 
-  /// 需要用户操作的错误（Cloudflare 验证、登录）不重试。
+  void _enterCooldown(String sourceKey, Duration? retryAfter) {
+    var step = _cooldownStep[sourceKey];
+    step = step == null ? rateLimitCooldown : step * 2;
+    if (step > maxCooldown) step = maxCooldown;
+    _cooldownStep[sourceKey] = step;
+    final wait = retryAfter != null && retryAfter > step ? retryAfter : step;
+    final until = DateTime.now().add(wait);
+    final current = _cooldownUntil[sourceKey];
+    if (current == null || until.isAfter(current)) {
+      _cooldownUntil[sourceKey] = until;
+    }
+  }
+
+  static String? _shorten(String? message) {
+    if (message == null) return null;
+    final line = message.split('\n').first;
+    return line.length > 200 ? '${line.substring(0, 200)}…' : line;
+  }
+
+  /// 错误信息是否表示漫画源限流。
+  static bool isRateLimited(String? message) {
+    if (message == null) return false;
+    final m = message.toLowerCase();
+    return RegExp(r'(^|[^0-9])429([^0-9]|$)').hasMatch(m) ||
+        m.contains('too many requests') ||
+        m.contains('rate limit') ||
+        m.contains('ratelimit');
+  }
+
+  /// 从错误信息中读取 `Retry-After` 秒数（若漫画源脚本提供）。
+  static Duration? retryAfter(String? message) {
+    if (message == null) return null;
+    final match = RegExp(
+      r'retry[- ]after[:= ]+(\d{1,5})',
+      caseSensitive: false,
+    ).firstMatch(message);
+    if (match == null) return null;
+    return Duration(seconds: int.parse(match.group(1)!));
+  }
+
+  /// 需要用户操作的错误（Cloudflare 验证、登录）与明确不会因重试而改变的
+  /// 错误（找不到、解析失败）不重试；网络错误、超时、限流与服务端错误重试。
   static bool isRetryable(String? message) {
     if (message == null) return true;
-    var m = message.toLowerCase();
-    return !(m.contains('cloudflare') ||
+    final m = message.toLowerCase();
+    if (m.contains('cloudflare') ||
         m.contains('login') ||
         m.contains('登录') ||
         m.contains('登入') ||
         m.contains('unauthorized') ||
-        m.contains('authentication'));
+        m.contains('authentication')) {
+      return false;
+    }
+    if (isRateLimited(message)) return true;
+    return !(RegExp(r'(^|[^0-9])(400|403|404|410)([^0-9]|$)').hasMatch(m) ||
+        m.contains('not found') ||
+        m.contains('formatexception') ||
+        m.contains('invalid argument'));
   }
+}
+
+class SourceThrottleStats {
+  int pending = 0;
+  int requests = 0;
+  int errors = 0;
+  int rateLimited = 0;
+  String? lastError;
+  DateTime? lastErrorAt;
 }

@@ -1,6 +1,10 @@
-"""Submit once and poll the same request; reconnect using its saved ID."""
+"""Submit once and poll the same request; reconnect using its saved ID.
+
+With --request-file, a random Idempotency-Key is saved before submitting, so a
+run interrupted while submitting can safely submit again: the worker returns
+the request it already accepted for that key.
+"""
 import argparse
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -9,6 +13,13 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import uuid
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+    import msvcrt
 
 TERMINAL = {'completed', 'failed', 'cancelled', 'interrupted'}
 
@@ -36,10 +47,44 @@ def _read_regular_text(path):
         return handle.read()
 
 
-def call(base, token, path, body=None):
+def _lock(handle):
+    if fcntl is not None:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    else:
+        try:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            raise BlockingIOError()
+
+
+def _save_record(record, data):
+    if record.is_symlink():
+        raise OSError('Refusing symlinked request file')
+    temporary = record.with_name(f'{record.name}.{os.getpid()}.tmp')
+    descriptor = _open_nofollow(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(descriptor, 'w', encoding='utf-8') as output:
+            json.dump(data, output)
+            output.flush()
+            os.fsync(output.fileno())
+        if record.is_symlink():
+            raise OSError('Refusing symlinked request file')
+        os.replace(temporary, record)
+    except Exception:
+        try:
+            temporary.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def call(base, token, path, body=None, idempotency_key=None):
+    headers = {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'}
+    if idempotency_key:
+        headers['Idempotency-Key'] = idempotency_key
     request = urllib.request.Request(
         base + path, data=None if body is None else json.dumps(body).encode(),
-        headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'})
+        headers=headers)
     with urllib.request.urlopen(request, timeout=10) as response:
         result = json.load(response)
     if not result.get('ok'):
@@ -87,7 +132,7 @@ def main(argv=None):
     record = Path(options.request_file) if options.request_file else None
     lock = None
     request_id = options.request_id
-    temporary = None
+    idempotency_key = None
     try:
         if record:
             if record.is_symlink():
@@ -97,7 +142,7 @@ def main(argv=None):
             )
             lock = os.fdopen(lock_fd, 'r+')
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                _lock(lock)
             except BlockingIOError:
                 print(json.dumps({'terminal': False, 'code': 'client_already_running'}))
                 return 75
@@ -109,37 +154,30 @@ def main(argv=None):
                 saved = json.loads(raw_saved)
                 if saved['url'] != base or (command and saved['args'] != command):
                     parser.error('The request file belongs to a different endpoint or command')
-                if request_id and request_id != saved['requestId']:
+                if request_id and saved.get('requestId') and request_id != saved['requestId']:
                     parser.error('The request file belongs to a different request')
-                request_id = saved['requestId']
+                request_id = saved.get('requestId') or request_id
+                idempotency_key = saved.get('idempotencyKey')
+                if not command:
+                    command = saved['args']
         if not request_id:
             if not command:
                 parser.error('Provide a command, --request-id or existing --request-file')
-            # A failed POST is never automatically retried: acceptance may be ambiguous.
-            request_id = call(base, token, '/v1/commands', {'args': command})['id']
+            # Without a request file a failed POST is never retried, because
+            # acceptance may be ambiguous. With one, the saved Idempotency-Key
+            # makes a second submission return the request already accepted.
+            if record:
+                idempotency_key = idempotency_key or uuid.uuid4().hex
+                _save_record(record, {'url': base, 'args': command,
+                                      'idempotencyKey': idempotency_key})
+            request_id = call(base, token, '/v1/commands', {'args': command},
+                              idempotency_key)['id']
             print(json.dumps({'requestId': request_id, 'terminal': False}), file=sys.stderr, flush=True)
             if record:
-                if record.is_symlink():
-                    raise OSError('Refusing symlinked request file')
-                temporary = record.with_name(f'{record.name}.{os.getpid()}.tmp')
-                descriptor = _open_nofollow(
-                    temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
-                )
-                with os.fdopen(descriptor, 'w', encoding='utf-8') as output:
-                    json.dump({'requestId': request_id, 'url': base, 'args': command}, output)
-                    output.flush()
-                    os.fsync(output.fileno())
-                if record.is_symlink():
-                    raise OSError('Refusing symlinked request file')
-                os.replace(temporary, record)
-                temporary = None
+                _save_record(record, {'requestId': request_id, 'url': base, 'args': command,
+                                      'idempotencyKey': idempotency_key})
         return follow(base, token, request_id, options.wait_seconds)
     except (OSError, ValueError):
-        if temporary is not None:
-            try:
-                temporary.unlink(missing_ok=True)
-            except OSError:
-                pass
         print(json.dumps({'requestId': request_id, 'terminal': False,
                           'code': 'client_error'}), flush=True)
         return 75

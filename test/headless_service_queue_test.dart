@@ -772,4 +772,140 @@ void main() {
       await live.shutdown();
     },
   );
+
+  test('identical source queries share one execution and recent result',
+      () async {
+    var runs = 0;
+    final release = Completer<void>();
+    final queue = ServiceQueue(
+      directory: directory.path,
+      execute: (request, _, _) async {
+        runs++;
+        await release.future;
+        return const CliResult({'items': []});
+      },
+    );
+    final first = await queue.submit(['search', 'source', 'query']);
+    final same = await queue.submit([
+      'search',
+      'source',
+      'query',
+      '--timeout',
+      '30',
+    ]);
+    final other = await queue.submit(['search', 'source', 'other']);
+    expect(same.id, first.id);
+    expect(other.id, isNot(first.id));
+    release.complete();
+    await waitDone(first);
+    await waitDone(other);
+    final again = await queue.submit(['search', 'source', 'query']);
+    expect(again.id, first.id, reason: '一分钟内的相同查询直接复用结果');
+    expect(runs, 2);
+    final journal = await File(
+      '${directory.path}/service_requests.json',
+    ).readAsString();
+    expect(journal, isNot(contains('"items"')), reason: '查询结果只保存在内存中');
+    await queue.shutdown();
+  });
+
+  test('idempotency keys return the accepted request or reject reuse',
+      () async {
+    final queue = ServiceQueue(
+      directory: directory.path,
+      execute: (_, _, _) async => const CliResult(null),
+    );
+    final first = await queue.submit([
+      'downloads',
+      'add',
+      'source',
+      'comic',
+      '--enqueue-only',
+    ], idempotencyKey: 'add-1');
+    final retry = await queue.submit([
+      'downloads',
+      'add',
+      'source',
+      'comic',
+      '--enqueue-only',
+    ], idempotencyKey: 'add-1');
+    expect(retry.id, first.id);
+    await expectLater(
+      queue.submit(['downloads', 'run'], idempotencyKey: 'add-1'),
+      throwsA(
+        isA<CliException>().having(
+          (e) => e.code,
+          'code',
+          'idempotency_conflict',
+        ),
+      ),
+    );
+    await waitDone(first);
+    await queue.shutdown();
+    final restored = ServiceQueue(
+      directory: directory.path,
+      execute: (_, _, _) async => const CliResult(null),
+    );
+    await restored.load();
+    restored.start();
+    final replay = await restored.submit([
+      'downloads',
+      'add',
+      'source',
+      'comic',
+      '--enqueue-only',
+    ], idempotencyKey: 'add-1');
+    expect(replay.id, first.id, reason: '重启后仍识别同一个幂等键');
+    await restored.shutdown();
+  });
+
+  test('long scans leave query slots for ordinary searches', () async {
+    final release = Completer<void>();
+    final started = <String>[];
+    final queue = ServiceQueue(
+      directory: directory.path,
+      execute: (request, _, _) async {
+        started.add(request.arguments.join(' '));
+        if (request.command == 'multi-search') await release.future;
+        return const CliResult(null);
+      },
+    );
+    final scans = [
+      for (var i = 0; i < 3; i++) await queue.submit(['multi-search', 'tag$i']),
+    ];
+    final search = await queue.submit(['search', 'source', 'query']);
+    await waitDone(search);
+    expect(started.where((e) => e.startsWith('tag')).length, 2);
+    expect(scans.last.state, 'queued');
+    release.complete();
+    for (final r in scans) {
+      await waitDone(r);
+    }
+    await queue.shutdown();
+  });
+
+  test('internal records do not evict recent API results', () async {
+    final queue = ServiceQueue(
+      directory: directory.path,
+      execute: (_, _, _) async => const CliResult(null),
+      policy: const ServiceQueuePolicy(terminalRecordLimit: 3),
+    );
+    final api = await queue.submit(['library', 'list']);
+    await waitDone(api);
+    for (var i = 0; i < 6; i++) {
+      final r = await queue.submit([
+        'scheduler',
+        'rundue',
+        '--max-tasks',
+        '1',
+      ], origin: 'scheduler');
+      await waitDone(r);
+    }
+    expect(queue.records.containsKey(api.id), isTrue);
+    expect(
+      queue.records.values.where((r) => r.origin == 'scheduler').length,
+      lessThanOrEqualTo(4),
+    );
+    await queue.shutdown();
+  });
 }

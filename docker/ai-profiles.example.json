@@ -1,0 +1,18 @@
+{
+  "profiles": {
+    "default": {},
+    "strict": {
+      "hideTags": true,
+      "hiddenTags": ["示例标签"],
+      "hiddenTagFragments": ["示例词段"],
+      "filterAllFields": true,
+      "excludeMatchingComics": true,
+      "blockMatchingQueries": true,
+      "comicFields": ["title", "tags"],
+      "readOnly": true
+    }
+  },
+  "tokens": [
+    {"tokenFile": "/absolute/path/strict-token", "profile": "strict"}
+  ]
+}
