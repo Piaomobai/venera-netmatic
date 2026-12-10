@@ -59,7 +59,7 @@ class ServiceQueuePolicy {
     this.maxBackgroundPending = 192,
     this.maxConcurrentQueries = 4,
     this.maxHeavyQueries = 2,
-    this.resultCacheTtl = const Duration(seconds: 60),
+    this.resultCacheTtl = Duration.zero,
     this.apiResultRetention = const Duration(minutes: 15),
     this.terminalRecordLimit = 100,
   }) : assert(maxPending > reservedInteractivePending),
@@ -89,7 +89,9 @@ class ServiceQueuePolicy {
   final int maxHeavyQueries;
 
   /// Identical read-only source queries completed within this window return
-  /// the earlier request instead of contacting the source again.
+  /// the earlier request instead of contacting the source again. Off by
+  /// default, so a repeated query always sees fresh data; identical queries
+  /// that are still queued or running are shared regardless.
   final Duration resultCacheTtl;
 
   /// API request results are kept at least this long for polling clients,
@@ -99,7 +101,8 @@ class ServiceQueuePolicy {
   /// Terminal records kept per origin group (API, internal) beyond retention.
   final int terminalRecordLimit;
 
-  /// Reads `VENERA_QUERY_SLOTS` and `VENERA_HEAVY_QUERY_SLOTS` (1–16).
+  /// Reads `VENERA_QUERY_SLOTS` and `VENERA_HEAVY_QUERY_SLOTS` (1–16), and
+  /// `VENERA_RESULT_CACHE_SECONDS` (0–600, default 0).
   factory ServiceQueuePolicy.fromEnvironment(Map<String, String> env) {
     int read(String name, int fallback) {
       final value = int.tryParse(env[name] ?? '');
@@ -109,9 +112,13 @@ class ServiceQueuePolicy {
 
     final queries = read('VENERA_QUERY_SLOTS', 4);
     final heavy = read('VENERA_HEAVY_QUERY_SLOTS', 2);
+    final cache = int.tryParse(env['VENERA_RESULT_CACHE_SECONDS'] ?? '');
     return ServiceQueuePolicy(
       maxConcurrentQueries: queries,
       maxHeavyQueries: heavy > queries ? queries : heavy,
+      resultCacheTtl: Duration(
+        seconds: cache == null || cache < 0 || cache > 600 ? 0 : cache,
+      ),
     );
   }
 }

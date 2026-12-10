@@ -773,91 +773,124 @@ void main() {
     },
   );
 
-  test('identical source queries share one execution and recent result',
-      () async {
+  test(
+    'identical source queries share one execution and recent result',
+    () async {
+      var runs = 0;
+      final release = Completer<void>();
+      final queue = ServiceQueue(
+        directory: directory.path,
+        execute: (request, _, _) async {
+          runs++;
+          await release.future;
+          return const CliResult({'items': []});
+        },
+      );
+      final first = await queue.submit(['search', 'source', 'query']);
+      final same = await queue.submit([
+        'search',
+        'source',
+        'query',
+        '--timeout',
+        '30',
+      ]);
+      final other = await queue.submit(['search', 'source', 'other']);
+      expect(same.id, first.id);
+      expect(other.id, isNot(first.id));
+      release.complete();
+      await waitDone(first);
+      await waitDone(other);
+      final again = await queue.submit(['search', 'source', 'query']);
+      expect(again.id, isNot(first.id), reason: '默认不复用已完成的结果');
+      await waitDone(again);
+      expect(runs, 3);
+      final journal = await File(
+        '${directory.path}/service_requests.json',
+      ).readAsString();
+      expect(journal, isNot(contains('"items"')), reason: '查询结果只保存在内存中');
+      await queue.shutdown();
+    },
+  );
+
+  test('completed results are reused only when the cache is enabled', () async {
     var runs = 0;
-    final release = Completer<void>();
     final queue = ServiceQueue(
       directory: directory.path,
-      execute: (request, _, _) async {
+      policy: const ServiceQueuePolicy(resultCacheTtl: Duration(seconds: 60)),
+      execute: (_, _, _) async {
         runs++;
-        await release.future;
         return const CliResult({'items': []});
       },
     );
     final first = await queue.submit(['search', 'source', 'query']);
-    final same = await queue.submit([
-      'search',
-      'source',
-      'query',
-      '--timeout',
-      '30',
-    ]);
-    final other = await queue.submit(['search', 'source', 'other']);
-    expect(same.id, first.id);
-    expect(other.id, isNot(first.id));
-    release.complete();
     await waitDone(first);
-    await waitDone(other);
     final again = await queue.submit(['search', 'source', 'query']);
-    expect(again.id, first.id, reason: '一分钟内的相同查询直接复用结果');
-    expect(runs, 2);
-    final journal = await File(
-      '${directory.path}/service_requests.json',
-    ).readAsString();
-    expect(journal, isNot(contains('"items"')), reason: '查询结果只保存在内存中');
+    expect(again.id, first.id);
+    expect(runs, 1);
+    expect(
+      ServiceQueuePolicy.fromEnvironment({
+        'VENERA_RESULT_CACHE_SECONDS': '30',
+      }).resultCacheTtl,
+      const Duration(seconds: 30),
+    );
+    expect(
+      ServiceQueuePolicy.fromEnvironment({}).resultCacheTtl,
+      Duration.zero,
+    );
     await queue.shutdown();
   });
 
-  test('idempotency keys return the accepted request or reject reuse',
-      () async {
-    final queue = ServiceQueue(
-      directory: directory.path,
-      execute: (_, _, _) async => const CliResult(null),
-    );
-    final first = await queue.submit([
-      'downloads',
-      'add',
-      'source',
-      'comic',
-      '--enqueue-only',
-    ], idempotencyKey: 'add-1');
-    final retry = await queue.submit([
-      'downloads',
-      'add',
-      'source',
-      'comic',
-      '--enqueue-only',
-    ], idempotencyKey: 'add-1');
-    expect(retry.id, first.id);
-    await expectLater(
-      queue.submit(['downloads', 'run'], idempotencyKey: 'add-1'),
-      throwsA(
-        isA<CliException>().having(
-          (e) => e.code,
-          'code',
-          'idempotency_conflict',
+  test(
+    'idempotency keys return the accepted request or reject reuse',
+    () async {
+      final queue = ServiceQueue(
+        directory: directory.path,
+        execute: (_, _, _) async => const CliResult(null),
+      );
+      final first = await queue.submit([
+        'downloads',
+        'add',
+        'source',
+        'comic',
+        '--enqueue-only',
+      ], idempotencyKey: 'add-1');
+      final retry = await queue.submit([
+        'downloads',
+        'add',
+        'source',
+        'comic',
+        '--enqueue-only',
+      ], idempotencyKey: 'add-1');
+      expect(retry.id, first.id);
+      await expectLater(
+        queue.submit(['downloads', 'run'], idempotencyKey: 'add-1'),
+        throwsA(
+          isA<CliException>().having(
+            (e) => e.code,
+            'code',
+            'idempotency_conflict',
+          ),
         ),
-      ),
-    );
-    await waitDone(first);
-    await queue.shutdown();
-    final restored = ServiceQueue(
-      directory: directory.path,
-      execute: (_, _, _) async => const CliResult(null),
-    );
-    await restored.load();
-    restored.start();
-    final replay = await restored.submit([
-      'downloads',
-      'add',
-      'source',
-      'comic',
-      '--enqueue-only',
-    ], idempotencyKey: 'add-1');
-    expect(replay.id, first.id, reason: '重启后仍识别同一个幂等键');
-    await restored.shutdown();
-  });
+      );
+      await waitDone(first);
+      await queue.shutdown();
+      final restored = ServiceQueue(
+        directory: directory.path,
+        execute: (_, _, _) async => const CliResult(null),
+      );
+      await restored.load();
+      restored.start();
+      final replay = await restored.submit([
+        'downloads',
+        'add',
+        'source',
+        'comic',
+        '--enqueue-only',
+      ], idempotencyKey: 'add-1');
+      expect(replay.id, first.id, reason: '重启后仍识别同一个幂等键');
+      await restored.shutdown();
+    },
+  );
 
   test('long scans leave query slots for ordinary searches', () async {
     final release = Completer<void>();

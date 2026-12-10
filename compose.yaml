@@ -11,6 +11,7 @@ services:
     environment:
       VENERA_QUERY_SLOTS: '${VENERA_QUERY_SLOTS:-4}'
       VENERA_HEAVY_QUERY_SLOTS: '${VENERA_HEAVY_QUERY_SLOTS:-2}'
+      VENERA_RESULT_CACHE_SECONDS: '${VENERA_RESULT_CACHE_SECONDS:-0}'
     volumes:
       - data:/data
       - ipc:/run/venera

@@ -51,7 +51,7 @@ RUN useradd --create-home --uid 10001 venera \
     && chmod 700 /data /run/venera \
     && chown venera:venera /data /run/venera
 COPY --from=builder /out/ /opt/venera/bundle/
-COPY docker/entrypoint.py docker/ipc_client.py docker/api_server.py /opt/venera/
+COPY docker/entrypoint.py docker/ipc_client.py docker/api_server.py docker/ai_filter.py docker/mcp_tools.py /opt/venera/
 COPY LICENSE /opt/venera/LICENSE
 COPY tool/headless_smoke_test.py tool/headless_service_smoke.py tool/headless_auth_smoke.py /opt/venera/tests/
 COPY test/fixtures/headless_auth_source.js /opt/venera/tests/headless_auth_source.js
