@@ -58,6 +58,8 @@ COPY test/fixtures/headless_auth_source.js /opt/venera/tests/headless_auth_sourc
 ENV VENERA_EXECUTABLE=/opt/venera/bundle/venera_netmatic \
     VENERA_DATA_DIR=/data VENERA_STOP_TIMEOUT=90 \
     PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+# Optional OPDS catalog (compose.opds.yaml); not published by default.
+EXPOSE 8081
 USER 10001:10001
 WORKDIR /opt/venera
 STOPSIGNAL SIGTERM

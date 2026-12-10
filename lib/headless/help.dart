@@ -44,6 +44,13 @@ const commandSummaries = <String, String>{
   'nas library': 'NAS library index.',
   'nas upload': 'Upload the local library to a NAS.',
   'nas download': 'Download one comic from a NAS.',
+  'libraries list':
+      'Remote libraries (OPDS, Komga, Kavita) and their source keys, without secrets.',
+  'libraries test': 'Check a remote library and list its libraries or sections.',
+  'libraries add':
+      'Add an OPDS, Komga or Kavita server as a source (secrets as JSON on stdin or a file).',
+  'libraries refresh': 'Reload the library list (categories) of a remote library.',
+  'libraries remove': 'Remove a remote library, keeping downloaded comics.',
   'webdav up': 'Upload the app configuration backup.',
   'webdav down': 'Restore the app configuration backup.',
   'updatescript all': 'Update all source scripts.',
@@ -86,6 +93,10 @@ const commandArguments = <String, List<String>>{
   'nas library': ['connectionId'],
   'nas upload': ['connectionId'],
   'nas download': ['connectionId', 'sourceKey', 'comicId'],
+  'libraries test': ['libraryId'],
+  'libraries add': ['type', 'name', 'url'],
+  'libraries refresh': ['libraryId'],
+  'libraries remove': ['libraryId'],
   'updatesubscribe': ['comicId', 'sourceKey'],
   'scheduler run': ['taskId'],
   'scheduler history': ['taskId'],
@@ -167,6 +178,14 @@ const optionHelp = <String, (String, String)>{
   'ipc-token-file': (
     'string',
     'Shared secret file for TCP IPC (created when missing).',
+  ),
+  'opds-listen': (
+    'string',
+    'Serve an OPDS catalog on PORT or HOST:PORT (env VENERA_OPDS_LISTEN).',
+  ),
+  'opds-credentials-file': (
+    'string',
+    'JSON {"username","password"} for OPDS Basic auth (env VENERA_OPDS_CREDENTIALS_FILE).',
   ),
   'timeout': ('integer', 'Execution limit in seconds.'),
   'queue-timeout': ('integer', 'Queue limit in seconds (service only).'),

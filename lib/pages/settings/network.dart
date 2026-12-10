@@ -25,6 +25,14 @@ class _NetworkSettingsState extends State<NetworkSettings> {
           title: "NAS Storage".tl,
           builder: () => const NasSettingsView(),
         ).toSliver(),
+        _PopupWindowSetting(
+          title: "Remote Libraries".tl,
+          builder: () => const RemoteLibrarySettingsView(),
+        ).toSliver(),
+        _PopupWindowSetting(
+          title: "OPDS Server".tl,
+          builder: () => const OpdsServerSettingsView(),
+        ).toSliver(),
         _SliderSetting(
           title: "Download Threads".tl,
           settingsIndex: 'downloadThreads',

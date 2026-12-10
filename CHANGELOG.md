@@ -1,5 +1,12 @@
 # 更新记录
 
+## 未发布
+
+- 新增 OPDS 服务：将本地书库与 NAS 书库发布为 OPDS 1.2 目录（含 OPDS-PSE 逐页串流、OpenSearch 搜索、HTTP Basic 认证），KOReader、Panels、Chunky、Librera 等阅读器可直接浏览、串流阅读或下载章节。下载时即时打包为附带 `ComicInfo.xml` 的 CBZ，已下载的漫画（含旧版本下载与导入的漫画）无需转换。GUI 在“设置 → 网络 → OPDS 服务”开启（Android、iOS、macOS、Windows、Linux）；Headless 使用 `service serve --opds-listen`，Docker 使用新的 `compose.opds.yaml`。
+- 新增远程书库：可将 Komga、Kavita 或任意 OPDS 目录添加为漫画源（“设置 → 网络 → 远程书库”或漫画源页面），支持发现页、按书库分类、搜索、聚合搜索、多标签搜索与标签筛选、阅读、收藏、历史和下载到本地书库；删除连接时保留已下载漫画，重新添加同一服务器会沿用原来的漫画源。Headless 新增 `libraries list/test/add/refresh/remove` 命令。
+- macOS Release 增加本地网络服务权限，iOS/macOS 增加本地网络用途说明。
+- 文档：新增 [OPDS 服务与远程书库](doc/opds_and_remote_library.md)。
+
 ## 2.7.1+21 — 2026-12-10
 
 - Headless：已完成的查询结果默认不再复用，重复提交相同查询总是取得最新数据；仍在排队或执行的相同查询继续共用同一请求。需要短时复用时在 worker 设置 `VENERA_RESULT_CACHE_SECONDS`（0–600 秒，默认 0），见 [AI 接入 Headless](doc/headless_ai.md#并发合并与结果保留)。

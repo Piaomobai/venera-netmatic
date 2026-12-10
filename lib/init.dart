@@ -10,6 +10,7 @@ import 'package:venera_netmatic/foundation/cache_manager.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/js_engine.dart';
 import 'package:venera_netmatic/foundation/log.dart';
+import 'package:venera_netmatic/foundation/opds_server/opds_server.dart';
 import 'package:venera_netmatic/network/cookie_jar.dart';
 import 'package:venera_netmatic/pages/comic_source_page.dart';
 import 'package:venera_netmatic/pages/follow_updates_page.dart';
@@ -76,6 +77,7 @@ Future<void> init() async {
   }
   CacheManager().setLimitSize(appdata.settings['cacheSize']);
   await _checkOldConfigs();
+  unawaited(initOpdsServer().wait());
   if (App.isAndroid) {
     handleLinks();
     handleTextShare();

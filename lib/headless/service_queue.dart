@@ -197,6 +197,8 @@ class ServiceQueue {
     'nas list',
     'nas test',
     'nas library',
+    'libraries list',
+    'libraries test',
     'scheduler list',
     'scheduler types',
     'scheduler history',

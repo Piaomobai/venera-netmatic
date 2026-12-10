@@ -72,6 +72,13 @@ class SourceCredentials {
   static Future<SourceCredentials> read(
     CliRequest request,
     CliControl control,
+  ) async => decode(await readInput(request, control));
+
+  /// Reads at most [maxBytes] + 1 bytes from `--credentials-file` (a regular
+  /// file with mode 0600 or 0400) or `--credentials-stdin`.
+  static Future<List<int>> readInput(
+    CliRequest request,
+    CliControl control,
   ) async {
     final path = request.options['credentials-file'];
     if (path != null) {
@@ -93,7 +100,7 @@ class SourceCredentials {
             exitCode: 2,
           );
         }
-        if (stat.size > maxBytes) return decode(List.filled(maxBytes + 1, 0));
+        if (stat.size > maxBytes) return List<int>.filled(maxBytes + 1, 0);
         control.check();
         // Bound reads even if the file grows after stat().
         final bytes = <int>[];
@@ -101,7 +108,7 @@ class SourceCredentials {
           bytes.addAll(chunk);
         }
         control.check();
-        return decode(bytes);
+        return bytes;
       } on CliException {
         rethrow;
       } catch (_) {
@@ -114,7 +121,7 @@ class SourceCredentials {
     }
     if (request.options.containsKey('credentials-stdin')) {
       final bytes = <int>[];
-      final done = Completer<SourceCredentials>();
+      final done = Completer<List<int>>();
       final subscription = stdin.listen(
         (chunk) {
           bytes.addAll(chunk);
@@ -129,12 +136,7 @@ class SourceCredentials {
           }
         },
         onDone: () {
-          if (done.isCompleted) return;
-          try {
-            done.complete(decode(bytes));
-          } catch (e, s) {
-            done.completeError(e, s);
-          }
+          if (!done.isCompleted) done.complete(bytes);
         },
         onError: (Object _) {
           if (!done.isCompleted) {

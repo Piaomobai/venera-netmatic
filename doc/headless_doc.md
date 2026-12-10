@@ -145,6 +145,8 @@ HTTP 命令异步返回 request ID，使用该 ID 查询结果或取消。已接
 | `history list` | 阅读历史和进度 |
 | `nas list` | NAS ID、名称、协议及默认连接标记，不返回用户名和密码 |
 | `nas library <connectionId>` | NAS 书库索引 |
+| `libraries list` | 远程书库（OPDS、Komga、Kavita）的 ID、类型、地址和 `sourceKey`，不返回密码和 API 密钥 |
+| `libraries test <id\|sourceKey>` | 测试远程书库连接，返回其中的书库/分区 |
 | `downloads list` | 已保存下载队列、进度及关联 jobId |
 | `jobs list` | CLI 作业记录 |
 | `jobs get <jobId>` | 指定作业状态和结果 |
@@ -279,6 +281,21 @@ python3 ./headless_client.py --token-file /private/api-token downloads resume
 这些命令会等待操作结束，返回持久化 jobId。协议类型取决于已配置 NAS 连接；本次真实命令测试使用本机 WebDAV 服务。FTP/FTPS/SMB 的 headless 联机兼容性尚未逐项验证。
 
 当前未实现自动双向冲突合并或远端删除传播；多个设备并发更新同一 NAS 索引也尚未实现并发协调。
+
+## 远程书库与 OPDS 服务
+
+```bash
+echo '{"apiKey":"xxxx"}' | ./venera_netmatic --headless --json \
+  libraries add komga 家里Komga http://192.168.1.10:25600 --credentials-stdin
+./venera_netmatic --headless --json libraries refresh komga_1a2b3c4d5e
+./venera_netmatic --headless --json libraries remove komga_1a2b3c4d5e
+```
+
+- `libraries add <opds|komga|kavita> <名称> <地址>`：凭据 JSON（`apiKey`、`username`、`password`）用 `--credentials-file`（权限 0600/0400）或 `--credentials-stdin` 传入，先测试连接再保存，返回的 `sourceKey` 可用于 `search`、`categories get`、`comic get`、`multi-search`、`downloads add` 等所有漫画源命令。服务模式不接受凭据选项，需要认证的服务器请在 GUI 中配置后导入，或暂停 worker 用一次性 CLI 添加。
+- `libraries refresh` 重新读取书库列表（分类），`libraries remove` 删除连接并保留已下载漫画。
+- `service serve --opds-listen 0.0.0.0:8081 --opds-credentials-file /private/opds.json`（或环境变量 `VENERA_OPDS_LISTEN`、`VENERA_OPDS_CREDENTIALS_FILE`）在 worker 内启动只读 OPDS 目录，供 KOReader、Panels、Chunky 等阅读器读取本地书库和 NAS 书库；监听非回环地址时必须提供凭据。
+
+完整说明见 [OPDS 服务与远程书库](opds_and_remote_library.md)。
 
 ## 定时任务
 

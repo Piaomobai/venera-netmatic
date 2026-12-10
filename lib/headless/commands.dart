@@ -32,6 +32,7 @@ import 'download_session.dart';
 import 'help.dart';
 import 'jobs.dart';
 import 'credentials.dart';
+import 'remote_library_commands.dart';
 import 'source_auth.dart';
 
 class HeadlessCommands {
@@ -1136,6 +1137,12 @@ class HeadlessCommands {
             },
           ),
         );
+      case 'libraries list':
+      case 'libraries test':
+      case 'libraries add':
+      case 'libraries refresh':
+      case 'libraries remove':
+        return RemoteLibraryCommands(request, control, network).execute();
       case 'sources list':
         return CliResult({
           'loadErrors': ComicSourceManager().loadErrors,
