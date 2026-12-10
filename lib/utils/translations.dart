@@ -16,7 +16,7 @@ extension AppTranslation on String {
 
   String get tl => _translate();
 
-  String get tlEN => translations["en_US"]![this] ?? this;
+  String get tlEN => translations["en_US"]?[this] ?? this;
 
   String tlParams(Map<String, Object> values) {
     var res = _translate();
@@ -26,12 +26,20 @@ extension AppTranslation on String {
     return res;
   }
 
-  static late final Map<String, Map<String, String>> translations;
+  static Map<String, Map<String, String>>? _translations;
+
+  /// 尚未载入（例如在单元测试或初始化前的后台代码中）时视为空表，原文返回。
+  static Map<String, Map<String, String>> get translations =>
+      _translations ?? const {};
+
+  static set translations(Map<String, Map<String, String>> value) =>
+      _translations = value;
 
   static Future<void> init() async {
+    if (_translations != null) return;
     var data = await rootBundle.load("assets/translation.json");
     var json = jsonDecode(utf8.decode(data.buffer.asUint8List()));
-    translations = {
+    _translations = {
       for (var e in json.entries) e.key: Map<String, String>.from(e.value)
     };
   }

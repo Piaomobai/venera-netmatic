@@ -64,6 +64,18 @@ class SchedulerStore {
     db?.dispose();
   }
 
+  /// Reads the task list of another scheduler database, such as the copy in a
+  /// backup archive, without touching the open store.
+  static List<TaskDefinition> readTasksFrom(String path) {
+    final reader = SchedulerStore._();
+    reader._db = sqlite3.open(path, mode: OpenMode.readOnly);
+    try {
+      return reader.loadTasks();
+    } finally {
+      reader.close();
+    }
+  }
+
   void _createSchema() {
     final db = _database;
     db.execute('''

@@ -12,6 +12,7 @@ import 'package:venera_netmatic/foundation/scheduler/task.dart';
 import 'package:venera_netmatic/foundation/scheduler/tasks/incremental_download.dart';
 import 'package:venera_netmatic/foundation/scheduler/tasks/nas_sync.dart';
 import 'package:venera_netmatic/foundation/scheduler/tasks/ranking_monitor.dart';
+import 'package:venera_netmatic/pages/scheduler/scheduler_page.dart';
 import 'package:venera_netmatic/utils/translations.dart';
 
 /// Creates or edits one scheduled task.
@@ -254,6 +255,17 @@ class _TaskEditorPageState extends State<TaskEditorPage> {
                 onTap: _isEditing
                     ? () {}
                     : () => setState(() {
+                        // 名称仍是上一个类型的默认名称时，跟着换成新类型的名称。
+                        final name = _controllers['name'];
+                        final previous = TaskRunnerRegistry.find(_typeKey);
+                        if (name != null &&
+                            (name.text.trim().isEmpty ||
+                                (previous != null &&
+                                    (name.text == previous.displayName ||
+                                        name.text ==
+                                            previous.displayName.tl)))) {
+                          name.text = candidate.displayName.tl;
+                        }
                         _typeKey = candidate.typeKey;
                         _error = null;
                       }),
@@ -280,7 +292,7 @@ class _TaskEditorPageState extends State<TaskEditorPage> {
           _section('Name'.tl, Icons.label_outline),
           _field(
             'name',
-            widget.existing?.name ?? runner?.displayName ?? 'Task',
+            widget.existing?.name ?? runner?.displayName.tl ?? 'Task'.tl,
             label: 'Name'.tl,
           ),
 
@@ -500,7 +512,7 @@ class _TaskEditorPageState extends State<TaskEditorPage> {
         style: ts.s12.copyWith(color: Theme.of(context).colorScheme.error),
       );
     }
-    return Text('Next run: @a'.tlParams({'a': next.toString()}), style: ts.s12);
+    return Text('Next run: @a'.tlParams({'a': formatAbsolute(next)}), style: ts.s12);
   }
 
   String _scheduleTypeLabel(ScheduleType type) {
@@ -525,11 +537,11 @@ class _TaskEditorPageState extends State<TaskEditorPage> {
     }
     final next = schedule.nextAfter(DateTime.now());
     if (next == null) {
-      return schedule.description;
+      return scheduleDescription(schedule);
     }
     return '@a  |  @b'.tlParams({
-      'a': schedule.description,
-      'b': 'next ${next.toString().split('.').first}',
+      'a': scheduleDescription(schedule),
+      'b': 'Next run: @a'.tlParams({'a': formatAbsolute(next)}),
     });
   }
 
@@ -1009,9 +1021,22 @@ class _TaskEditorPageState extends State<TaskEditorPage> {
       setState(() => _error = configError.tl);
       return;
     }
+    final folder = config['favoriteFolder'];
+    if (_typeKey == IncrementalDownloadRunner.key &&
+        (config['scope'] ?? IncrementalDownloadRunner.scopeFavorites) ==
+            IncrementalDownloadRunner.scopeFavorites &&
+        folder is String &&
+        !LocalFavoritesManager().existsFolder(folder.trim())) {
+      setState(
+        () => _error = 'Favorites folder not found: @a'.tlParams({
+          'a': folder.trim(),
+        }),
+      );
+      return;
+    }
 
-    final rawName = _controller('name', runner.displayName).text.trim();
-    final name = rawName.isEmpty ? runner.displayName : rawName;
+    final rawName = _controller('name', runner.displayName.tl).text.trim();
+    final name = rawName.isEmpty ? runner.displayName.tl : rawName;
     final retry = TaskRetryPolicy(maxAttempts: _maxAttempts);
     final engine = SchedulerEngine();
     final existing = widget.existing;

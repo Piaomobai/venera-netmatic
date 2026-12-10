@@ -276,6 +276,37 @@ class _ImageFavoritesPageState extends State<ImageFavoritesPage> {
               },
             ),
           ),
+        if (comics.isEmpty)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(32),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.image_not_supported_outlined, size: 64),
+                    const SizedBox(height: 16),
+                    Text(
+                      searchMode && controller.text.isNotEmpty
+                          ? "No matching image favorites".tl
+                          : "No image favorites yet".tl,
+                      style: ts.s16,
+                    ),
+                    if (!searchMode) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        "Tap the heart button in the reader menu to save the current page here."
+                            .tl,
+                        style: ts.s12,
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
         SliverList(
           delegate: SliverChildBuilderDelegate(
             (context, index) {

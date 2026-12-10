@@ -460,7 +460,9 @@ class ServiceQueue {
         return previous;
       }
     }
-    if (credentials == null && origin == 'api') {
+    // 带幂等键的请求总是建立自己的记录，这样用同一个键重试时能找回它；
+    // 合并到别人的相同查询会让这个键没有记录。
+    if (credentials == null && origin == 'api' && idempotencyKey == null) {
       final candidate = ServiceRequest('', request, origin: origin);
       if (candidate.isCacheable) {
         final key = candidate.cacheKey;

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:venera_netmatic/foundation/async_control.dart';
 
 import 'schedule.dart';
+import 'package:venera_netmatic/utils/translations.dart';
 
 /// The outcome of the most recent run of a task.
 enum TaskRunState {
@@ -24,6 +25,16 @@ enum TaskRunState {
   /// or a precondition such as the network being unavailable).
   skipped,
 }
+
+/// Translated label of a run state, shared by the task list and run logs.
+String taskRunStateLabel(TaskRunState state) => switch (state) {
+  TaskRunState.never => 'Never run'.tl,
+  TaskRunState.running => 'Running'.tl,
+  TaskRunState.success => 'Success'.tl,
+  TaskRunState.failed => 'Failed'.tl,
+  TaskRunState.cancelled => 'Cancelled'.tl,
+  TaskRunState.skipped => 'Skipped'.tl,
+};
 
 /// Retry policy applied when a run fails.
 class TaskRetryPolicy {

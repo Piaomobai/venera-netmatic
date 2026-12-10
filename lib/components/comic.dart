@@ -545,14 +545,28 @@ class _ComicDescription extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (tags != null) {
-      tags!.removeWhere((element) => element.removeAllBlank == "");
-      for (var s in tags!) {
-        s = s.replaceAll("\n", " ");
-      }
-    }
     var enableTranslate =
         App.locale.languageCode == 'zh' && this.enableTranslate;
+    String label(String tag) => enableTranslate
+        ? TagsTranslation.translateTag(tag)
+        : tag.split(':').last;
+    // 不同命名空间的同名标签（例如“分类:全彩”和“标签:全彩”）显示相同，只保留一个，
+    // 有高亮的优先。
+    final tags = <String>[];
+    final byLabel = <String, int>{};
+    for (var tag in this.tags ?? const <String>[]) {
+      if (tag.removeAllBlank == "") continue;
+      tag = tag.replaceAll("\n", " ");
+      final key = label(tag).trim();
+      final index = byLabel[key];
+      if (index == null) {
+        byLabel[key] = tags.length;
+        tags.add(tag);
+      } else if (highlightTag?.call(tags[index]) != true &&
+          highlightTag?.call(tag) == true) {
+        tags[index] = tag;
+      }
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -575,7 +589,7 @@ class _ComicDescription extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
           ),
         const SizedBox(height: 4),
-        if (tags != null && tags!.isNotEmpty)
+        if (tags.isNotEmpty)
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) {
@@ -595,7 +609,7 @@ class _ComicDescription extends StatelessWidget {
                     spacing: 4,
                     runSpacing: 3,
                     children: [
-                      for (var s in tags!)
+                      for (var s in tags)
                         Container(
                           height: 21,
                           padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -613,9 +627,7 @@ class _ComicDescription extends StatelessWidget {
                           child: Center(
                             widthFactor: 1,
                             child: Text(
-                              enableTranslate
-                                  ? TagsTranslation.translateTag(s)
-                                  : s.split(':').last,
+                              label(s),
                               style: highlightTag?.call(s) == true
                                   ? TextStyle(
                                       fontSize: 12,
@@ -650,7 +662,7 @@ class _ComicDescription extends StatelessWidget {
                   Text(
                     description,
                     style: const TextStyle(fontSize: 12.0),
-                    maxLines: (tags == null || tags!.isEmpty) ? 3 : 2,
+                    maxLines: tags.isEmpty ? 3 : 2,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ],

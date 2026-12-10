@@ -84,6 +84,14 @@ would shift the values of `appdata.settings['initialPage']` that the settings
 page offers. New destinations were added as `paneActions` instead, which needs
 no index bookkeeping.
 
+## 备份与恢复
+
+应用数据备份包含定时任务：设置 → 应用 → 导出应用数据、WebDAV 上传（`webdav up`）以及 NAS 同步附带的 `app-data.venera` 都会带上 `scheduler.db`。恢复时只恢复任务本身（名称、类型、排程、配置、启用状态和上次结果），不恢复运行记录。
+
+- 设置中手动导入：用备份中的任务替换本机所有任务，并清空本机的运行记录；正在执行的任务会先被取消。恢复后启用的任务从现在起重新计算下次执行时间。
+- WebDAV 下载与自动同步（`webdav down`）：只有本机还没有任何任务时才恢复，避免多台设备共用一份备份时互相覆盖各自的任务。
+- 旧版本导出的备份不含定时任务，导入后本机任务保持不变。
+
 ## Layering
 
 `cron.dart` and `schedule.dart` are pure Dart with no Flutter and no venera

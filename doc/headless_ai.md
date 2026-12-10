@@ -32,11 +32,23 @@ flowchart LR
 Linux / macOS 使用 Unix socket：
 
 ```bash
-# 发布包 bundle/ 目录（macOS 使用 .app 内的可执行文件）
+# Linux：发布包 bundle/ 目录
 ./venera_netmatic --headless --json service serve --socket /tmp/venera/worker.sock
 
 # 另一个终端，在 bundle/headless/ 目录
 python3 ./api_server.py --socket /tmp/venera/worker.sock \
+  --token-file /private/api-token --host 127.0.0.1 --port 8080
+```
+
+macOS 版运行在 App 沙盒中，不能在 `/tmp` 下创建 socket（报 `Operation not permitted`）。请把 socket 放在 App 的容器目录内，路径总长不超过 104 个字符：
+
+```bash
+SOCK="$HOME/Library/Containers/com.piaomobai.veneranetmatic/Data/tmp/w.sock"
+"/Applications/Venera Netmatic.app/Contents/MacOS/Venera Netmatic" \
+  --headless --json service serve --socket "$SOCK"
+
+# 另一个终端，在解压目录的 headless/ 中
+python3 ./api_server.py --socket "$SOCK" \
   --token-file /private/api-token --host 127.0.0.1 --port 8080
 ```
 
@@ -173,7 +185,7 @@ HTTP 状态码与 `Retry-After` 响应头：
 ## 并发、合并与结果保留
 
 - 最多同时执行 4 个查询，其中多标签搜索和筛选扫描这类“重”查询最多占 2 个，避免几个长扫描占满所有位置。可在 worker 的环境变量中用 `VENERA_QUERY_SLOTS`、`VENERA_HEAVY_QUERY_SLOTS`（1–16）调整。
-- 通过 API 提交、参数相同的只读查询（搜索、排行、分类、标签、详情、章节）仍在排队或执行时，直接返回同一个请求，不再重复请求漫画源。`--timeout`、`--queue-timeout` 不影响是否相同。已完成的查询默认不复用，再次提交总是取得最新数据；希望短时间内的重复查询直接用上次结果时，在 worker 环境变量中设置 `VENERA_RESULT_CACHE_SECONDS`（0–600 秒，默认 0）。
+- 通过 API 提交、参数相同的只读查询（搜索、排行、分类、标签、详情、章节）仍在排队或执行时，直接返回同一个请求，不再重复请求漫画源；带 `Idempotency-Key` 的请求不参与合并，总是建立自己的记录，以便用同一个键重试时找回。`--timeout`、`--queue-timeout` 不影响是否相同。已完成的查询默认不复用，再次提交总是取得最新数据；希望短时间内的重复查询直接用上次结果时，在 worker 环境变量中设置 `VENERA_RESULT_CACHE_SECONDS`（0–600 秒，默认 0）。
 - 通过 API 提交的请求结果保留 15 分钟（最多 1000 条），另外各保留最近 100 条 API 和内部终态记录。查询结果只保存在内存中，不写入请求日志；worker 重启后这类记录标为 `resultExpired: true`，保留原退出码，需要时重新查询。
 - 作业记录保留所有排队或执行中的作业及最近 200 条已结束的作业。
 

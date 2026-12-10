@@ -16,6 +16,7 @@ import 'package:venera_netmatic/foundation/scheduler/engine.dart';
 import 'package:venera_netmatic/foundation/scheduler/schedule.dart';
 import 'package:venera_netmatic/foundation/scheduler/task.dart';
 import 'package:venera_netmatic/foundation/scheduler/tasks/comic_download_planner.dart';
+import 'package:venera_netmatic/foundation/scheduler/tasks/incremental_download.dart';
 import 'package:venera_netmatic/network/download.dart';
 import 'package:venera_netmatic/pages/comic_source_page.dart';
 import 'package:venera_netmatic/pages/multi_tag_search_page.dart'
@@ -497,6 +498,10 @@ class HeadlessCommands {
         minInterval: requestInterval,
         isCancelled: () => control.cancelled || control.timedOut,
       );
+      final maxQueries =
+          ((appdata.settings['multiTagSearchMaxQueries'] as num?) ?? 4)
+              .toInt()
+              .clamp(1, 8);
       MultiTagTermGroup? start;
       if (strategy == 'input') {
         start = positive.first;
@@ -513,7 +518,14 @@ class HeadlessCommands {
         final sizes = <int?>[baseSize];
         for (final g in positive) {
           sizes.add(
-            await control.wait(estimateGroupSize(adapter, g), timeout: budget),
+            await control.wait(
+              estimateGroupSize(
+                adapter,
+                g,
+                options: MultiTagSearchOptions(maxQueriesPerTerm: maxQueries),
+              ),
+              timeout: budget,
+            ),
           );
         }
         final best = pickRarest(sizes);
@@ -529,10 +541,7 @@ class HeadlessCommands {
             ...filterGroups.where((g) => !identical(g, chosen)),
           ],
           normalize: expander.normalize,
-          maxQueries:
-              ((appdata.settings['multiTagSearchMaxQueries'] as num?) ?? 4)
-                  .toInt()
-                  .clamp(1, 8),
+          maxQueries: maxQueries,
         );
         fetch = counter.wrap(fetcher.call, baseFromList: false);
         startTag = chosen.input;
@@ -618,10 +627,12 @@ class HeadlessCommands {
         'unverified': unverified,
         'untagged': untagged,
         'tagCount': counter.total,
+        // 部分符合按命中数排序后只返回前 limit 条，避免扫描多页时输出过大。
         'partial': [
-          for (final (comic, n) in partial)
+          for (final (comic, n) in partial.take(limit))
             {...listComicJson(comic), 'matchedTags': n},
         ],
+        'partialTotal': partial.length,
         'startPage': startPage,
         'scannedPages': scanned,
         'exhausted': !hasMore,
@@ -1017,6 +1028,31 @@ class HeadlessCommands {
     }
   }
 
+  /// 标签变体与同名的文字变体合并为一条（`tag` 字段写在文字变体上），
+  /// 避免输出里出现两个相同的 `text`。搜索计划不受影响。
+  static List<Map<String, dynamic>> _variantsJson(
+    List<MultiTagVariant> variants,
+  ) {
+    final out = <Map<String, dynamic>>[];
+    for (final v in variants) {
+      if (v.tagRef != null) {
+        final same = out
+            .where((e) => e['text'] == v.text && !e.containsKey('tag'))
+            .firstOrNull;
+        if (same != null) {
+          same['tag'] = v.tagRef.toString();
+          continue;
+        }
+      }
+      out.add({
+        'text': v.text,
+        'kind': v.kind.name,
+        if (v.tagRef != null) 'tag': v.tagRef.toString(),
+      });
+    }
+    return out;
+  }
+
   Map<String, dynamic> _multiSearchResult(MultiSearchSession session) {
     final results = session.results;
     final partial = session.partial;
@@ -1036,14 +1072,7 @@ class HeadlessCommands {
                 : identical(g, groups.firstWhere((e) => !e.excluded))
                 ? 'primary'
                 : 'filter',
-            'variants': [
-              for (final v in g.variants)
-                {
-                  'text': v.text,
-                  'kind': v.kind.name,
-                  if (v.tagRef != null) 'tag': v.tagRef.toString(),
-                },
-            ],
+            'variants': _variantsJson(g.variants),
           },
       ],
       'options': {
@@ -1941,7 +1970,11 @@ class HeadlessCommands {
             );
           }
           final config = {...task.config, ...request.object('config')};
-          validateConfig(runner, config);
+          validateConfig(
+            runner,
+            config,
+            checkFolder: request.options.containsKey('config'),
+          );
           engine.updateTask(
             task.copyWith(
               name: request.options['name'],
@@ -1968,23 +2001,50 @@ class HeadlessCommands {
       );
     }
     final schedule = ScheduleSpec.fromJson(json);
-    if (schedule == null || schedule.validationError() != null) {
+    if (schedule == null) {
       throw const CliException(
         'invalid_arguments',
-        'Invalid schedule.',
+        'Invalid schedule. Examples: {"type":"interval","intervalSeconds":3600}, '
+            '{"type":"daily","hour":3,"minute":0}.',
+        exitCode: 2,
+      );
+    }
+    final scheduleError = schedule.validationError();
+    if (scheduleError != null) {
+      throw CliException(
+        'invalid_arguments',
+        'Invalid schedule: $scheduleError.',
         exitCode: 2,
       );
     }
     return schedule;
   }
 
-  void validateConfig(SchedulableRunner runner, Map<String, dynamic> config) {
+  void validateConfig(
+    SchedulableRunner runner,
+    Map<String, dynamic> config, {
+    bool checkFolder = true,
+  }) {
     final error = runner.validateConfig(config);
     if (error != null) {
       throw CliException('invalid_arguments', error, exitCode: 2);
     }
     final nas = config['nasConnectionId'];
     if (nas != null) connection(nas as String);
+    final scope = config['scope'] ?? IncrementalDownloadRunner.scopeFavorites;
+    final folder = config['favoriteFolder'];
+    if (checkFolder &&
+        runner.typeKey == IncrementalDownloadRunner.key &&
+        scope == IncrementalDownloadRunner.scopeFavorites &&
+        folder is String &&
+        !LocalFavoritesManager().existsFolder(folder)) {
+      throw CliException(
+        'invalid_arguments',
+        'Favorites folder not found: $folder. Existing folders: '
+            '${LocalFavoritesManager().folderNames.join(', ')}.',
+        exitCode: 2,
+      );
+    }
   }
 
   CliResult runResults(List<String> ids) {
@@ -2001,7 +2061,16 @@ class HeadlessCommands {
       {
         'executed': ids.length,
         'failed': failed,
-        'tasks': tasks.map((t) => t.toJson()).toList(),
+        'tasks': [
+          for (final t in tasks)
+            {
+              ...t.toJson(),
+              // 跳过或失败时说明原因，例如收藏夹为空。
+              if (engine.runsFor(t.id, limit: 1).firstOrNull?.message
+                  case final message?)
+                'lastMessage': message,
+            },
+        ],
         'remainingDue': engine.tasks.where((t) => t.isDue).length,
       },
       status: failed > 0 ? 'error' : 'success',

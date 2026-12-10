@@ -48,62 +48,41 @@ class _SchedulerHomeCardState extends State<SchedulerHomeCard> {
   @override
   Widget build(BuildContext context) {
     final tasks = engine.tasks;
-    return SliverToBoxAdapter(
+    return _HomeCard(
+      title: 'Scheduled Tasks'.tl,
+      badge: tasks.isEmpty
+          ? null
+          : '@a/@b'.tlParams({
+              'a': engine.enabledCount.toString(),
+              'b': tasks.length.toString(),
+            }),
+      icon: Icons.schedule_outlined,
+      onTap: () => context.to(() => const SchedulerPage()),
       child: Column(
-        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _SectionHeader(
-            title: 'Scheduled Tasks'.tl,
-            badge: tasks.isEmpty
-                ? null
-                : '@a/@b'.tlParams({
-                    'a': engine.enabledCount.toString(),
-                    'b': tasks.length.toString(),
-                  }),
-          ),
-          InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onTap: () => context.to(() => const SchedulerPage()),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-              child: Row(
-                children: [
-                  const Icon(Icons.schedule_outlined, size: 20),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(_summary(tasks.length), style: ts.s14),
-                        if (engine.isExecuting) ...[
-                          const SizedBox(height: 6),
-                          LinearProgressIndicator(value: engine.activeProgress),
-                          if (engine.activeMessage != null) ...[
-                            const SizedBox(height: 4),
-                            Text(
-                              engine.activeMessage!,
-                              style: ts.s12,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
-                        ] else if (engine.nextScheduledRun != null) ...[
-                          const SizedBox(height: 2),
-                          Text(
-                            'Next run: @a'.tlParams({
-                              'a': formatRelative(engine.nextScheduledRun!),
-                            }),
-                            style: ts.s12,
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const Icon(Icons.arrow_right),
-                ],
+          Text(_summary(tasks.length), style: ts.s14),
+          if (engine.isExecuting) ...[
+            const SizedBox(height: 6),
+            LinearProgressIndicator(value: engine.activeProgress),
+            if (engine.activeMessage != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                engine.activeMessage!,
+                style: ts.s12,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
+            ],
+          ] else if (engine.nextScheduledRun != null) ...[
+            const SizedBox(height: 2),
+            Text(
+              'Next run: @a'.tlParams({
+                'a': formatRelative(engine.nextScheduledRun!),
+              }),
+              style: ts.s12,
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -138,35 +117,71 @@ class StorageHomeCard extends StatelessWidget {
       // LocalManager is not initialised until App.initComponents() completes.
       count = 0;
     }
+    return _HomeCard(
+      title: 'Storage'.tl,
+      icon: Icons.storage_outlined,
+      onTap: () => context.to(() => const StorageManagerPage()),
+      child: Text(
+        count == 0
+            ? 'No downloaded comics yet'.tl
+            : '@a comic(s) downloaded'.tlParams({'a': count.toString()}),
+        style: ts.s14,
+      ),
+    );
+  }
+}
+
+/// Bordered, tappable home-page section with the same frame, header and
+/// spacing as the other home sections (history, local comics...). Returns a
+/// sliver.
+class _HomeCard extends StatelessWidget {
+  const _HomeCard({
+    required this.title,
+    required this.icon,
+    required this.onTap,
+    required this.child,
+    this.badge,
+  });
+
+  final String title;
+  final String? badge;
+  final IconData icon;
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
     return SliverToBoxAdapter(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _SectionHeader(title: 'Storage'.tl, badge: null),
-          InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onTap: () => context.to(() => const StorageManagerPage()),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-              child: Row(
-                children: [
-                  const Icon(Icons.storage_outlined, size: 20),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      count == 0
-                          ? 'No downloaded comics yet'.tl
-                          : '@a comic(s) downloaded'
-                              .tlParams({'a': count.toString()}),
-                      style: ts.s14,
-                    ),
-                  ),
-                  const Icon(Icons.arrow_right),
-                ],
-              ),
-            ),
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        decoration: BoxDecoration(
+          border: Border.all(
+            color: Theme.of(context).colorScheme.outlineVariant,
+            width: 0.6,
           ),
-        ],
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: onTap,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _SectionHeader(title: title, badge: badge),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(icon, size: 20),
+                    const SizedBox(width: 12),
+                    Expanded(child: child),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

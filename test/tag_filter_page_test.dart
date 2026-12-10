@@ -282,8 +282,9 @@ void main() {
     await settle(tester);
     expect(find.text('Page 1 / 2'), findsWidgets);
     // 依次为：加筛选前的原始结果、自动模式比较当前列表与“連褲絲襪”的结果量
-    // （各读第一页），之后按页扫描；返回上一页直接使用缓存，不再请求。
-    expect(a.requested, [1, 1, 1, 2, 3, 4, 5, 6]);
+    // （当前列表读第一页；“連褲絲襪”的每种写法各读第一页，共 4 种，加总估算），
+    // 之后按页扫描；返回上一页直接使用缓存，不再请求。
+    expect(a.requested, [1, 1, 1, 1, 1, 1, 2, 3, 4, 5, 6]);
     await dispose(tester);
   });
 
@@ -381,7 +382,8 @@ void main() {
       await settle(tester);
     }
     expect(find.text('Comic 58'), findsOneWidget);
-    expect(a.requested, [1, 1, 2, 3, 4, 5, 6]);
+    // 估算：当前列表 1 次 +“連褲絲襪”4 种写法各 1 次，之后按页扫描。
+    expect(a.requested, [1, 1, 1, 1, 1, 2, 3, 4, 5, 6]);
     expect(
       find.textContaining('Scanned all 6 pages, 30 matched'),
       findsWidgets,

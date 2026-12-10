@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:venera_netmatic/components/components.dart';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/scheduler/engine.dart';
+import 'package:venera_netmatic/foundation/scheduler/schedule.dart';
 import 'package:venera_netmatic/foundation/scheduler/task.dart';
 import 'package:venera_netmatic/foundation/scheduler/tasks/incremental_download.dart';
 import 'package:venera_netmatic/foundation/scheduler/tasks/nas_sync.dart';
@@ -193,7 +194,7 @@ class _SchedulerPageState extends State<SchedulerPage> {
                   child: Text(
                     engine.isExecuting
                         ? 'Running: @a'.tlParams({'a': active?.name ?? ''})
-                        : 'Idle',
+                        : 'Idle'.tl,
                     style: ts.s16,
                   ),
                 ),
@@ -329,8 +330,8 @@ class _TaskTile extends StatelessWidget {
                       const SizedBox(height: 4),
                       Text(
                         '@a | @b'.tlParams({
-                          'a': runner?.displayName ?? task.typeKey,
-                          'b': task.schedule.description.tl,
+                          'a': runner?.displayName.tl ?? task.typeKey,
+                          'b': scheduleDescription(task.schedule),
                         }),
                         style: ts.s12,
                         maxLines: 2,
@@ -427,12 +428,38 @@ class _TaskTile extends StatelessWidget {
     return buffer.toString();
   }
 
+  /// Labels of the counters runners put in a run summary. Internal fields
+  /// such as `nextCursor` are not shown.
+  static const _summaryLabels = {
+    'targets': 'Targets',
+    'checked': 'Checked',
+    'upToDate': 'Up to date',
+    'queued': 'Comics queued',
+    'chaptersQueued': 'Chapters queued',
+    'failures': 'Failures',
+    'remaining': 'Left for the next run',
+    'sourcesScanned': 'Sources scanned',
+    'optionsScanned': 'Rankings scanned',
+    'failedOptions': 'Rankings failed',
+    'comicsListed': 'Comics listed',
+    'newComics': 'New comics',
+    'processed': 'Processed',
+    'favorited': 'Favorited',
+    'queuedForDownload': 'Queued for download',
+    'remembered': 'Remembered',
+    'leftForNextRun': 'Left for the next run',
+    'detailFailures': 'Detail failures',
+    'uploadedFiles': 'Files uploaded',
+    'skippedFiles': 'Files unchanged',
+  };
+
   static String _summaryText(Map<String, dynamic> summary) {
     final parts = <String>[];
     for (final entry in summary.entries) {
       final value = entry.value;
-      if (value is num && value != 0) {
-        parts.add('${entry.key}: $value');
+      final label = _summaryLabels[entry.key];
+      if (label != null && value is num && value != 0) {
+        parts.add('${label.tl}: $value');
       }
     }
     return parts.join(', ');
@@ -450,32 +477,32 @@ class _StateChip extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final (String label, Color background, Color foreground) = switch (state) {
       TaskRunState.never => (
-        'Never run'.tl,
+        taskRunStateLabel(state),
         scheme.surfaceContainerHighest,
         scheme.onSurfaceVariant,
       ),
       TaskRunState.running => (
-        'Running'.tl,
+        taskRunStateLabel(state),
         scheme.primaryContainer,
         scheme.onPrimaryContainer,
       ),
       TaskRunState.success => (
-        'Success'.tl,
+        taskRunStateLabel(state),
         scheme.secondaryContainer,
         scheme.onSecondaryContainer,
       ),
       TaskRunState.failed => (
-        'Failed'.tl,
+        taskRunStateLabel(state),
         scheme.errorContainer,
         scheme.onErrorContainer,
       ),
       TaskRunState.cancelled => (
-        'Cancelled'.tl,
+        taskRunStateLabel(state),
         scheme.surfaceContainerHighest,
         scheme.onSurfaceVariant,
       ),
       TaskRunState.skipped => (
-        'Skipped'.tl,
+        taskRunStateLabel(state),
         scheme.surfaceContainerHighest,
         scheme.onSurfaceVariant,
       ),
@@ -595,24 +622,60 @@ String formatRelative(DateTime time, {bool past = false}) {
 
   String value;
   if (magnitude.inSeconds < 60) {
-    value = 'less than a minute';
+    value = 'less than a minute'.tl;
   } else if (magnitude.inMinutes < 60) {
     final n = magnitude.inMinutes;
-    value = '$n minute${n == 1 ? '' : 's'}';
+    value = (n == 1 ? '@a minute' : '@a minutes').tlParams({'a': n});
   } else if (magnitude.inHours < 24) {
     final n = magnitude.inHours;
-    value = '$n hour${n == 1 ? '' : 's'}';
+    value = (n == 1 ? '@a hour' : '@a hours').tlParams({'a': n});
   } else if (magnitude.inDays < 7) {
     final n = magnitude.inDays;
-    value = '$n day${n == 1 ? '' : 's'}';
+    value = (n == 1 ? '@a day' : '@a days').tlParams({'a': n});
   } else {
     return formatAbsolute(time);
   }
 
   if (isPast || past) {
-    return '$value ago';
+    return '@a ago'.tlParams({'a': value});
   }
-  return 'in $value';
+  return 'in @a'.tlParams({'a': value});
+}
+
+/// Translated form of [ScheduleSpec.description], e.g. `每 30 分鐘`.
+String scheduleDescription(ScheduleSpec schedule) {
+  String two(int n) => n.toString().padLeft(2, '0');
+  final time = '${two(schedule.hour)}:${two(schedule.minute)}';
+  switch (schedule.type) {
+    case ScheduleType.interval:
+      final value = schedule.interval!;
+      if (value.inMinutes % 60 == 0 && value.inMinutes >= 60) {
+        final hours = value.inHours;
+        return hours == 1
+            ? 'Every hour'.tl
+            : 'Every @a hours'.tlParams({'a': hours});
+      }
+      final minutes = value.inMinutes;
+      return minutes == 1
+          ? 'Every minute'.tl
+          : 'Every @a minutes'.tlParams({'a': minutes});
+    case ScheduleType.daily:
+      return 'Every day at @a'.tlParams({'a': time});
+    case ScheduleType.weekly:
+      if (schedule.weekdays.length == 7) {
+        return 'Every day at @a'.tlParams({'a': time});
+      }
+      const names = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      final days = schedule.weekdays.map((d) => names[d % 7].tl).join(', ');
+      return '@a at @b'.tlParams({'a': days, 'b': time});
+    case ScheduleType.monthly:
+      return 'Day @a of every month at @b'.tlParams({
+        'a': schedule.dayOfMonth,
+        'b': time,
+      });
+    case ScheduleType.cron:
+      return 'Cron: @a'.tlParams({'a': schedule.cronExpression ?? ''});
+  }
 }
 
 /// `2025-01-01 03:30`.

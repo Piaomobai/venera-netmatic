@@ -344,7 +344,7 @@ class _ChapterCommentTileState extends State<_ChapterCommentTile> {
               children: [
                 Text(widget.comment.userName, style: ts.bold),
                 if (widget.comment.time != null)
-                  Text(widget.comment.time!, style: ts.s12),
+                  Text(formatCommentTime(widget.comment.time!), style: ts.s12),
                 const SizedBox(height: 4),
                 _CommentContent(text: widget.comment.content),
                 buildActions(),

@@ -906,8 +906,10 @@ enum MultiTagStartStrategy {
   }
 }
 
-/// 估算一个标签组在该漫画源的结果量：读取首选查询的第一页并返回总页数。
-/// 返回 0 表示没有结果，null 表示无法估算（出错或来源不提供总页数）。
+/// 估算一个标签组在该漫画源的结果量：从这个组开始扫描时会依次搜索它的每个
+/// 写法（原词、繁简、同义词），所以逐个读取这些查询的第一页并把总页数相加。
+/// 只看第一个写法会误判：例如简体“连裤丝袜”只有 1 页，繁体却有数百页。
+/// 返回 0 表示没有结果，null 表示无法估算（全部出错或来源不提供总页数）。
 Future<int?> estimateGroupSize(
   MultiTagSourceAdapter source,
   MultiTagTermGroup group, {
@@ -915,11 +917,20 @@ Future<int?> estimateGroupSize(
 }) async {
   var plan = planQueriesForSource(source, [group], options);
   if (plan.isEmpty) return null;
-  var res = await source.search(plan.first.keyword, 1);
-  if (res.error) return null;
-  if (res.data.isEmpty) return 0;
-  var max = res.subData;
-  return max is int && max > 0 ? max : null;
+  int? total;
+  for (var query in plan) {
+    var res = await source.search(query.keyword, 1);
+    if (res.error) continue;
+    if (res.data.isEmpty) {
+      total ??= 0;
+      continue;
+    }
+    var max = res.subData;
+    // 有结果但不知道页数时无法和其他组比较。
+    if (max is! int || max <= 0) return null;
+    total = (total ?? 0) + max;
+  }
+  return total;
 }
 
 /// 在 [sizes] 中挑出结果量最少、但不为 0 的下标；都无法比较时返回 null。

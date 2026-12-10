@@ -1,5 +1,6 @@
 import 'package:venera_netmatic/foundation/nas/nas_manager.dart';
 import 'package:venera_netmatic/foundation/scheduler/task.dart';
+import 'package:venera_netmatic/utils/translations.dart';
 
 /// Periodically mirrors the complete local comic library to one configured NAS.
 ///
@@ -39,14 +40,14 @@ class NasSyncRunner extends SchedulableRunner {
     context.throwIfCancelled();
     final connectionId = context.task.config['nasConnectionId'];
     if (connectionId is! String || connectionId.trim().isEmpty) {
-      return const TaskRunOutcome.failed('A NAS connection is required');
+      return TaskRunOutcome.failed('A NAS connection is required'.tl);
     }
 
     final manager = NasManager.instance;
     final connection = manager.find(connectionId);
     if (connection == null) {
-      return const TaskRunOutcome.failed(
-        'The configured NAS connection no longer exists',
+      return TaskRunOutcome.failed(
+        'The configured NAS connection no longer exists'.tl,
       );
     }
 
@@ -54,26 +55,30 @@ class NasSyncRunner extends SchedulableRunner {
       final progress = manager.progress;
       if (!manager.isSyncing || progress == null) return;
       final path = progress.currentPath.isEmpty
-          ? 'Preparing NAS sync'
+          ? 'Preparing NAS sync'.tl
           : progress.currentPath;
       context.reportProgress(
         progress: progress.fraction.clamp(0.0, 1.0).toDouble(),
-        message:
-            '${progress.scannedFiles}/${progress.totalFiles} files · $path',
+        message: '@a/@b files · @c'.tlParams({
+          'a': progress.scannedFiles,
+          'b': progress.totalFiles,
+          'c': path,
+        }),
       );
     }
 
     manager.addListener(reportNasProgress);
     try {
-      context.log('Synchronizing to NAS "${connection.name}"');
+      context.log(
+        'Synchronizing to NAS "@a"'.tlParams({'a': connection.name}),
+      );
       final result = await manager.syncAll(
         connectionId,
         checkCancelled: context.throwIfCancelled,
       );
       context.throwIfCancelled();
-      final message =
-          'NAS sync complete: ${result.uploadedFiles} uploaded, '
-          '${result.skippedFiles} unchanged';
+      final message = 'NAS sync complete: @a uploaded, @b unchanged'
+          .tlParams({'a': result.uploadedFiles, 'b': result.skippedFiles});
       context.log(message);
       context.reportProgress(progress: 1, message: message);
       return TaskRunOutcome(
@@ -89,7 +94,7 @@ class NasSyncRunner extends SchedulableRunner {
     } on TaskCancelledException {
       rethrow;
     } catch (e) {
-      context.log('NAS sync failed: $e');
+      context.log('NAS sync failed: @a'.tlParams({'a': e}));
       return TaskRunOutcome(
         success: false,
         error: e.toString(),

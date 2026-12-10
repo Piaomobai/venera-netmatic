@@ -28,6 +28,7 @@ import 'package:venera_netmatic/utils/io.dart';
 import 'package:venera_netmatic/utils/tags_translation.dart';
 import 'package:venera_netmatic/utils/translations.dart';
 import 'dart:math' as math;
+import 'package:venera_netmatic/utils/comment_time.dart';
 
 part 'comments_page.dart';
 

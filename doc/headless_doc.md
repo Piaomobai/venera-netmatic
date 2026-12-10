@@ -70,7 +70,7 @@ macOS 沙盒构建仍受文件访问范围限制。任意外部 data-dir 不会�
   service serve --socket /short/path/worker.sock
 ```
 
-在另一个终端从 `bundle/headless/` 目录启动网关。从源码运行时，从 `docker/` 目录执行同一条命令。
+在另一个终端从 `bundle/headless/` 目录启动网关。从源码运行时，从 `docker/` 目录执行同一条命令。macOS 版受 App 沙盒限制，socket 须放在 `~/Library/Containers/com.piaomobai.veneranetmatic/Data/` 下（例如其中的 `tmp/w.sock`），放在 `/tmp` 会报 `Operation not permitted`，见 [AI 接入 Headless](headless_ai.md#第一步启动-worker-和网关)。
 
 ```bash
 python3 ./api_server.py --socket /short/path/worker.sock \
@@ -274,6 +274,7 @@ python3 ./headless_client.py --token-file /private/api-token downloads resume
 - `nas upload` 将本地书库增量上传到现有 NAS 连接，复用 SHA-256 清单和已有文件替换逻辑，不删除其他设备的漫画。
 - `nas download` 按连接、源和漫画 ID 下载指定漫画，校验可用的清单内容，成功后加入本地书库。
 - `webdav up/down` 同步应用配置备份，和 NAS 漫画文件传输是两套操作。未配置或业务层返回错误时返回非零退出码。
+- 应用数据备份（设置中的导出、`webdav up` 和 NAS 同步附带的 `app-data.venera`）包含定时任务（`scheduler.db`）。手动导入会用备份中的任务替换现有任务；`webdav down` 和自动同步只在本机还没有任何任务时恢复，避免多台设备互相覆盖。
 
 这些命令会等待操作结束，返回持久化 jobId。协议类型取决于已配置 NAS 连接；本次真实命令测试使用本机 WebDAV 服务。FTP/FTPS/SMB 的 headless 联机兼容性尚未逐项验证。
 
@@ -303,7 +304,7 @@ python3 ./headless_client.py --token-file /private/api-token downloads resume
 ./venera_netmatic --headless --json scheduler delete task-id
 ```
 
-`types` 返回现有 runner 类型及默认配置，包括 `rankingMonitor`、`incrementalDownload`、`nasSync`。create 合并默认配置并校验；update 将给定配置合并到原配置。create 还支持 `--disabled` 和 `--run-on-start`。
+`types` 返回现有 runner 类型及默认配置，包括 `rankingMonitor`、`incrementalDownload`、`nasSync`。create 合并默认配置并校验；update 将给定配置合并到原配置。create 还支持 `--disabled` 和 `--run-on-start`。排程无效时错误信息会说明原因（例如间隔至少 5 分钟）；增量下载指定的收藏夹不存在时直接拒绝并列出现有收藏夹。`run` / `rundue` 返回的每个任务另含 `lastMessage`，说明本次执行结果，例如跳过的原因。
 
 schedule 使用现有计划结构：
 

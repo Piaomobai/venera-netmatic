@@ -409,6 +409,80 @@ void main() {
       TaskRunnerRegistry.clear();
     });
 
+    test('restoreTasks replaces tasks from a backup database', () async {
+      if (!_requireSqlite()) return;
+      TaskRunnerRegistry.register(_RecordingRunner());
+      final engine = SchedulerEngine();
+      await engine.init(databasePath: databasePath, startTimer: false);
+      final local = engine.createTask(
+        typeKey: 'recorder',
+        name: 'local',
+        schedule: ScheduleSpec.everyInterval(const Duration(minutes: 30)),
+      )!;
+
+      // A backup made on another device holds one enabled and one disabled
+      // task, one of them left "running" by an interrupted export.
+      final backupPath = _nextDatabasePath();
+      final remoteEngineTasks = [
+        local.copyWith(
+          id: 'remote-1',
+          name: 'remote enabled',
+          lastState: TaskRunState.running,
+          clearNextRunAt: true,
+        ),
+        local.copyWith(id: 'remote-2', name: 'remote disabled', enabled: false),
+      ];
+      final store = SchedulerStore();
+      store.open(backupPath);
+      store.replaceAll(remoteEngineTasks);
+      store.open(databasePath);
+
+      final tasks = SchedulerStore.readTasksFrom(backupPath);
+      expect(tasks.map((t) => t.id), ['remote-1', 'remote-2']);
+
+      // WebDAV sync keeps the tasks this device already has.
+      expect(
+        engine.restoreTasks(
+          tasks,
+          databasePath: databasePath,
+          onlyIfEmpty: true,
+        ),
+        isFalse,
+      );
+      expect(engine.tasks.map((t) => t.id), [local.id]);
+
+      // A manual import replaces them.
+      expect(
+        engine.restoreTasks(tasks, databasePath: databasePath),
+        isTrue,
+      );
+      expect(engine.tasks.map((t) => t.name), [
+        'remote enabled',
+        'remote disabled',
+      ]);
+      final enabled = engine.findTask('remote-1')!;
+      expect(enabled.lastState, TaskRunState.cancelled);
+      expect(enabled.nextRunAt, isNotNull);
+      expect(engine.findTask('remote-2')!.nextRunAt, isNull);
+      expect(
+        SchedulerStore().loadTasks().map((t) => t.id),
+        ['remote-1', 'remote-2'],
+      );
+
+      // With nothing local, sync restores too.
+      engine.deleteTask('remote-1');
+      engine.deleteTask('remote-2');
+      expect(
+        engine.restoreTasks(
+          tasks,
+          databasePath: databasePath,
+          onlyIfEmpty: true,
+        ),
+        isTrue,
+      );
+      expect(engine.tasks, hasLength(2));
+    });
+
     test(
       'CLI batch runs every initial due task once and leaves future work',
       () async {

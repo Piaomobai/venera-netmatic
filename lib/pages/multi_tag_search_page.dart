@@ -680,7 +680,12 @@ class MultiTagSourceFetcher {
 
   Future<Res<FilteredFetchResult>> call(int sourcePage) async {
     if (_ordered == null) {
-      _ordered = await orderGroupsForSource(adapter, groups, strategy);
+      _ordered = await orderGroupsForSource(
+        adapter,
+        groups,
+        strategy,
+        options: MultiTagSearchOptions(maxQueriesPerTerm: maxQueries),
+      );
       var start = _ordered!.where((g) => !g.excluded).firstOrNull;
       if (start != null) onStart?.call(start.input);
     }
@@ -999,6 +1004,9 @@ class _MultiTagSourcePreviewState extends State<_MultiTagSourcePreview>
     if (widget.pager.resumeCount != resumeCount) {
       resumeCount = widget.pager.resumeCount;
       if (mounted) load();
+    } else if (loading && mounted) {
+      // 扫描中逐步显示已找到的漫画，不必等整页凑满。
+      setState(() {});
     }
   }
 
@@ -1024,11 +1032,30 @@ class _MultiTagSourcePreviewState extends State<_MultiTagSourcePreview>
     });
   }
 
+  Widget _comicList(List<Comic> list) {
+    return SizedBox(
+      height: _kComicHeight,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        children: [
+          for (var c in list)
+            SimpleComicTile(
+              comic: c,
+              withTitle: true,
+            ).paddingLeft(_kLeftPadding).paddingBottom(2),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
     Widget content;
-    if (loading) {
+    var found = loading ? widget.pager.itemsForPage(1) : const <Comic>[];
+    if (loading && found.isNotEmpty) {
+      content = _comicList(found);
+    } else if (loading) {
       content = SizedBox(
         height: _kComicHeight,
         child: Shimmer(
@@ -1088,19 +1115,7 @@ class _MultiTagSourcePreviewState extends State<_MultiTagSourcePreview>
         ).paddingHorizontal(16),
       );
     } else {
-      content = SizedBox(
-        height: _kComicHeight,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          children: [
-            for (var c in comics!)
-              SimpleComicTile(
-                comic: c,
-                withTitle: true,
-              ).paddingLeft(_kLeftPadding).paddingBottom(2),
-          ],
-        ),
-      );
+      content = _comicList(comics!);
     }
     return InkWell(
       onTap: widget.onTap,

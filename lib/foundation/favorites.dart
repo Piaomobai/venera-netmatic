@@ -1270,7 +1270,8 @@ class LocalFavoritesManager with ChangeNotifier, Init {
 
   void markAsRead(String id, ComicType type) {
     var folder = appdata.settings['followUpdatesFolder'];
-    if (!existsFolder(folder)) {
+    // 未设置追更文件夹时为 null。
+    if (folder is! String || !existsFolder(folder)) {
       return;
     }
     _db.execute("""

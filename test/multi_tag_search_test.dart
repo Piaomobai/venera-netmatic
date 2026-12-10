@@ -324,13 +324,53 @@ void main() {
         MultiTagStartStrategy.auto,
       );
       expect(ordered.map((g) => g.input), ['連褲襪', '全彩', 'ntr']);
-      expect(probed, ['全彩', '連褲襪']);
+      expect(probed.first, '全彩');
+      expect(probed, contains('連褲襪'));
+      expect(probed, isNot(contains('ntr')));
       var input = await orderGroupsForSource(
         source,
         groups,
         MultiTagStartStrategy.input,
       );
       expect(input.first.input, '全彩');
+    });
+  });
+
+  group('estimateGroupSize', () {
+    test('adds up every spelling the scan would query', () async {
+      var e = _expander();
+      var groups = e.expandAll(['连裤丝袜', '处女']);
+      var source = MultiTagSourceAdapter(
+        key: 's',
+        name: 's',
+        search: (keyword, page) async {
+          // 简体只有 1 页，繁体却有 248 页。
+          var pages = switch (keyword) {
+            '连裤丝袜' => 1,
+            '連褲絲襪' => 248,
+            '处女' => 10,
+            _ => 1,
+          };
+          return Res([_comic(keyword)], subData: pages);
+        },
+      );
+      expect(await estimateGroupSize(source, groups[0]), greaterThan(248));
+      var ordered = await orderGroupsForSource(
+        source,
+        groups,
+        MultiTagStartStrategy.auto,
+      );
+      expect(ordered.first.input, '处女');
+    });
+
+    test('returns 0 only when every spelling is empty', () async {
+      var group = _expander().expand('连裤丝袜');
+      var source = MultiTagSourceAdapter(
+        key: 's',
+        name: 's',
+        search: (keyword, page) async => const Res(<Comic>[], subData: 0),
+      );
+      expect(await estimateGroupSize(source, group), 0);
     });
   });
 

@@ -5,6 +5,7 @@ import 'package:venera_netmatic/foundation/local.dart';
 import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/foundation/scheduler/task.dart';
 import 'package:venera_netmatic/foundation/scheduler/tasks/comic_download_planner.dart';
+import 'package:venera_netmatic/utils/translations.dart';
 
 /// Fetches only the chapters that appeared since the last check, for a set of
 /// already-known comics.
@@ -96,8 +97,8 @@ class IncrementalDownloadRunner extends SchedulableRunner {
     if (targets.isEmpty) {
       return TaskRunOutcome.skipped(
         scope == scopeLibrary
-            ? 'The local library is empty'
-            : 'No comics found in the configured favourites folder',
+            ? 'The local library is empty'.tl
+            : 'No comics found in the configured favourites folder'.tl,
       );
     }
 
@@ -128,7 +129,7 @@ class IncrementalDownloadRunner extends SchedulableRunner {
       );
       if (details == null) {
         failures++;
-        context.log('Failed to load "${target.name}"');
+        context.log('Failed to load "@a"'.tlParams({'a': target.name}));
         continue;
       }
 
@@ -141,7 +142,10 @@ class IncrementalDownloadRunner extends SchedulableRunner {
       if (!plan.hasWork) {
         upToDate++;
         context.log(
-          '"${plan.title}" is up to date (${plan.totalChapters} chapter(s))',
+          '"@a" is up to date (@b chapter(s))'.tlParams({
+            'a': plan.title,
+            'b': plan.totalChapters,
+          }),
         );
         continue;
       }
@@ -157,13 +161,19 @@ class IncrementalDownloadRunner extends SchedulableRunner {
         queued++;
         chaptersQueued += plan.missingCount;
         context.log(
-          'Queued ${plan.missingCount} new chapter(s) for "${plan.title}"',
+          'Queued @a new chapter(s) for "@b"'.tlParams({
+            'a': plan.missingCount,
+            'b': plan.title,
+          }),
         );
       }
 
       context.reportProgress(
         progress: checked / maxComics,
-        message: 'Checked $checked/${targets.length} comics',
+        message: 'Checked @a/@b comics'.tlParams({
+          'a': checked,
+          'b': targets.length,
+        }),
       );
 
       if (throttleMs > 0) {
@@ -174,20 +184,30 @@ class IncrementalDownloadRunner extends SchedulableRunner {
     }
 
     final remaining = targets.length - checked;
-    final parts = <String>['$checked checked', '$upToDate up to date'];
+    final parts = <String>[
+      '@a checked'.tlParams({'a': checked}),
+      '@a up to date'.tlParams({'a': upToDate}),
+    ];
     if (queued > 0) {
-      parts.add('$queued comic(s) queued, $chaptersQueued chapter(s)');
+      parts.add(
+        '@a comic(s) queued, @b chapter(s)'.tlParams({
+          'a': queued,
+          'b': chaptersQueued,
+        }),
+      );
     }
     if (failures > 0) {
-      parts.add('$failures failed');
+      parts.add('@a failed'.tlParams({'a': failures}));
     }
     if (remaining > 0) {
-      parts.add('$remaining left for the next run');
+      parts.add('@a left for the next run'.tlParams({'a': remaining}));
     }
 
     return TaskRunOutcome(
       success: failures == 0,
-      error: failures > 0 ? '$failures comic detail request(s) failed' : null,
+      error: failures > 0
+          ? '@a comic detail request(s) failed'.tlParams({'a': failures})
+          : null,
       requestRetry: failures > 0,
       message: parts.join(', '),
       summary: {
@@ -242,7 +262,9 @@ class IncrementalDownloadRunner extends SchedulableRunner {
     }
     final manager = LocalFavoritesManager();
     if (!manager.existsFolder(folder)) {
-      context.log('Favourites folder "$folder" does not exist');
+      context.log(
+        'Favourites folder "@a" does not exist'.tlParams({'a': folder}),
+      );
       return result;
     }
     // Ensure the update-tracking columns exist before reading them.

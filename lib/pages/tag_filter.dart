@@ -144,7 +144,15 @@ class TagFilterState {
         var sizes = <int?>[baseSize];
         for (var g in positive) {
           if (pager.cancelled) return currentFetch;
-          sizes.add(await estimateGroupSize(adapter, g));
+          sizes.add(
+            await estimateGroupSize(
+              adapter,
+              g,
+              options: MultiTagSearchOptions(
+                maxQueriesPerTerm: MultiTagSearchSettings.maxQueries,
+              ),
+            ),
+          );
         }
         var best = pickRarest(sizes);
         if (best == null || best == 0) return currentFetch;

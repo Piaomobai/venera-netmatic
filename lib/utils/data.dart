@@ -10,6 +10,8 @@ import 'package:venera_netmatic/foundation/comic_type.dart';
 import 'package:venera_netmatic/foundation/favorites.dart';
 import 'package:venera_netmatic/foundation/history.dart';
 import 'package:venera_netmatic/foundation/log.dart';
+import 'package:venera_netmatic/foundation/scheduler/engine.dart';
+import 'package:venera_netmatic/foundation/scheduler/store.dart';
 import 'package:venera_netmatic/network/cookie_jar.dart';
 import 'package:venera_netmatic/network/download.dart';
 import 'package:venera_netmatic/utils/ext.dart';
@@ -92,6 +94,11 @@ Future<File> exportAppData([
           FilePath.join(stagingDir.path, 'cookie.db'),
         );
       }
+      // 定时任务（含运行记录与排行榜监控的已见记录），恢复时由导入端决定是否覆盖。
+      _snapshotDatabase(
+        FilePath.join(dataPath, 'scheduler.db'),
+        FilePath.join(stagingDir.path, 'scheduler.db'),
+      );
 
       final zipFile = ZipFile.open(cacheFilePath);
       try {
@@ -99,6 +106,7 @@ Future<File> exportAppData([
           'history.db',
           'local_favorite.db',
           if (includeCookies) 'cookie.db',
+          'scheduler.db',
         ]) {
           final stagedDb = File(FilePath.join(stagingDir.path, dbName));
           if (stagedDb.existsSync()) {
@@ -147,6 +155,7 @@ Future<void> importAppData(File file, [bool checkVersion = false]) async {
     var localFavoriteFile = cacheDir.joinFile("local_favorite.db");
     var appdataFile = cacheDir.joinFile("appdata.json");
     var cookieFile = cacheDir.joinFile("cookie.db");
+    var schedulerFile = cacheDir.joinFile("scheduler.db");
 
     Map<String, dynamic>? parsedAppdata;
     if (appdataFile.existsSync()) {
@@ -164,7 +173,12 @@ Future<void> importAppData(File file, [bool checkVersion = false]) async {
       }
     }
 
-    for (final dbFile in [historyFile, localFavoriteFile, cookieFile]) {
+    for (final dbFile in [
+      historyFile,
+      localFavoriteFile,
+      cookieFile,
+      schedulerFile,
+    ]) {
       if (await dbFile.exists()) {
         _verifyDatabaseIntegrity(dbFile.path);
       }
@@ -257,6 +271,17 @@ Future<void> importAppData(File file, [bool checkVersion = false]) async {
 
     if (parsedAppdata != null) {
       appdata.syncData(parsedAppdata);
+    }
+
+    // 手动导入时用备份中的定时任务替换现有任务；WebDAV 同步（checkVersion）
+    // 只在本机还没有任务时恢复，避免多台设备互相覆盖各自的任务。
+    if (await schedulerFile.exists()) {
+      final tasks = SchedulerStore.readTasksFrom(schedulerFile.path);
+      SchedulerEngine().restoreTasks(
+        tasks,
+        databasePath: FilePath.join(App.dataPath, 'scheduler.db'),
+        onlyIfEmpty: checkVersion,
+      );
     }
 
     if (comicSourceDir.existsSync()) {

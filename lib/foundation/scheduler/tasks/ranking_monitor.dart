@@ -6,6 +6,7 @@ import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/foundation/scheduler/store.dart';
 import 'package:venera_netmatic/foundation/scheduler/task.dart';
 import 'package:venera_netmatic/foundation/scheduler/tasks/comic_download_planner.dart';
+import 'package:venera_netmatic/utils/translations.dart';
 
 /// Scans comic sources' ranking lists and reports comics that were not listed
 /// before.
@@ -143,8 +144,8 @@ class RankingMonitorRunner extends SchedulableRunner {
   Future<TaskRunOutcome> run(TaskRunContext context) async {
     final sources = _resolveSources(context);
     if (sources.isEmpty) {
-      return const TaskRunOutcome.skipped(
-        'No installed comic source exposes a ranking list',
+      return TaskRunOutcome.skipped(
+        'No installed comic source exposes a ranking list'.tl,
       );
     }
 
@@ -162,7 +163,7 @@ class RankingMonitorRunner extends SchedulableRunner {
       Log.error('Ranking', 'Comic source initialization failed: $e', s);
       return TaskRunOutcome(
         success: false,
-        error: 'Comic source initialization failed: $e',
+        error: 'Comic source initialization failed: @a'.tlParams({'a': e}),
         requestRetry: true,
       );
     }
@@ -208,12 +209,22 @@ class RankingMonitorRunner extends SchedulableRunner {
           logLabel: '${source.key}/$option',
           checkCancelled: context.throwIfCancelled,
           onPage: (page) => context.reportProgress(
-            message: '${source.name} / $option / page $page',
+            message: '@a / @b / page @c'.tlParams({
+              'a': source.name,
+              'b': option,
+              'c': page,
+            }),
           ),
         );
         if (scan.error != null) {
           failedOptions++;
-          context.log('${source.name} / $option failed: ${scan.error}');
+          context.log(
+            '@a / @b failed: @c'.tlParams({
+              'a': source.name,
+              'b': option,
+              'c': scan.error!,
+            }),
+          );
           continue;
         }
 
@@ -238,8 +249,12 @@ class RankingMonitorRunner extends SchedulableRunner {
           }
         }
         context.log(
-          '${source.name} / $option: ${scan.comics.length} listed, '
-          '${discovered.length} new so far',
+          '@a / @b: @c listed, @d new so far'.tlParams({
+            'a': source.name,
+            'b': option,
+            'c': scan.comics.length,
+            'd': discovered.length,
+          }),
         );
 
         if (throttleMs > 0) {
@@ -251,13 +266,16 @@ class RankingMonitorRunner extends SchedulableRunner {
 
       context.reportProgress(
         progress: (index + 1) / sources.length,
-        message: 'Scanned ${index + 1}/${sources.length} sources',
+        message: 'Scanned @a/@b sources'.tlParams({
+          'a': index + 1,
+          'b': sources.length,
+        }),
       );
     }
 
     if (optionsScanned > 0 && failedOptions == optionsScanned) {
       return TaskRunOutcome.failed(
-        'All $optionsScanned ranking request(s) failed',
+        'All @a ranking request(s) failed'.tlParams({'a': optionsScanned}),
         summary: {
           'sourcesScanned': sources.length,
           'optionsScanned': optionsScanned,
@@ -293,35 +311,38 @@ class RankingMonitorRunner extends SchedulableRunner {
     };
 
     final parts = <String>[
-      '$comicsSeen listed across $optionsScanned option(s)',
-      '${discovered.length} new',
+      '@a listed across @b option(s)'.tlParams({
+        'a': comicsSeen,
+        'b': optionsScanned,
+      }),
+      '@a new'.tlParams({'a': discovered.length}),
     ];
     if (followUp.processed > 0) {
-      parts.add('${followUp.processed} processed');
+      parts.add('@a processed'.tlParams({'a': followUp.processed}));
     }
     if (followUp.queued > 0) {
-      parts.add('${followUp.queued} queued');
+      parts.add('@a queued'.tlParams({'a': followUp.queued}));
     }
     if (followUp.upToDate > 0) {
-      parts.add('${followUp.upToDate} already complete');
+      parts.add('@a already complete'.tlParams({'a': followUp.upToDate}));
     }
     if (followUp.favorited > 0) {
-      parts.add('${followUp.favorited} favorited');
+      parts.add('@a favorited'.tlParams({'a': followUp.favorited}));
     }
     if (followUp.detailFailures > 0) {
-      parts.add('${followUp.detailFailures} unreadable');
+      parts.add('@a unreadable'.tlParams({'a': followUp.detailFailures}));
     }
     if (failedOptions > 0) {
-      parts.add('$failedOptions option(s) failed');
+      parts.add('@a option(s) failed'.tlParams({'a': failedOptions}));
     }
     if (leftForNextRun > 0) {
-      parts.add('$leftForNextRun left for the next run');
+      parts.add('@a left for the next run'.tlParams({'a': leftForNextRun}));
     }
 
     return TaskRunOutcome(
       success: failedOptions == 0 && followUp.detailFailures == 0,
       error: failedOptions > 0 || followUp.detailFailures > 0
-          ? 'Some ranking requests or comic details failed'
+          ? 'Some ranking requests or comic details failed'.tl
           : null,
       requestRetry: failedOptions > 0 || followUp.detailFailures > 0,
       message: parts.join(', '),
@@ -398,8 +419,8 @@ class RankingMonitorRunner extends SchedulableRunner {
     final selected = all.where((s) => wanted.contains(s.key)).toList();
     if (selected.isEmpty) {
       context.log(
-        'None of the configured sources expose a ranking list; '
-        'checked ${all.length} source(s)',
+        'None of the configured sources expose a ranking list; checked @a source(s)'
+            .tlParams({'a': all.length}),
       );
     }
     return selected;
@@ -425,8 +446,8 @@ class RankingMonitorRunner extends SchedulableRunner {
         !configured.any(ranking.options.containsKey);
     if (hasInvalidSelection) {
       context.log(
-        'None of the configured ranking options exist for $sourceKey; '
-        'falling back to "${ranking.options.keys.first}"',
+        'None of the configured ranking options exist for @a; falling back to "@b"'
+            .tlParams({'a': sourceKey, 'b': ranking.options.keys.first}),
       );
     }
     return options;
@@ -602,7 +623,7 @@ class RankingMonitorRunner extends SchedulableRunner {
 
       context.reportProgress(
         progress: processed / maxNew,
-        message: 'Processing ${item.comic.title}',
+        message: 'Processing @a'.tlParams({'a': item.comic.title}),
       );
 
       if (throttleMs > 0) {

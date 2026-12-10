@@ -7,6 +7,7 @@ import 'package:venera_netmatic/foundation/scheduler/schedule.dart';
 import 'package:venera_netmatic/foundation/scheduler/store.dart';
 import 'package:venera_netmatic/foundation/scheduler/task.dart';
 import 'package:venera_netmatic/foundation/scheduler/tasks/builtin.dart';
+import 'package:venera_netmatic/utils/translations.dart';
 
 /// The scheduler: decides which task is due, runs it, and records the outcome.
 ///
@@ -380,6 +381,50 @@ class SchedulerEngine with ChangeNotifier {
     _notify();
   }
 
+  /// Replaces every task with [tasks] when restoring a backup. Run history is
+  /// cleared, interrupted runs are marked cancelled and the next run of each
+  /// enabled task is recomputed from now.
+  ///
+  /// With [onlyIfEmpty], existing tasks are kept and nothing is replaced: used
+  /// by WebDAV sync, so devices sharing one backup do not overwrite each
+  /// other's tasks, while a new or reset device still gets them.
+  ///
+  /// Returns whether the tasks were replaced.
+  bool restoreTasks(
+    List<TaskDefinition> tasks, {
+    required String databasePath,
+    bool onlyIfEmpty = false,
+  }) {
+    if (!_store.isOpen) {
+      _store.open(databasePath);
+    }
+    if (onlyIfEmpty && _store.loadTasks().isNotEmpty) {
+      return false;
+    }
+    if (_isExecuting) {
+      requestCancel();
+    }
+    final now = DateTime.now();
+    final restored = <TaskDefinition>[];
+    for (final task in tasks) {
+      var t = task;
+      if (t.lastState == TaskRunState.running) {
+        t = t.copyWith(lastState: TaskRunState.cancelled);
+      }
+      t = t.enabled
+          ? t.copyWith(nextRunAt: t.computeNextRun(now))
+          : t.copyWith(clearNextRunAt: true);
+      restored.add(t);
+    }
+    restored.sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+    _store.replaceAll(restored);
+    _tasks = restored;
+    _logs.clear();
+    Log.info('Scheduler', 'Restored ${restored.length} task(s) from a backup');
+    _notify();
+    return true;
+  }
+
   void reorder(List<String> orderedIds) {
     final byId = {for (final task in _tasks) task.id: task};
     final reordered = <TaskDefinition>[];
@@ -572,7 +617,7 @@ class SchedulerEngine with ChangeNotifier {
         ),
         persist: true,
       );
-      _appendLog(task.id, 'Run started${manual ? ' (manual)' : ''}');
+      _appendLog(task.id, (manual ? 'Run started (manual)' : 'Run started').tl);
       Log.info('Scheduler', 'Running task "${task.name}"');
       try {
         _notify();
@@ -587,10 +632,10 @@ class SchedulerEngine with ChangeNotifier {
         if (settle != null) outcome = await settle(task, outcome);
       } on TaskCancelledException {
         cancelled = true;
-        outcome = const TaskRunOutcome(
+        outcome = TaskRunOutcome(
           success: false,
-          error: 'Cancelled',
-          message: 'Stopped by the user',
+          error: 'Cancelled'.tl,
+          message: 'Stopped by the user'.tl,
         );
       } catch (e, s) {
         Log.error('Scheduler', 'Task "${task.name}" threw: $e', s);
@@ -661,9 +706,9 @@ class SchedulerEngine with ChangeNotifier {
 
       _appendLog(
         task.id,
-        'Run finished: ${state.name}'
-        '${outcome.message == null ? '' : ' - ${outcome.message}'}'
-        '${outcome.error == null ? '' : ' - ${outcome.error}'}',
+        'Run finished: @a'.tlParams({'a': taskRunStateLabel(state)}) +
+            (outcome.message == null ? '' : ' - ${outcome.message}') +
+            (outcome.error == null ? '' : ' - ${outcome.error}'),
       );
       Log.info('Scheduler', 'Task "${task.name}" finished: ${state.name}');
     } catch (e, s) {
@@ -726,11 +771,12 @@ class SchedulerEngine with ChangeNotifier {
 
   void _replace(TaskDefinition task, {bool persist = false}) {
     final index = _tasks.indexWhere((t) => t.id == task.id);
-    if (index >= 0) {
-      _tasks[index] = task;
-    } else {
-      _tasks.add(task);
+    // A task deleted (or replaced by a restore) while it was running must not
+    // come back when the run finishes.
+    if (index < 0) {
+      return;
     }
+    _tasks[index] = task;
     if (persist) {
       _persist(task);
     }
