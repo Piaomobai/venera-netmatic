@@ -76,6 +76,12 @@ class TagFilterState {
     var expander = MultiTagSearchSettings.expander();
     var filterGroups = expander.expandAll(filters);
     filter = LocalTagFilter(filterGroups, expander.normalize);
+    var baseGroups = expander.expandAll(baseTerms.map(plainTagTerm));
+    var counter = PartialMatchCounter(
+      baseGroups: baseGroups,
+      filterGroups: filterGroups,
+      normalize: expander.normalize,
+    );
     _pagerKey = fullKey;
 
     Future<Res<List<Comic>>> raw(int page) async {
@@ -108,7 +114,10 @@ class TagFilterState {
       return res;
     }
 
-    var currentFetch = filteredFetchFromPages(cached, filter!);
+    var currentFetch = counter.wrap(
+      filteredFetchFromPages(cached, filter!),
+      baseFromList: true,
+    );
     FilteredFetch? plan;
 
     Future<FilteredFetch> makePlan() async {
@@ -142,7 +151,6 @@ class TagFilterState {
         start = positive[best - 1];
       }
       // 当前的标签或分类改为在本地校验。
-      var baseGroups = expander.expandAll(baseTerms.map(plainTagTerm));
       var fetcher = MultiTagSourceFetcher(
         adapter: adapter,
         groups: [
@@ -156,12 +164,12 @@ class TagFilterState {
       );
       _fetcher = fetcher;
       pager.startTerm = start.input;
-      return fetcher.call;
+      return counter.wrap(fetcher.call, baseFromList: false);
     }
 
     pager = FilteredPager(
       scanLimit: scanPages,
-      termCount: filter!.positiveCount,
+      termCount: counter.total,
       fetch: (page) async {
         plan ??= await makePlan();
         return plan!(page);

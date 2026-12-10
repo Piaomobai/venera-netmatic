@@ -374,6 +374,69 @@ FilteredFetch filteredFetchFromPages(
   };
 }
 
+/// tag 页、分类页、搜索结果页“部分符合 n/总数”的计数规则，GUI 与 Headless 共用。
+///
+/// 总数为当前 tag / 分类（[baseGroups]）与追加标签（[filterGroups]）的正向标签数
+/// 之和，n 为其中命中的数量。例如在“全彩”分类中筛选“连裤丝袜 处女”，只缺“处女”
+/// 的漫画记为 2/3。只命中当前 tag / 分类、没有命中任何追加标签的漫画不列入。
+///
+/// 起点为当前列表时，漫画来自当前 tag / 分类，视为已符合；改从追加标签搜索时
+/// 当前 tag / 分类在本地校验，按实际命中计算。两种起点因此得到相同的计数。
+class PartialMatchCounter {
+  PartialMatchCounter({
+    required this.baseGroups,
+    required this.filterGroups,
+    required this.normalize,
+  });
+
+  final List<MultiTagTermGroup> baseGroups;
+
+  final List<MultiTagTermGroup> filterGroups;
+
+  final String Function(String) normalize;
+
+  int get basePositiveCount => baseGroups.where((g) => !g.excluded).length;
+
+  /// “部分符合 n/总数”中的总数。
+  int get total =>
+      basePositiveCount + filterGroups.where((g) => !g.excluded).length;
+
+  /// 漫画命中的正向标签数；返回 0 表示不列入部分符合。
+  /// [baseFromList] 为 true 表示漫画来自当前 tag / 分类的列表。
+  int count(Comic comic, {required bool baseFromList}) {
+    var n = countMatchedGroups(comic, filterGroups, normalize);
+    if (n == 0) return 0;
+    return n +
+        (baseFromList
+            ? basePositiveCount
+            : countMatchedGroups(comic, baseGroups, normalize));
+  }
+
+  /// 按本规则重新计算 [fetch] 返回的部分符合漫画的命中数。
+  FilteredFetch wrap(FilteredFetch fetch, {required bool baseFromList}) {
+    return (page) async {
+      var res = await fetch(page);
+      if (res.error) return res;
+      var r = res.data;
+      return Res(
+        FilteredFetchResult(
+          items: r.items,
+          rawCount: r.rawCount,
+          hasMore: r.hasMore,
+          unverified: r.unverified,
+          untagged: r.untagged,
+          partial: [
+            for (var (c, _) in r.partial)
+              if (count(c, baseFromList: baseFromList) case var n when n > 0)
+                (c, n),
+          ],
+        ),
+        subData: res.subData,
+      );
+    };
+  }
+}
+
 /// 追加筛选标签时可能出现的冲突。
 enum TagFilterIssue {
   /// 与已有的筛选标签重复。

@@ -430,4 +430,78 @@ void main() {
       expect(s[1].issue, TagFilterIssue.duplicate);
     });
   });
+
+  group('PartialMatchCounter', () {
+    // 在“全彩”分类中追加筛选“连裤袜 长筒袜”。
+    PartialMatchCounter counter() {
+      var e = _expander();
+      return PartialMatchCounter(
+        baseGroups: e.expandAll(['全彩']),
+        filterGroups: e.expandAll(['連褲襪', '长筒袜']),
+        normalize: e.normalize,
+      );
+    }
+
+    test('counts the current category in the total', () {
+      expect(counter().total, 3);
+    });
+
+    test('starting from the current list counts the category as met', () async {
+      var c = counter();
+      var source = _FakeSource([
+        [
+          _comic('b', ['全彩', '连裤袜']),
+          _comic('x', ['全彩']),
+        ],
+      ]);
+      var filter = LocalTagFilter(c.filterGroups, c.normalize);
+      var pager = FilteredPager(
+        fetch: c.wrap(
+          filteredFetchFromPages(source.load, filter),
+          baseFromList: true,
+        ),
+        termCount: c.total,
+      );
+      await pager.loadPage(1);
+      var partial = pager.partialResults;
+      // 只缺“长筒袜”：2/3。只有分类本身的 x 不列入。
+      expect(partial.map((e) => e.$1.id), ['b']);
+      expect(partial.single.$2, 2);
+      expect(pager.termCount, 3);
+    });
+
+    test('starting from a filter tag checks the category locally', () async {
+      var c = counter();
+      // 改从追加标签搜索时，来源的计数包含分类，且可能列入只命中分类的漫画。
+      Future<Res<FilteredFetchResult>> searched(int page) async => Res(
+        FilteredFetchResult(
+          items: const [],
+          rawCount: 3,
+          hasMore: false,
+          partial: [
+            (_comic('b', ['全彩', '连裤袜']), 2),
+            (_comic('y', ['连裤袜']), 1),
+            (_comic('x', ['全彩']), 1),
+          ],
+        ),
+      );
+      var pager = FilteredPager(
+        fetch: c.wrap(searched, baseFromList: false),
+        termCount: c.total,
+      );
+      await pager.loadPage(1);
+      var partial = pager.partialResults;
+      expect(partial.map((e) => e.$1.id), ['b', 'y']);
+      expect(partial.map((e) => e.$2), [2, 1]);
+    });
+
+    test('the same comic gets the same count with either start', () {
+      var c = counter();
+      var comic = _comic('b', ['全彩', '連褲襪']);
+      expect(
+        c.count(comic, baseFromList: true),
+        c.count(comic, baseFromList: false),
+      );
+    });
+  });
 }

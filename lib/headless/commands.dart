@@ -395,16 +395,19 @@ class HeadlessCommands {
         ].join('\n'),
       );
 
+  /// 当前搜索词、标签或分类拆分后的标签，与 GUI 搜索结果页相同，去掉语言限定。
+  List<String> plainBaseTerms(List<String> baseTerms) => baseTerms
+      .expand(splitMultiTagInput)
+      .where((t) => !t.startsWith('language:'))
+      .toList();
+
   /// 筛选词与当前标签、分类的冲突检查，返回可用的词和被拒绝的词。
   (List<String>, List<Map<String, dynamic>>) checkFilterTerms(
     List<String> baseTerms,
     MultiTagQueryExpander expander,
   ) {
     final checks = checkTagFilterTerms(
-      baseTerms: baseTerms
-          .expand(splitMultiTagInput)
-          .where((t) => !t.startsWith('language:'))
-          .toList(),
+      baseTerms: plainBaseTerms(baseTerms),
       existing: const [],
       input: request.strings('filter')!.expand(splitMultiTagInput).toList(),
       expander: expander,
@@ -436,6 +439,14 @@ class HeadlessCommands {
     final (accepted, rejected) = checkFilterTerms(baseTerms, expander);
     final filterGroups = expander.expandAll(accepted);
     final filter = LocalTagFilter(filterGroups, expander.normalize);
+    final baseGroups = expander.expandAll(
+      plainBaseTerms(baseTerms).map(plainTagTerm),
+    );
+    final counter = PartialMatchCounter(
+      baseGroups: baseGroups,
+      filterGroups: filterGroups,
+      normalize: expander.normalize,
+    );
     final scanPages = request.integer('scan-pages', 1, min: 1, max: 100);
     final limit = request.integer('limit', 50, min: 1, max: 1000);
     final strategy = request.options['start'] ?? 'current';
@@ -470,7 +481,10 @@ class HeadlessCommands {
       return res;
     }
 
-    FilteredFetch fetch = filteredFetchFromPages(cached, filter);
+    FilteredFetch fetch = counter.wrap(
+      filteredFetchFromPages(cached, filter),
+      baseFromList: true,
+    );
     MultiTagSourceFetcher? fetcher;
     String? startTag;
     final positive = filterGroups.where((g) => !g.excluded).toList();
@@ -506,7 +520,6 @@ class HeadlessCommands {
         if (best != null && best != 0) start = positive[best - 1];
       }
       if (start != null) {
-        final baseGroups = expander.expandAll(baseTerms.map(plainTagTerm));
         final chosen = start;
         fetcher = MultiTagSourceFetcher(
           adapter: adapter,
@@ -521,7 +534,7 @@ class HeadlessCommands {
                   .toInt()
                   .clamp(1, 8),
         );
-        fetch = fetcher.call;
+        fetch = counter.wrap(fetcher.call, baseFromList: false);
         startTag = chosen.input;
       }
     }
@@ -604,6 +617,7 @@ class HeadlessCommands {
         'matched': items.length,
         'unverified': unverified,
         'untagged': untagged,
+        'tagCount': counter.total,
         'partial': [
           for (final (comic, n) in partial)
             {...listComicJson(comic), 'matchedTags': n},
@@ -629,9 +643,14 @@ class HeadlessCommands {
     }
     final expander = appExpander();
     final (accepted, rejected) = checkFilterTerms(baseTerms, expander);
-    final filter = LocalTagFilter(
-      expander.expandAll(accepted),
-      expander.normalize,
+    final filterGroups = expander.expandAll(accepted);
+    final filter = LocalTagFilter(filterGroups, expander.normalize);
+    final counter = PartialMatchCounter(
+      baseGroups: expander.expandAll(
+        plainBaseTerms(baseTerms).map(plainTagTerm),
+      ),
+      filterGroups: filterGroups,
+      normalize: expander.normalize,
     );
     final result = filter.apply(items, hasMore: true);
     return {
@@ -643,9 +662,12 @@ class HeadlessCommands {
         'matched': result.items.length,
         'unverified': result.unverified,
         'untagged': result.untagged,
+        'tagCount': counter.total,
         'partial': [
-          for (final (comic, n) in result.partial)
-            {...listComicJson(comic), 'matchedTags': n},
+          for (final (comic, _) in result.partial)
+            if (counter.count(comic, baseFromList: true) case final n
+                when n > 0)
+              {...listComicJson(comic), 'matchedTags': n},
         ],
       },
     };

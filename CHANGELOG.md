@@ -5,6 +5,8 @@
 - Headless：已完成的查询结果默认不再复用，重复提交相同查询总是取得最新数据；仍在排队或执行的相同查询继续共用同一请求。需要短时复用时在 worker 设置 `VENERA_RESULT_CACHE_SECONDS`（0–600 秒，默认 0），见 [AI 接入 Headless](doc/headless_ai.md#并发合并与结果保留)。
 - Headless：修复 worker 第二次重启后，已完成查询请求的 `exitCode` 变为空的问题。
 - Docker：worker 镜像补上网关依赖的 `ai_filter.py`、`mcp_tools.py`，修复容器内服务自测无法启动网关；Headless Docker 工作流加入 AI 网关测试。
+- 修复标签页、分类页和搜索结果页筛选的“部分符合”计数：起点为“自动”或“按输入顺序”时，命中数包含当前分类，总数却只算追加的标签，导致在“全彩”中筛选“连裤丝袜 处女”时只缺“处女”的漫画显示为“部分符合 2/2”。现在总数一律包括当前的标签或分类，显示为 2/3，两种起点对同一本漫画的数字相同；只符合当前标签或分类的漫画不再列入。所有平台的图形界面均适用。
+- Headless：`search`、`categories get`、`tags search` 的 `--filter` 结果新增 `filter.tagCount`（部分符合的总数），`filter.partial` 的 `matchedTags` 与图形界面采用相同计算方式，不再因 `--start` 不同而不同；当前搜索词按与图形界面相同的方式拆分为多个标签。CLI、HTTP API、MCP 与 Docker 行为一致。
 
 ## 2.7.0+20 — 2026-12-10
 

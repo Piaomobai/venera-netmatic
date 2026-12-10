@@ -195,6 +195,8 @@ void main() {
     expect(filter['rawCount'], 3);
     expect(filter['matched'], 2);
     expect(filter['unverified'], 1);
+    // 部分符合的总数：当前搜索词“全彩”加上追加的“連褲襪”，排除词不计。
+    expect(filter['tagCount'], 2);
   });
 
   test('multi-search and --filter omit descriptions by default', () async {
