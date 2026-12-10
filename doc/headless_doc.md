@@ -125,7 +125,7 @@ HTTP 命令异步返回 request ID，使用该 ID 查询结果或取消。已接
 | `categories get <sourceKey> <category>` | 分类漫画；`--param VALUE --options '["value"]' --page N`；`--filter '["标签"]'` 在本页结果中追加标签筛选，见 [筛选单页结果](multi_tag_search.md#筛选单页结果--filter)；`--with-description` 返回简介 |
 | `tags resolve <sourceKey> <namespace> <tag>` | 将详情标签解析为源定义的搜索/分类目标；不启动 GUI |
 | `tags search <sourceKey> <namespace> <tag>` | 按 App 点击标签的源规则直接查询漫画；支持 `--page/--cursor/--options`，以及 `--filter '["标签"]'` 追加标签筛选；`--with-description` 返回简介 |
-| `comic get <sourceKey> <comicId>` | 漫画详情 |
+| `comic get <sourceKey> <comicId>` | 漫画详情；默认不含简介，`--with-description` 返回简介 |
 | `comic chapters <sourceKey> <comicId>` | 章节目录 |
 | `library list` | 本地书库 |
 | `favorites list` | 收藏夹列表；传入 `--folder NAME` 查询夹内漫画 |
@@ -166,18 +166,21 @@ AI 可通过 `POST /v1/commands` 提交 `{"args":["tags","search","picacg","Tags
 
 源初始化钩子会在实际调用前等待。需要网页登录或对话框交互的源无法保证全自动；请在 GUI 中完成交互后重试。CLI 不提供任意 JavaScript 或 shell 执行入口。
 
-### 列表结果默认不含简介
+### 搜索和详情结果默认不含简介
 
-`search`、`multi-search`、`ranking get`、`categories get` 和 `tags search` 返回的漫画列表（包括 `items`、`--filter` 的 `filter.partial` 和 `multi-search --partial` 的 `partial`）默认不含 `description` 字段，以减少输出体积和 AI 读取的 token。每本漫画保留 `title`、`subTitle`、`id`、`sourceKey`、`cover`、`tags`、`maxPage`、`language` 和 `favoriteId`。
+`search`、`multi-search`、`ranking get`、`categories get` 和 `tags search` 返回的漫画列表（包括 `items`、`--filter` 的 `filter.partial` 和 `multi-search --partial` 的 `partial`），以及 `comic get` 返回的漫画详情，默认不含 `description` 字段，以减少输出体积和 AI 读取的 token。列表中每本漫画保留 `title`、`subTitle`、`id`、`sourceKey`、`cover`、`tags`、`maxPage`、`language` 和 `favoriteId`；详情的其他字段（标签、章节、上传者、点赞数等）不变。
+
+搜索和详情都不返回评论内容。详情只有评论数 `commentsCount`，没有评论文本，Headless 也不提供读取评论的命令。
 
 需要简介时，在上述命令后加 `--with-description`：
 
 ```bash
 ./venera_netmatic --headless --json search mysource '漫画名称' --with-description
 ./venera_netmatic --headless --json multi-search 全彩 连裤袜 --with-description
+./venera_netmatic --headless --json comic get mysource comic-id --with-description
 ```
 
-HTTP 网关写法相同，例如 `{"args":["search","picacg","关键词","--with-description"]}`。`comic get` 返回漫画详情，始终包含简介，不需要也不接受此选项。本地书库、收藏和历史列表不受影响。标签筛选仍按原规则进行：漫画没有标签时会比对简介，只是简介不出现在输出中。
+HTTP 网关写法相同，例如 `{"args":["search","picacg","关键词","--with-description"]}`。本地书库、收藏和历史列表不受影响。标签筛选仍按原规则进行：漫画没有标签时会比对简介，只是简介不出现在输出中。
 
 ## 下载队列
 

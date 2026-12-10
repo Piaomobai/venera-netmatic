@@ -203,6 +203,10 @@ def main():
                        '--with-description')['data']['items'][0]['description'] == 'fixture'
             assert run(first, 'comic', 'chapters', 'fixture', 'book')['data']['chapters'] == {'one': 'One'}
             assert run(first, 'comic', 'get', 'fixture', 'missing', code=1)['code'] == 'source_error'
+            detail = run(first, 'comic', 'get', 'fixture', 'book')['data']
+            assert 'description' not in detail and 'comments' not in detail
+            assert run(first, 'comic', 'get', 'fixture', 'book',
+                       '--with-description')['data']['description'] == 'local fixture'
             passed.append('JSON protocol, source initialization, search, details and errors')
             listing = run(first, 'nas', 'list')
             assert 'fixture-password' not in json.dumps(listing)

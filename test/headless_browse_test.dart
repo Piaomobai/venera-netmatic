@@ -20,6 +20,8 @@ class BrowseSource implements ComicSource {
   HandleClickTagEvent? handleClickTagEvent;
   @override
   SearchPageData? searchPageData;
+  @override
+  LoadComicFunc? loadComicInfo;
   Completer<void>? ready;
   @override
   Future<void> ensureInitialized() async {
@@ -293,7 +295,7 @@ void main() {
   );
 
   test(
-    'list results omit descriptions unless --with-description is passed',
+    'list and detail results omit descriptions unless --with-description is passed',
     () async {
       source.searchPageData = SearchPageData(
         null,
@@ -327,6 +329,37 @@ void main() {
       ]);
       expect(
         (((full.data as Map)['items'] as List).single as Map)['description'],
+        'A long blurb',
+      );
+      source.loadComicInfo = (id) async => Res(
+        ComicDetails.fromJson({
+          'title': 'Book',
+          'cover': '',
+          'description': 'A long blurb',
+          'tags': {
+            'Tags': ['Adventure'],
+          },
+          'sourceKey': source.key,
+          'comicId': id,
+          'commentCount': 3,
+          'comments': [],
+        }),
+      );
+      final detail = await run(['comic', 'get', source.key, 'book']);
+      expect(detail.exitCode, 0, reason: detail.message);
+      final detailData = detail.data as Map;
+      expect(detailData['comicId'], 'book');
+      expect(detailData.containsKey('description'), isFalse);
+      expect(detailData.containsKey('comments'), isFalse);
+      expect(
+        ((await run([
+                  'comic',
+                  'get',
+                  source.key,
+                  'book',
+                  '--with-description',
+                ])).data
+                as Map)['description'],
         'A long blurb',
       );
       expect(

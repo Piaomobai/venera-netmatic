@@ -284,7 +284,7 @@ class HeadlessCommands {
 
   /// 搜索、标签、分类、排行和多标签搜索的列表结果默认不返回简介
   /// （`description`），减少输出体积；传入 `--with-description` 时保留。
-  /// 漫画详情（`comic get`）始终返回简介。
+  /// 漫画详情（`comic get`）使用相同规则。
   Map<String, dynamic> listComicJson(Comic comic) {
     final json = comic.toJson();
     if (!request.options.containsKey('with-description')) {
@@ -904,7 +904,11 @@ class HeadlessCommands {
       case 'multi-search':
         return multiSearch();
       case 'comic get':
-        return CliResult((await details(args[0], args[1])).toJson());
+        final detail = (await details(args[0], args[1])).toJson();
+        if (!request.options.containsKey('with-description')) {
+          detail.remove('description');
+        }
+        return CliResult(detail);
       case 'comic chapters':
         final comic = await details(args[0], args[1]);
         return CliResult({

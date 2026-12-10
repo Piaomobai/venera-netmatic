@@ -114,7 +114,7 @@ class CliRequest {
       3,
       {'page', 'cursor', 'options', 'filter', 'with-description'},
     ),
-    'comic get': (2, 2, {}),
+    'comic get': (2, 2, {'with-description'}),
     'comic chapters': (2, 2, {}),
     'library list': (0, 0, {'query', 'offset', 'limit'}),
     'favorites list': (0, 0, {'folder', 'query', 'offset', 'limit'}),

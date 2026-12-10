@@ -2,7 +2,7 @@
 
 ## 未发布
 
-- Headless：`search`、`multi-search`、`ranking get`、`categories get`、`tags search` 的漫画列表默认不再返回简介 `description`，减少输出体积与 AI 读取的 token；需要时加 `--with-description`。`comic get` 详情仍返回简介。CLI、HTTP API 与 Docker 行为一致。
+- Headless：`search`、`multi-search`、`ranking get`、`categories get`、`tags search` 的漫画列表以及 `comic get` 的漫画详情默认不再返回简介 `description`，减少输出体积与 AI 读取的 token；需要时加 `--with-description`。搜索和详情均不返回评论内容（详情只有评论数）。CLI、HTTP API 与 Docker 行为一致。
 
 ## 2.6.0+19 — 2026-12-09
 
