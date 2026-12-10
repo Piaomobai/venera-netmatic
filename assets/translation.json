@@ -906,7 +906,9 @@
     "This entry is a folder. Open one of the items in it.": "这是一个文件夹，请打开其中的条目。",
     "@n books": "@n 本",
     "Another device took over the NAS write lock after this device updated the library index. The comics are in the index, but the app data backup may overlap the other device. Upload again if you need a current app data backup.": "本设备更新书库索引后，另一台设备接管了 NAS 写入锁。漫画已在索引中，但应用数据备份可能与另一台设备的写入重叠。如需最新的应用数据备份，请重新上传。",
-    "Folder name cannot contain double quotes": "文件夹名称不能包含双引号"
+    "Folder name cannot contain double quotes": "文件夹名称不能包含双引号",
+    "Local favorites folder": "本地收藏夹",
+    "Whole local library": "整个本地书库"
   },
   "zh_TW": {
     "Home": "首頁",
@@ -1815,6 +1817,8 @@
     "This entry is a folder. Open one of the items in it.": "這是一個資料夾，請開啟其中的項目。",
     "@n books": "@n 本",
     "Another device took over the NAS write lock after this device updated the library index. The comics are in the index, but the app data backup may overlap the other device. Upload again if you need a current app data backup.": "本裝置更新書庫索引後，另一台裝置接管了 NAS 寫入鎖。漫畫已在索引中，但應用程式資料備份可能與另一台裝置的寫入重疊。如需最新的應用程式資料備份，請重新上傳。",
-    "Folder name cannot contain double quotes": "資料夾名稱不能包含雙引號"
+    "Folder name cannot contain double quotes": "資料夾名稱不能包含雙引號",
+    "Local favorites folder": "本機收藏資料夾",
+    "Whole local library": "整個本機書庫"
   }
 }
