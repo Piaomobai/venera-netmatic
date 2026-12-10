@@ -135,7 +135,10 @@ class ServiceRequest {
       ...summary(),
       'state': state,
       if (keep) 'result': result!.toJson(),
-      if (result != null) 'exitCode': result!.exitCode,
+      if (result != null)
+        'exitCode': result!.exitCode
+      else if (exitCodeWithoutResult != null)
+        'exitCode': exitCodeWithoutResult,
       if (idempotencyKey != null) 'idempotencyKey': idempotencyKey,
       'args': request.toArguments(),
     };

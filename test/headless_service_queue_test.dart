@@ -892,6 +892,32 @@ void main() {
     },
   );
 
+  test('expired query results keep their exit code across restarts', () async {
+    final queue = ServiceQueue(
+      directory: directory.path,
+      execute: (_, _, _) async => const CliResult({'total': 0}),
+    );
+    queue.start();
+    final request = await queue.submit(['library', 'list']);
+    await waitDone(request);
+    await queue.shutdown();
+    for (var restart = 0; restart < 3; restart++) {
+      final restored = ServiceQueue(
+        directory: directory.path,
+        execute: (_, _, _) async => const CliResult(null),
+      );
+      await restored.load();
+      final item = restored.records[request.id]!.publicJson();
+      expect(item['state'], 'completed', reason: 'restart $restart');
+      expect(item['resultExpired'], isTrue, reason: 'restart $restart');
+      expect(item['exitCode'], 0, reason: 'restart $restart');
+      // A later journal write must keep the exit code for the next restart.
+      restored.start();
+      await waitDone(await restored.submit(['jobs', 'list']));
+      await restored.shutdown();
+    }
+  });
+
   test('long scans leave query slots for ordinary searches', () async {
     final release = Completer<void>();
     final started = <String>[];
