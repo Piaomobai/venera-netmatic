@@ -116,15 +116,15 @@ HTTP 命令异步返回 request ID，使用该 ID 查询结果或取消。已接
 | `sources logout <sourceKey>` | 清理源会话，保留设置，支持重复退出 |
 | `sources verify <sourceKey>` | 远端校验当前会话，不自动重登 |
 | `sources reauth <sourceKey>` | 使用已保存密码重新认证 |
-| `search <sourceKey> <query>` | 单源搜索；`--page N` 或 `--cursor VALUE`；`--options '["value"]'`；`--filter '["标签"]'` 在本页结果中追加标签筛选 |
-| `multi-search <tag> [tag...]` | 多标签模糊搜索：本地扩展繁简、同义词和标签对照后跨源搜索并校验所有标签；`--sources/--max-queries/--pages/--no-fuzzy/--synonyms/--start auto\|input/--partial/--request-interval MS/--offset/--limit`，详见 [多标签模糊搜索](multi_tag_search.md#headless-用法) |
+| `search <sourceKey> <query>` | 单源搜索；`--page N` 或 `--cursor VALUE`；`--options '["value"]'`；`--filter '["标签"]'` 在本页结果中追加标签筛选；`--with-description` 返回简介 |
+| `multi-search <tag> [tag...]` | 多标签模糊搜索：本地扩展繁简、同义词和标签对照后跨源搜索并校验所有标签；`--sources/--max-queries/--pages/--no-fuzzy/--synonyms/--start auto\|input/--partial/--request-interval MS/--offset/--limit/--with-description`，详见 [多标签模糊搜索](multi_tag_search.md#headless-用法) |
 | `ranking options <sourceKey>` | 源支持的排行周期及分页方式 |
-| `ranking get <sourceKey> <option>` | 读取排行；`--page N` 或 `--cursor VALUE` |
+| `ranking get <sourceKey> <option>` | 读取排行；`--page N` 或 `--cursor VALUE`；`--with-description` 返回简介 |
 | `categories list <sourceKey>` | 完整分类/标签目录及查询目标，支持 `--query/--offset/--limit`；随机展示分组也返回完整目录 |
 | `categories options <sourceKey> <category>` | 分类筛选值及默认值，可传 `--param`；等待源动态选项加载 |
-| `categories get <sourceKey> <category>` | 分类漫画；`--param VALUE --options '["value"]' --page N`；`--filter '["标签"]'` 在本页结果中追加标签筛选，见 [筛选单页结果](multi_tag_search.md#筛选单页结果--filter) |
+| `categories get <sourceKey> <category>` | 分类漫画；`--param VALUE --options '["value"]' --page N`；`--filter '["标签"]'` 在本页结果中追加标签筛选，见 [筛选单页结果](multi_tag_search.md#筛选单页结果--filter)；`--with-description` 返回简介 |
 | `tags resolve <sourceKey> <namespace> <tag>` | 将详情标签解析为源定义的搜索/分类目标；不启动 GUI |
-| `tags search <sourceKey> <namespace> <tag>` | 按 App 点击标签的源规则直接查询漫画；支持 `--page/--cursor/--options`，以及 `--filter '["标签"]'` 追加标签筛选 |
+| `tags search <sourceKey> <namespace> <tag>` | 按 App 点击标签的源规则直接查询漫画；支持 `--page/--cursor/--options`，以及 `--filter '["标签"]'` 追加标签筛选；`--with-description` 返回简介 |
 | `comic get <sourceKey> <comicId>` | 漫画详情 |
 | `comic chapters <sourceKey> <comicId>` | 章节目录 |
 | `library list` | 本地书库 |
@@ -165,6 +165,19 @@ HTTP 命令异步返回 request ID，使用该 ID 查询结果或取消。已接
 AI 可通过 `POST /v1/commands` 提交 `{"args":["tags","search","picacg","Tags","冒险","--page","1"]}`，再按 request ID 读取结果。它与普通搜索使用相同的交互队列、执行超时和取消控制。网关的标签显示过滤继续应用于返回作品的 `tags` 字段。
 
 源初始化钩子会在实际调用前等待。需要网页登录或对话框交互的源无法保证全自动；请在 GUI 中完成交互后重试。CLI 不提供任意 JavaScript 或 shell 执行入口。
+
+### 列表结果默认不含简介
+
+`search`、`multi-search`、`ranking get`、`categories get` 和 `tags search` 返回的漫画列表（包括 `items`、`--filter` 的 `filter.partial` 和 `multi-search --partial` 的 `partial`）默认不含 `description` 字段，以减少输出体积和 AI 读取的 token。每本漫画保留 `title`、`subTitle`、`id`、`sourceKey`、`cover`、`tags`、`maxPage`、`language` 和 `favoriteId`。
+
+需要简介时，在上述命令后加 `--with-description`：
+
+```bash
+./venera_netmatic --headless --json search mysource '漫画名称' --with-description
+./venera_netmatic --headless --json multi-search 全彩 连裤袜 --with-description
+```
+
+HTTP 网关写法相同，例如 `{"args":["search","picacg","关键词","--with-description"]}`。`comic get` 返回漫画详情，始终包含简介，不需要也不接受此选项。本地书库、收藏和历史列表不受影响。标签筛选仍按原规则进行：漫画没有标签时会比对简介，只是简介不出现在输出中。
 
 ## 下载队列
 

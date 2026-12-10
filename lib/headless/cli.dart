@@ -61,6 +61,7 @@ class CliRequest {
     'replace',
     'no-fuzzy',
     'partial',
+    'with-description',
   };
   // command -> (minimum positional arguments, maximum, accepted options).
   static const specs = <String, (int, int, Set<String>)>{
@@ -76,7 +77,11 @@ class CliRequest {
     'sources logout': (1, 1, {}),
     'sources verify': (1, 1, {}),
     'sources reauth': (1, 1, {}),
-    'search': (2, 2, {'page', 'cursor', 'options', 'filter'}),
+    'search': (
+      2,
+      2,
+      {'page', 'cursor', 'options', 'filter', 'with-description'},
+    ),
     'multi-search': (
       1,
       32,
@@ -91,15 +96,24 @@ class CliRequest {
         'start',
         'partial',
         'request-interval',
+        'with-description',
       },
     ),
     'ranking options': (1, 1, {}),
-    'ranking get': (2, 2, {'page', 'cursor'}),
+    'ranking get': (2, 2, {'page', 'cursor', 'with-description'}),
     'categories list': (1, 1, {'query', 'offset', 'limit'}),
     'categories options': (2, 2, {'param'}),
-    'categories get': (2, 2, {'param', 'options', 'page', 'filter'}),
+    'categories get': (
+      2,
+      2,
+      {'param', 'options', 'page', 'filter', 'with-description'},
+    ),
     'tags resolve': (3, 3, {}),
-    'tags search': (3, 3, {'page', 'cursor', 'options', 'filter'}),
+    'tags search': (
+      3,
+      3,
+      {'page', 'cursor', 'options', 'filter', 'with-description'},
+    ),
     'comic get': (2, 2, {}),
     'comic chapters': (2, 2, {}),
     'library list': (0, 0, {'query', 'offset', 'limit'}),

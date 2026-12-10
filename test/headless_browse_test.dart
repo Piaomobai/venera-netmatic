@@ -293,6 +293,56 @@ void main() {
   );
 
   test(
+    'list results omit descriptions unless --with-description is passed',
+    () async {
+      source.searchPageData = SearchPageData(
+        null,
+        (query, page, options) async => Res([
+          Comic(
+            'Book',
+            '',
+            'book',
+            null,
+            ['Adventure'],
+            'A long blurb',
+            source.key,
+            null,
+            null,
+          ),
+        ], subData: 1),
+        null,
+      );
+      final plain = await run(['search', source.key, 'query']);
+      expect(plain.exitCode, 0);
+      final item = ((plain.data as Map)['items'] as List).single as Map;
+      expect(item['id'], 'book');
+      expect(item['tags'], ['Adventure']);
+      expect(item.containsKey('description'), isFalse);
+
+      final full = await run([
+        'search',
+        source.key,
+        'query',
+        '--with-description',
+      ]);
+      expect(
+        (((full.data as Map)['items'] as List).single as Map)['description'],
+        'A long blurb',
+      );
+      expect(
+        (await run([
+          'comic',
+          'chapters',
+          source.key,
+          'book',
+          '--with-description',
+        ])).exitCode,
+        2,
+      );
+    },
+  );
+
+  test(
     'tag search follows search targets with literal text and target sorting',
     () async {
       const literal = '--冒险:"quoted"';

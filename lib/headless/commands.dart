@@ -282,12 +282,23 @@ class HeadlessCommands {
     });
   }
 
+  /// 搜索、标签、分类、排行和多标签搜索的列表结果默认不返回简介
+  /// （`description`），减少输出体积；传入 `--with-description` 时保留。
+  /// 漫画详情（`comic get`）始终返回简介。
+  Map<String, dynamic> listComicJson(Comic comic) {
+    final json = comic.toJson();
+    if (!request.options.containsKey('with-description')) {
+      json.remove('description');
+    }
+    return json;
+  }
+
   /// `--filter`：按追加的标签在本地筛选这一页结果，与 GUI 的“筛选标签”一致。
   /// 只筛选当前这一页，需要更多结果时由调用方继续翻页。
   Map<String, dynamic> filterItems(List<Comic> items, List<String> baseTerms) {
     final terms = request.strings('filter');
     if (terms == null) {
-      return {'items': items.map((e) => e.toJson()).toList()};
+      return {'items': items.map(listComicJson).toList()};
     }
     final expander = MultiTagQueryExpander.forApp(
       enableFuzzy: appdata.settings['multiTagSearchFuzzy'] != false,
@@ -310,7 +321,7 @@ class HeadlessCommands {
     );
     final result = filter.apply(items, hasMore: true);
     return {
-      'items': result.items.map((e) => e.toJson()).toList(),
+      'items': result.items.map(listComicJson).toList(),
       'filter': {
         'terms': accepted,
         'rejected': [
@@ -328,7 +339,7 @@ class HeadlessCommands {
         'untagged': result.untagged,
         'partial': [
           for (final (comic, n) in result.partial)
-            {...comic.toJson(), 'matchedTags': n},
+            {...listComicJson(comic), 'matchedTags': n},
         ],
       },
     };
@@ -615,13 +626,17 @@ class HeadlessCommands {
       'limit': limit,
       'items': [
         for (final r in results.skip(offset).take(limit))
-          {...r.comic.toJson(), 'hits': r.hits, 'fromCombined': r.fromCombined},
+          {
+            ...listComicJson(r.comic),
+            'hits': r.hits,
+            'fromCombined': r.fromCombined,
+          },
       ],
       'nextOffset': offset + limit < results.length ? offset + limit : null,
       if (request.options.containsKey('partial'))
         'partial': [
           for (final (comic, n) in partial.take(limit))
-            {...comic.toJson(), 'matchedTags': n},
+            {...listComicJson(comic), 'matchedTags': n},
         ],
     });
   }
@@ -779,7 +794,7 @@ class HeadlessCommands {
         return CliResult({
           'sourceKey': s.key,
           'option': args[1],
-          'items': checked(result).map((comic) => comic.toJson()).toList(),
+          'items': checked(result).map(listComicJson).toList(),
           'pagination': useCursor ? 'cursor' : 'page',
           if (useCursor) 'nextCursor': result.subData,
           if (!useCursor) ...{

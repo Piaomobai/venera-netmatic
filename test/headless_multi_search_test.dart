@@ -196,6 +196,48 @@ void main() {
     expect(filter['unverified'], 1);
   });
 
+  test('multi-search and --filter omit descriptions by default', () async {
+    bool hasDescription(Object? item) =>
+        (item as Map).containsKey('description');
+    final multi = await run([
+      'multi-search',
+      '連褲襪',
+      '--sources',
+      '["multi-a"]',
+      '--partial',
+    ]);
+    expect(multi.status, 'success', reason: multi.message);
+    final data = multi.data as Map<String, dynamic>;
+    expect((data['items'] as List).any(hasDescription), isFalse);
+    expect((data['partial'] as List).any(hasDescription), isFalse);
+
+    final filtered = await run([
+      'search',
+      'multi-a',
+      '全彩',
+      '--filter',
+      '["連褲襪"]',
+    ]);
+    final filter = filtered.data as Map<String, dynamic>;
+    expect((filter['items'] as List).any(hasDescription), isFalse);
+    expect(
+      ((filter['filter'] as Map)['partial'] as List).any(hasDescription),
+      isFalse,
+    );
+
+    final full = await run([
+      'multi-search',
+      '連褲襪',
+      '--sources',
+      '["multi-a"]',
+      '--with-description',
+    ]);
+    expect(
+      ((full.data as Map)['items'] as List).every(hasDescription),
+      isTrue,
+    );
+  });
+
   test('search without --filter is unchanged', () async {
     final result = await run(['search', 'multi-a', '全彩']);
     final data = result.data as Map<String, dynamic>;

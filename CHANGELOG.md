@@ -1,5 +1,9 @@
 # 更新记录
 
+## 未发布
+
+- Headless：`search`、`multi-search`、`ranking get`、`categories get`、`tags search` 的漫画列表默认不再返回简介 `description`，减少输出体积与 AI 读取的 token；需要时加 `--with-description`。`comic get` 详情仍返回简介。CLI、HTTP API 与 Docker 行为一致。
+
 ## 2.6.0+19 — 2026-12-09
 
 - 多标签搜索与标签页、分类页筛选新增“从哪里开始”：自动（先估算各标签的结果量，从最少见的标签开始在线搜索，其余在本地筛选）、按输入顺序、目前页面（沿用当前列表与排序）。例如在“全彩”分类中筛选“连裤丝袜 处女”，会改从“处女”搜起，不必翻遍“全彩”。

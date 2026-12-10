@@ -196,7 +196,11 @@ def main():
             assert run(first, 'library', 'list', '--queue-timeout', '1', code=2)['code'] == 'invalid_arguments'
             sources = run(first, 'sources', 'list')['data']
             assert sources['sources'], sources
-            assert run(first, 'search', 'fixture', '中文', '--page', '2')['data']['maxPage'] == 3
+            searched = run(first, 'search', 'fixture', '中文', '--page', '2')['data']
+            assert searched['maxPage'] == 3
+            assert 'description' not in searched['items'][0]
+            assert run(first, 'search', 'fixture', '中文', '--page', '2',
+                       '--with-description')['data']['items'][0]['description'] == 'fixture'
             assert run(first, 'comic', 'chapters', 'fixture', 'book')['data']['chapters'] == {'one': 'One'}
             assert run(first, 'comic', 'get', 'fixture', 'missing', code=1)['code'] == 'source_error'
             passed.append('JSON protocol, source initialization, search, details and errors')

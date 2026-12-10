@@ -191,6 +191,7 @@
 | `--partial` | 额外返回部分符合的漫画（`partial`，按命中数排序，数量受 `--limit` 限制） | 不返回 |
 | `--request-interval MS` | 同一漫画源两次请求的最小间隔（毫秒，0–10000），失败时同样自动退避重试 | App 设置值，默认 300 |
 | `--offset N` / `--limit N` | 结果分页，limit 最大 1000 | 0 / 50 |
+| `--with-description` | 在 `items` 和 `partial` 中返回简介 `description` | 不返回 |
 | `--timeout SECONDS` | 整次搜索的执行时限；单个源请求另有 60 秒上限 | 300 |
 
 返回的 `data` 字段：
@@ -201,7 +202,7 @@
 | `options` | 实际使用的漫画源、查询数、页数、模糊匹配开关和起点策略 `start` |
 | `sources` | 各源状态：`state`（`done`/`error`）、请求数、原始结果数、匹配数、`unverifiedSkipped`、`errors`；自动模式下还有实际起点 `startTag` |
 | `total`、`offset`、`limit`、`nextOffset` | 合并后结果总数及分页信息 |
-| `items` | 漫画列表，字段与 `search` 相同，另含 `hits`（命中查询数）和 `fromCombined`（是否来自组合查询） |
+| `items` | 漫画列表，字段与 `search` 相同（默认不含简介，见 [列表结果默认不含简介](headless_doc.md#列表结果默认不含简介)），另含 `hits`（命中查询数）和 `fromCombined`（是否来自组合查询） |
 | `partial` | 仅在传入 `--partial` 时返回：部分符合的漫画，另含 `matchedTags`（命中的正向标签数） |
 
 部分源失败时命令仍返回 `success`，失败原因列在对应源的 `errors` 中；所有源都失败且没有结果时，按单源搜索的规则返回错误码（例如 `authentication_required`、`source_error`）。
