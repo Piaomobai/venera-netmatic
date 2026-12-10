@@ -1,5 +1,11 @@
 # 更新记录
 
+## 2.7.1+21 — 2026-12-10
+
+- Headless：已完成的查询结果默认不再复用，重复提交相同查询总是取得最新数据；仍在排队或执行的相同查询继续共用同一请求。需要短时复用时在 worker 设置 `VENERA_RESULT_CACHE_SECONDS`（0–600 秒，默认 0），见 [AI 接入 Headless](doc/headless_ai.md#并发合并与结果保留)。
+- Headless：修复 worker 第二次重启后，已完成查询请求的 `exitCode` 变为空的问题。
+- Docker：worker 镜像补上网关依赖的 `ai_filter.py`、`mcp_tools.py`，修复容器内服务自测无法启动网关；Headless Docker 工作流加入 AI 网关测试。
+
 ## 2.7.0+20 — 2026-12-10
 
 - Headless：`search`、`multi-search`、`ranking get`、`categories get`、`tags search` 的漫画列表以及 `comic get` 的漫画详情默认不再返回简介 `description`，减少输出体积与 AI 读取的 token；需要时加 `--with-description`。搜索和详情均不返回评论内容（详情只有评论数）。CLI、HTTP API 与 Docker 行为一致。
@@ -7,7 +13,7 @@
 - HTTP 网关：`POST /v1/commands` 和 `GET /v1/requests/<id>` 支持 `?wait=秒数` 等待结果；支持 `Idempotency-Key` 请求头，网络中断后重新提交不会重复执行（`headless_client.py --request-file` 自动使用）；429、503 附 `Retry-After`，连接过多时返回 503 `overloaded` 而不是直接断开。
 - 失败结果新增 `retryable` 与 `retryAfterMs`，区分可等待重试的错误（限流、超时、网络、繁忙）与需要修正或用户处理的错误（不存在、参数错误、登录、Cloudflare）；漫画源 HTTP 429 返回 `rate_limited`。
 - 漫画源请求节流：所有漫画源读取（搜索、排行、分类、详情、扫描）按漫画源排队并保持间隔；收到 429 时该漫画源冷却 5 秒起、连续限流时加倍至最长 2 分钟，并遵从 `Retry-After`；404 等不会成功的错误不再重试。图形界面各平台的多标签搜索和标签筛选同样生效。`/v1/status` 新增各漫画源的节流状态。
-- 队列：通过 API 提交的相同只读查询仍在排队或执行时共用同一请求（已完成的结果默认不复用，可用 `VENERA_RESULT_CACHE_SECONDS` 开启短时复用）；多标签搜索和筛选扫描最多占 2 个查询位置，避免长扫描占满；查询位置可用 `VENERA_QUERY_SLOTS`、`VENERA_HEAVY_QUERY_SLOTS` 调整；API 结果保留 15 分钟（最多 1000 条），查询结果只保存在内存不写日志；作业记录只保留最近 200 条已结束的作业；请求日志的写入合并，减少磁盘写入。
+- 队列：通过 API 提交的相同只读查询在排队、执行中或 60 秒内刚完成时共用同一请求；多标签搜索和筛选扫描最多占 2 个查询位置，避免长扫描占满；查询位置可用 `VENERA_QUERY_SLOTS`、`VENERA_HEAVY_QUERY_SLOTS` 调整；API 结果保留 15 分钟（最多 1000 条），查询结果只保存在内存不写日志；作业记录只保留最近 200 条已结束的作业；请求日志的写入合并，减少磁盘写入。
 - `multi-search` 新增时间预算 `--scan-budget`（默认 240 秒）：用完时返回已找到的结果（`complete:false`）而不是整体超时；返回 `searchId`，可用 `--search-id` 直接翻页（不再请求漫画源）、`--resume` 续跑或多读几页。默认执行时限改为 6 分钟。
 - `search`、`categories get`、`tags search` 的 `--filter` 新增扫描模式：`--scan-pages`、`--limit`、`--start auto|input|current`、`--scan-budget`，与图形界面的“筛选标签”一样连续读取多页并在本地筛选，返回 `filter.nextPage`/`nextCursor` 供继续。
 - `help <命令>` 返回单个命令的参数、选项类型与说明；传入不支持的选项时，错误信息列出可用选项。
