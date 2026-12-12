@@ -181,10 +181,15 @@ jobs:
           test "${#apks[@]}" -eq 4
           for suffix in arm64-v8a-release armeabi-v7a-release x86_64-release release; do
             apk="dist/${RELEASE_BASENAME}-$suffix.apk"
-            certs="$("$apksigner_path" verify --verbose --print-certs "$apk")"
-            digest="$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' <<< "$certs")"
+            # apksigner 37 changed the signer label. Hash the certificate bytes directly.
+            certs="$("$apksigner_path" verify --verbose --print-certs-pem "$apk")"
+            if [[ "$(grep -c '^-----BEGIN CERTIFICATE-----' <<< "$certs")" != 1 ]]; then
+              echo "::error::Expected exactly one Android signing certificate for $apk"
+              exit 1
+            fi
+            digest="$(openssl x509 -outform DER <<< "$certs" | sha256sum | cut -d ' ' -f 1)"
             if [[ "$digest" != "$expected_cert" ]]; then
-              echo "::error::Unexpected Android signing certificate for $apk"
+              echo "::error::Unexpected Android signing certificate for $apk (SHA-256 $digest)"
               exit 1
             fi
             echo "$apk verified with certificate SHA-256 $digest"
