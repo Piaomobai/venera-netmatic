@@ -107,14 +107,17 @@ const optionHelp = <String, (String, String)>{
   ),
   'scan-pages': (
     'integer',
-    'With --filter: read up to N source pages (1-100). Continue from filter.nextPage.',
+    'With --filter: read up to N source pages (1-100). Resume with filter.nextPage and filter.nextOffset, or just filter.nextCursor.',
   ),
   'start': (
     'string',
     'auto|input (multi-search) or auto|input|current (with --filter): which tag to search online first.',
   ),
   'limit': ('integer', 'Maximum items to return or collect (1-1000).'),
-  'offset': ('integer', 'Items to skip.'),
+  'offset': (
+    'integer',
+    'Items to skip. With a paged --filter scan, use filter.nextOffset within the returned nextPage.',
+  ),
   'query': ('string', 'Text filter on titles and tags.'),
   'with-description': ('flag', 'Include the description field.'),
   'sources': ('json-array', 'Source keys to search.'),

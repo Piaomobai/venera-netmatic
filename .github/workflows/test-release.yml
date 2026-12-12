@@ -21,6 +21,11 @@ env:
   RELEASE_BASENAME: venera-netmatic-${{ inputs.tag }}
 
 jobs:
+  checks:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/analyze.yml
+
   validate-version:
     name: Validate release version
     runs-on: ubuntu-24.04
@@ -52,7 +57,7 @@ jobs:
 
   android:
     name: Android release APKs
-    needs: validate-version
+    needs: [validate-version, checks]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -85,8 +90,8 @@ jobs:
       - name: Install Android NDK
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
-      - run: flutter pub get
-      - run: flutter build apk --release
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter build apk --release --no-pub
       - name: Collect unsigned APKs
         run: |
           mkdir -p dist
@@ -156,7 +161,7 @@ jobs:
                 --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
                 --key-pass env:ANDROID_KEY_PASSWORD \
                 --out "$out_apk" "$apk"
-              "$apksigner_path" verify --verbose "$out_apk"
+              echo "Signed $out_apk"
             done
           else
             for apk in unsigned-apks/*.apk; do
@@ -165,6 +170,26 @@ jobs:
               cp "$apk" "dist/${RELEASE_BASENAME}-${artifact_name%.apk}-unsigned.apk"
             done
           fi
+      - name: Verify four Android APKs against the 2.7.1 release certificate
+        if: steps.android_signing.outputs.signed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected_cert=499547cac60f6776668967405aed1a5136f2d5f7089fa3e6cac5fb18ce7308cb
+          apksigner_path="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          apks=(dist/*.apk)
+          test "${#apks[@]}" -eq 4
+          for suffix in arm64-v8a-release armeabi-v7a-release x86_64-release release; do
+            apk="dist/${RELEASE_BASENAME}-$suffix.apk"
+            certs="$("$apksigner_path" verify --verbose --print-certs "$apk")"
+            digest="$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' <<< "$certs")"
+            if [[ "$digest" != "$expected_cert" ]]; then
+              echo "::error::Unexpected Android signing certificate for $apk"
+              exit 1
+            fi
+            echo "$apk verified with certificate SHA-256 $digest"
+            sha256sum "$apk"
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: android
@@ -174,7 +199,7 @@ jobs:
 
   ios:
     name: iOS unsigned IPA
-    needs: validate-version
+    needs: [validate-version, checks]
     runs-on: macos-15
     permissions:
       contents: read
@@ -185,8 +210,8 @@ jobs:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
-      - run: flutter pub get
-      - run: flutter build ios --release --no-codesign
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter build ios --release --no-pub --no-codesign
       - name: Package unsigned IPA
         run: |
           mkdir -p dist/Payload
@@ -202,7 +227,7 @@ jobs:
 
   macos:
     name: macOS unsigned app
-    needs: validate-version
+    needs: [validate-version, checks]
     runs-on: macos-15
     permissions:
       contents: read
@@ -213,8 +238,8 @@ jobs:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
-      - run: flutter pub get
-      - run: flutter build macos --release
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter build macos --release --no-pub
       - name: Package macOS app
         run: |
           mkdir -p dist staging/headless
@@ -231,7 +256,7 @@ jobs:
 
   windows:
     name: Windows x64 portable
-    needs: validate-version
+    needs: [validate-version, checks]
     runs-on: windows-2025
     permissions:
       contents: read
@@ -250,8 +275,8 @@ jobs:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
-      - run: flutter pub get
-      - run: flutter build windows --release
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter build windows --release --no-pub
       - name: Package Windows app
         shell: pwsh
         run: |
@@ -270,7 +295,7 @@ jobs:
 
   linux:
     name: Linux x64 portable
-    needs: validate-version
+    needs: [validate-version, checks]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -285,8 +310,8 @@ jobs:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
-      - run: flutter pub get
-      - run: flutter build linux --release
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter build linux --release --no-pub
       - name: Package Linux app
         run: |
           mkdir -p dist
@@ -303,7 +328,7 @@ jobs:
 
   release:
     name: Publish release
-    needs: [sign-android, ios, macos, windows, linux]
+    needs: [checks, sign-android, ios, macos, windows, linux]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

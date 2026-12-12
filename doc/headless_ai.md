@@ -142,7 +142,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   'http://127.0.0.1:8080/v1/commands?wait=10'
 ```
 
-同一个键用于不同命令时返回 409 `idempotency_conflict`。键随请求记录保存，记录保留期间有效（见下文“结果保留”）。`headless_client.py --request-file` 会自动生成并保存键，重新运行同一请求文件即可安全续接。
+并发提交的 `downloads run` 如果合并成同一请求，所有已受理的键都会指向原请求。重启后用任一键重试仍可取得该记录。同一个键用于不同命令时返回 409 `idempotency_conflict`。键随请求记录保存，记录保留期间有效（见下文“结果保留”）。`headless_client.py --request-file` 会自动生成并保存键，重新运行同一请求文件即可安全续接。
 
 ## 错误与重试
 
@@ -176,6 +176,7 @@ HTTP 状态码与 `Retry-After` 响应头：
 所有漫画源读取（搜索、排行、分类、详情、扫描）在 worker 内按漫画源排队：
 
 - 同一漫画源的请求逐个发送，间隔不少于“请求间隔”设置（默认 0.3 秒，在“设置 → 发现 → 多标签搜索与标签筛选”中调整，Headless 读取同一设置）；不同漫画源互不影响。
+- 请求在排队或冷却期间被取消就不会启动。底层请求超时且仍未结束时，该源暂时返回忙碌，等原请求结束再重试。其他源可继续运行。
 - 收到 HTTP 429 或“请求过多”提示时，该漫画源进入冷却：5 秒起，连续限流时加倍，最长 2 分钟；来源给出 `Retry-After` 时按其等待。冷却期间的请求自动等待，超过单次读取期限则返回 `rate_limited`，附 `retryAfterMs`。
 - 超时、连接错误和 5xx 退避重试 2 次；404、参数错误、登录失效和 Cloudflare 验证不重试。
 - `GET /v1/status` 的 `data.sources` 列出各漫画源的排队数、请求数、错误数、限流次数、最近的错误和剩余冷却时间，便于判断是否需要放慢。
@@ -194,7 +195,7 @@ HTTP 状态码与 `Retry-After` 响应头：
 多标签搜索和带 `--filter` 的扫描可能需要读取很多页。它们默认最长执行 6 分钟，并有自己的时间预算 `--scan-budget`（秒，默认 240，1–3600）：预算用完时停止并返回已经找到的结果，而不是整体超时失败。
 
 - `multi-search` 返回 `searchId` 和 `complete`。预算用完时 `complete` 为 false、`stopReason` 为 `budget`，用 `--resume <searchId>` 继续；已完成时 `--resume` 让每个查询再多读 `--pages` 页（合计最多 50 页）。`--search-id <searchId> --offset N` 直接翻阅已有结果，不再请求漫画源。搜索保存在 worker 内存中 30 分钟，最多 20 个；过期后返回 `search_expired`。
-- `search`、`categories get`、`tags search` 加 `--filter` 并传入 `--scan-pages N`（1–100）、`--limit N` 或 `--start auto|input` 时进入扫描模式，连续读取来源页直到凑够数量、读完页数、来源到底或预算用完，返回 `filter.nextPage` / `filter.nextCursor` 供下次继续。
+- `search`、`categories get`、`tags search` 加 `--filter` 并传入 `--scan-pages N`（1–100）、`--limit N` 或 `--start auto|input` 时进入扫描模式，连续读取来源页直到凑够数量、读完页数、来源到底或预算用完，页码源续查同时传 `filter.nextPage` 和 `filter.nextOffset` 给 `page` 和 `offset`。游标源只需把 `filter.nextCursor` 原样传给 `cursor`。完整命中数不会超过 `limit`，详见[连续扫描示例](multi_tag_search.md#连续扫描多页)。
 
 详细字段见 [多标签模糊搜索](multi_tag_search.md#headless-用法)。
 

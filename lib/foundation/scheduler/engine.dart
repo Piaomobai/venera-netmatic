@@ -83,6 +83,8 @@ class SchedulerEngine with ChangeNotifier {
   /// Whether the engine is initialised and its timer is live.
   bool get isStarted => _started;
 
+  bool get hasTickTimer => _timer != null;
+
   /// The task currently executing, if any.
   String? get activeTaskId => _activeTaskId;
 

@@ -44,16 +44,6 @@ class _FakeSource implements ComicSource {
 Comic _comic(String id, List<String> tags) =>
     Comic('Comic $id', '', id, null, tags, '', 'ui-multi', null, null);
 
-/// 测试环境没有封面图片缓存目录，忽略封面加载错误，只关注布局与逻辑。
-void _ignoreCoverErrors() {
-  final original = FlutterError.onError;
-  FlutterError.onError = (details) {
-    if (details.library == 'image resource service') return;
-    original?.call(details);
-  };
-  addTearDown(() => FlutterError.onError = original);
-}
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory temp;
@@ -68,6 +58,7 @@ void main() {
     await TagsTranslation.readData();
     temp = await Directory.systemTemp.createTemp('multi-ui-');
     App.dataPath = temp.path;
+    App.cachePath = temp.path;
     // 测试中不启动桌面窗口与云同步，只验证页面布局和搜索逻辑。
     App.isHeadless = true;
     // 测试中不等待请求间隔，失败重试也只等 1 毫秒。
@@ -102,7 +93,6 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       empty = false;
-      _ignoreCoverErrors();
       // 搜索历史写入使用真实文件 IO，需要在真实异步环境中完成。
       await tester.runAsync(() async {
         await tester.pumpWidget(
@@ -229,7 +219,6 @@ void main() {
 
   testWidgets('shows empty state when nothing matches', (tester) async {
     empty = true;
-    _ignoreCoverErrors();
     await tester.runAsync(() async {
       await tester.pumpWidget(
         const MaterialApp(

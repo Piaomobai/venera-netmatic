@@ -1,0 +1,382 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:venera_netmatic/foundation/app.dart';
+import 'package:venera_netmatic/foundation/appdata.dart';
+import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
+import 'package:venera_netmatic/foundation/comic_type.dart';
+import 'package:venera_netmatic/foundation/local.dart';
+import 'package:venera_netmatic/foundation/nas/nas_connection.dart';
+import 'package:venera_netmatic/foundation/nas/nas_library.dart';
+import 'package:venera_netmatic/foundation/nas/nas_manager.dart';
+import 'package:venera_netmatic/foundation/nas/nas_manifest.dart';
+import 'package:venera_netmatic/foundation/nas/nas_remote_client.dart';
+
+const _target = NasConnection(
+  id: 'nas',
+  name: 'test',
+  protocol: NasProtocol.webdav,
+  host: 'https://example.test',
+  username: '',
+  password: '',
+);
+const _index = 'Venera/_venera/library-index.json';
+const _manifest = 'Venera/_venera/sync-manifest.json';
+
+class _MemoryNas implements NasRemoteClient, NasExclusiveDirectories {
+  final files = <String, Uint8List>{};
+  final locked = <String>{};
+  final reads = <String, int>{};
+  int writes = 0;
+  bool rejectManifest = false;
+  bool unreadableManifest = false;
+  @override
+  Future<void> connect() async {}
+  @override
+  Future<void> close() async {}
+  @override
+  Future<void> ensureDirectory(String path) async {}
+  @override
+  Future<void> createExclusive(String path) async {
+    if (!locked.add(path)) throw StateError('Busy');
+  }
+
+  @override
+  Future<void> removeEmpty(String path) async {
+    expect(locked.remove(path), isTrue);
+  }
+
+  @override
+  Future<Uint8List?> readBytes(String path) async =>
+      path == _manifest && unreadableManifest ? null : files[path];
+  @override
+  Future<int?> fileSize(String path) async => files[path]?.length;
+  @override
+  Future<List<NasRemoteEntry>> listDirectory(String path) async {
+    reads.update(path, (n) => n + 1, ifAbsent: () => 1);
+    return [
+      for (final entry in files.entries)
+        if (entry.key.startsWith('$path/') &&
+            !entry.key.substring(path.length + 1).contains('/'))
+          NasRemoteEntry(
+            name: entry.key.split('/').last,
+            isDirectory: false,
+            size: entry.value.length,
+          ),
+    ];
+  }
+
+  @override
+  Future<void> uploadBytes(
+    Uint8List data,
+    String path, {
+    NasProgress? onProgress,
+  }) async {
+    if (path == _manifest) {
+      writes++;
+      if (rejectManifest) throw StateError('failed manifest write');
+    }
+    files[path] = data;
+  }
+
+  @override
+  Future<void> uploadFile(
+    File file,
+    String path, {
+    NasProgress? onProgress,
+    bool preservePrevious = false,
+  }) async {
+    files[path] = await file.readAsBytes();
+  }
+
+  void put(String path, Object content) {
+    files[path] = Uint8List.fromList(
+      utf8.encode(content is String ? content : jsonEncode(content)),
+    );
+  }
+}
+
+LocalComic book(String dir, {String id = '1', String? chapter}) => LocalComic(
+  id: id,
+  title: dir,
+  subtitle: '',
+  tags: const [],
+  cover: '',
+  directory: dir,
+  chapters: chapter == null
+      ? null
+      : ComicChapters({chapter: 'chapter $chapter'}),
+  downloadedChapters: chapter == null ? [] : [chapter],
+  comicType: chapter == null ? ComicType.local : ComicType.fromKey('demo'),
+  originalSourceKey: chapter == null ? null : 'demo',
+  createdAt: DateTime.utc(2026),
+);
+
+void main() {
+  late Directory temp;
+  late _MemoryNas remote;
+  late NasManager manager;
+  late NasLibraryService library;
+
+  setUpAll(() async {
+    temp = await Directory.systemTemp.createTemp('venera-nas-regression-');
+    App.dataPath = temp.path;
+    App.cachePath = temp.path;
+    await LocalManager().openLibrary();
+  });
+  tearDownAll(() async {
+    LocalManager().dispose();
+    await temp.delete(recursive: true);
+  });
+
+  setUp(() async {
+    remote = _MemoryNas();
+    appdata.settings['nasLocalBooks'] = <String, dynamic>{};
+    appdata.settings['nasSyncedComics'] = <String, dynamic>{};
+    manager = NasManager.testing((_) => remote, (sync, cookies) async {
+      expect(sync, isTrue);
+      expect(cookies, isFalse);
+      return File('${temp.path}/fixture.venera').writeAsString('backup');
+    });
+    await manager.saveConnection(_target);
+    library = NasLibraryService(_target, clientFactory: (_) => remote);
+  });
+
+  test(
+    'same local number keeps A bytes and row, gives B one reusable local ID',
+    () async {
+      final a = book('a');
+      final original = File('${a.baseDir}/1.jpg');
+      await original.parent.create();
+      await original.writeAsString('A');
+      await LocalManager().add(a);
+      remote.put(_index, {
+        'format': 1,
+        'comics': [
+          for (final dir in ['a', 'b'])
+            {...book(dir).toJson(), 'directory': dir},
+        ],
+      });
+      remote.put('Venera/library/b/1.jpg', 'B');
+      await writeNasManifest(remote, _target, {
+        'b/1.jpg': (size: 1, hash: sha256.convert([66]).toString()),
+      });
+      final books = await library.loadComics();
+      expect(books.map((c) => c.id).toSet(), hasLength(2));
+      final b = books.singleWhere((c) => c.directory == 'b');
+      expect(library.historyId(b), isNot(a.id));
+      final downloaded = await library.downloadComic(b);
+      expect(downloaded.id, isNot(a.id));
+      expect(downloaded.baseDir, isNot(a.baseDir));
+      expect(library.lastDownloadVerified, isTrue);
+      expect(await File('${downloaded.baseDir}/1.jpg').readAsString(), 'B');
+      expect((await library.downloadComic(b)).id, downloaded.id);
+      expect(LocalManager().count, 2);
+      expect(LocalManager().find('1', ComicType.local)!.title, 'a');
+      expect(await original.readAsString(), 'A');
+      expect(library.historyId(b), downloaded.id);
+    },
+  );
+
+  test(
+    'same source with disjoint chapters preserves both catalogs in either order',
+    () {
+      for (final order in [
+        ['one', 'two'],
+        ['two', 'one'],
+      ]) {
+        final first = mergeNasLibraryIndex(null, [
+          book('source/work', chapter: order.first),
+        ]);
+        final second = mergeNasLibraryIndex(first, [
+          book('source/work', chapter: order.last),
+        ]);
+        final record = (second['comics'] as List).single;
+        expect(record['downloadedChapters'], unorderedEquals(order));
+        expect(record['chapters'].keys, unorderedEquals(order));
+      }
+    },
+  );
+
+  test('grouped chapters keep old groups and move a renamed chapter once', () {
+    final combined = mergeNasChapters(
+      const ComicChapters.grouped({
+        'A': {'1': 'a', '2': 'b'},
+      }),
+      const ComicChapters.grouped({
+        'B': {'2': 'new', '3': 'c'},
+      }),
+    )!;
+    expect(combined.getGroup('A'), {'1': 'a'});
+    expect(combined.getGroup('B'), {'2': 'new', '3': 'c'});
+  });
+
+  test(
+    'a path occupied by another local book refuses a conflicting upload before writes',
+    () async {
+      final local = book('collision', id: '11');
+      await Directory(local.baseDir).create();
+      await File('${local.baseDir}/1.jpg').writeAsString('new');
+      remote.put(_index, {
+        'format': 1,
+        'comics': [
+          {
+            'sourceKey': 'local',
+            'id': '11',
+            'directory': 'collision',
+            'title': 'Different',
+          },
+        ],
+      });
+      remote.put('Venera/library/collision/1.jpg', 'original');
+      await expectLater(
+        manager.uploadComicDirectory('nas', local),
+        throwsStateError,
+      );
+      expect(
+        utf8.decode(remote.files['Venera/library/collision/1.jpg']!),
+        'original',
+      );
+      expect(remote.locked, isEmpty);
+    },
+  );
+
+  test(
+    'two writers cannot read the same snapshot and stale writer can retry',
+    () async {
+      final start = Completer<void>(), finish = Completer<void>();
+      final first = withNasWriter(remote, 'meta', () async {
+        start.complete();
+        await finish.future;
+        remote.put('meta/first', 'one');
+      });
+      await start.future;
+      await expectLater(
+        withNasWriter(remote, 'meta', () async {
+          fail('entered while busy');
+        }),
+        throwsStateError,
+      );
+      finish.complete();
+      await first;
+      await withNasWriter(remote, 'meta', () async {
+        expect(remote.files.containsKey('meta/first'), isTrue);
+        remote.put('meta/second', 'two');
+      });
+      expect(remote.files, hasLength(2));
+      expect(remote.locked, isEmpty);
+    },
+  );
+
+  test(
+    'a changed target, remote revision or deleted connection invalidates badges',
+    () async {
+      final comic = book('marker');
+      await manager.markComicsSynced('nas', [comic], revision: '1');
+      expect(manager.isComicSynced('nas', comic, revision: '1'), isTrue);
+      expect(manager.isComicSynced('nas', comic, revision: '2'), isFalse);
+      await manager.saveConnection(
+        NasConnection.fromJson({
+          ..._target.toJson(),
+          'remotePath': 'elsewhere',
+        }),
+      );
+      expect(manager.isComicSynced('nas', comic), isFalse);
+      await manager.saveConnection(_target);
+      expect(manager.isComicSynced('nas', comic), isFalse);
+      await manager.markComicSynced('nas', comic);
+      await manager.deleteConnection('nas');
+      expect(manager.isComicSynced('nas', comic), isFalse);
+    },
+  );
+
+  test(
+    'cover only, missing listed page and missing checksum all abort installation',
+    () async {
+      final c = NasLibraryComic.fromJson({
+        'id': '10',
+        'directory': 'c',
+        'cover': 'cover.jpg',
+      });
+      remote.put('Venera/library/c/cover.jpg', 'C');
+      await expectLater(library.downloadComic(c), throwsStateError);
+      remote.put('Venera/library/c/1.jpg', 'A');
+      await writeNasManifest(remote, _target, {
+        'c/2.jpg': (size: 1, hash: sha256.convert([66]).toString()),
+      });
+      await expectLater(library.downloadComic(c), throwsStateError);
+      await writeNasManifest(remote, _target, {});
+      await expectLater(library.downloadComic(c), throwsStateError);
+      remote.unreadableManifest = true;
+      await expectLater(library.downloadComic(c), throwsStateError);
+      expect(library.localCopy(c), isNull);
+    },
+  );
+
+  test(
+    'legacy missing manifest permits reading but never gets a verified marker',
+    () async {
+      final c = NasLibraryComic.fromJson({'id': '4', 'directory': 'old'});
+      remote.put('Venera/library/old/1.jpg', 'X');
+      final installed = await library.downloadComic(c);
+      expect(library.lastDownloadVerified, isFalse);
+      expect(manager.isComicSynced('nas', installed), isFalse);
+    },
+  );
+
+  test(
+    'final manifest failure blocks index, backup and marker, retry commits once',
+    () async {
+      final comic = book('series', id: '9');
+      await Directory(comic.baseDir).create();
+      for (var n = 0; n < 55; n++) {
+        await File('${comic.baseDir}/$n.jpg').writeAsString('page $n');
+      }
+      remote.rejectManifest = true;
+      await expectLater(
+        manager.uploadComicDirectory('nas', comic),
+        throwsStateError,
+      );
+      expect(remote.writes, 1);
+      expect(remote.locked, isEmpty);
+      expect(remote.files.containsKey(_index), isFalse);
+      expect(manager.isComicSynced('nas', comic), isFalse);
+      remote.rejectManifest = false;
+      await manager.uploadComicDirectory('nas', comic);
+      expect(remote.writes, 2);
+      expect((await readNasManifest(remote, _target))!, hasLength(55));
+      expect(remote.reads['Venera/library/series'], 2);
+      expect(manager.isComicSynced('nas', comic), isTrue);
+      await manager.uploadComicDirectory('nas', comic);
+      expect(remote.writes, 2);
+      expect(manager.progress!.skippedFiles, 55);
+      expect(manager.lastSyncedAt('nas', comic), isNotNull);
+      final savedManifest = remote.files.remove(_manifest)!;
+      await expectLater(
+        manager.uploadComicDirectory('nas', comic),
+        throwsStateError,
+      );
+      expect(remote.files.containsKey(_manifest), isFalse);
+      expect(manager.lastSyncedAt('nas', comic), isNull);
+      remote.files[_manifest] = savedManifest;
+      await File('${comic.baseDir}/37.jpg').delete();
+      await expectLater(
+        manager.uploadComicDirectory('nas', comic),
+        throwsStateError,
+      );
+      expect(manager.isComicSynced('nas', comic), isFalse);
+      expect(remote.writes, 2);
+    },
+  );
+
+  test('owner lookups choose the longest complete directory prefix', () {
+    final first = book('parent'), second = book('parent/nested');
+    final map = NasOwnership([first, second]);
+    expect(map.owner(File('${second.baseDir}/1/2.jpg')), second);
+    expect(map.owner(File('${second.baseDir}-other/1.jpg')), first);
+  });
+}

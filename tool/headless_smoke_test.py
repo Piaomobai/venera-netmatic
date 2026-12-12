@@ -225,7 +225,20 @@ def main():
             run(first, 'nas', 'test', 'nas')
             run(first, 'nas', 'upload', 'nas')
             assert run(second, 'nas', 'library', 'nas')['data']['total'] == 1
-            run(second, 'nas', 'download', 'nas', 'fixture', 'book')
+            lock = '/Venera/_venera/write.lock'
+            assert lock not in Dav.dirs
+            Dav.dirs.add(lock)
+            previous = dict(Dav.files)
+            assert run(first, 'nas', 'upload', 'nas', code=1)['status'] == 'error'
+            assert Dav.files == previous and lock in Dav.dirs
+            Dav.dirs.remove(lock)
+            page = next(path for path in Dav.files if '/library/' in path and path.endswith('/0.png'))
+            original = Dav.files.pop(page)
+            assert run(second, 'nas', 'download', 'nas', 'fixture', 'book', code=1)['status'] == 'error'
+            assert run(second, 'library', 'list')['data']['total'] == 0
+            Dav.files[page] = original
+            assert run(second, 'nas', 'download', 'nas', 'fixture', 'book')['data']['result']['verified']
+            passed.append('NAS exclusive writer, missing page rejection and successful retry')
             assert run(second, 'library', 'list')['data']['total'] == 1
             passed.append('NAS upload, index query, checksum validation and download')
             source_path = first / 'comic_source' / 'fixture.js'
@@ -240,15 +253,29 @@ def main():
             assert set(run(second, 'nas', 'library', 'nas')['data']['items'][0]['downloadedChapters']) == {'one', 'two'}
             run(first, 'scheduler', 'delete', incremental)
             passed.append('Scheduled incremental download waits for local commit and NAS upload')
-            run(first, 'webdav', 'up')
+            def appdata(path):
+                return json.loads((path / 'appdata.json').read_text())
+
+            initial = appdata(first)
+            initial['searchHistory'] = ['sync-fixture']
+            (first / 'appdata.json').write_text(json.dumps(initial))
+            configuration = profile('configuration')
+            assert run(first, 'webdav', 'up')['data']['result']['synchronized']
+            assert appdata(first)['settings']['dataVersion'] == 1
+            assert run(configuration, 'webdav', 'down')['data']['result']['synchronized']
+            assert appdata(configuration)['searchHistory'] == ['sync-fixture']
+            assert appdata(configuration)['settings']['dataVersion'] == 1
+            assert not run(configuration, 'webdav', 'down')['data']['result']['synchronized']
+            assert run(configuration, 'sources', 'list')['data']['sources']
             Dav.fail_backup = True
             assert run(first, 'webdav', 'up', code=1)['status'] == 'error'
+            assert appdata(first)['settings']['dataVersion'] == 1
             Dav.fail_backup = False
             run(first, 'webdav', 'up')
-            configuration = profile('configuration')
-            run(configuration, 'webdav', 'down')
-            assert run(configuration, 'sources', 'list')['data']['sources']
-            passed.append('WebDAV upload, import, source reload and failed upload exit code')
+            assert appdata(first)['settings']['dataVersion'] == 2
+            assert run(configuration, 'webdav', 'down')['data']['result']['synchronized']
+            assert appdata(configuration)['settings']['dataVersion'] == 2
+            passed.append('WebDAV 0→1, repeated pull, failed upload, restart and 1→2')
             ids = []
             for name in ['one', 'two']:
                 result = run(first, 'scheduler', 'create', 'nasSync', '--name', name,

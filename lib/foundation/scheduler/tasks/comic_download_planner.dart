@@ -219,7 +219,10 @@ abstract final class ComicDownloadPlanner {
   /// Note that `LocalManager().addTask` appends to the queue and then resumes
   /// the *head* of the queue, not the task just added, so this does not start
   /// the download immediately. Downloads are serialised by the app.
-  static bool enqueue(DownloadPlan plan, {String? nasConnectionId}) {
+  static Future<bool> enqueue(
+    DownloadPlan plan, {
+    String? nasConnectionId,
+  }) async {
     if (!plan.hasWork) {
       return false;
     }
@@ -232,7 +235,7 @@ abstract final class ComicDownloadPlanner {
       return false;
     }
     try {
-      LocalManager().addTask(
+      final inserted = await LocalManager().addTask(
         ImagesDownloadTask(
           source: plan.source,
           comicId: plan.comicId,
@@ -241,6 +244,7 @@ abstract final class ComicDownloadPlanner {
           nasConnectionId: nasConnectionId,
         ),
       );
+      if (!inserted) return false;
       Log.info(
         'Download',
         'Queued ${plan.missingCount} chapter(s) for "${plan.title}"',

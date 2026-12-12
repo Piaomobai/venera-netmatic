@@ -289,6 +289,13 @@ class LocalManager with ChangeNotifier {
   }
 
   Future<void> init() async {
+    await openLibrary();
+    await ComicSourceManager().ensureInit();
+    restoreDownloadingTasks();
+  }
+
+  /// Opens the local catalog independently of JS and the download queue.
+  Future<void> openLibrary() async {
     _db = sqlite3.open('${App.dataPath}/local.db');
     _db.execute('''
       CREATE TABLE IF NOT EXISTS comics (
@@ -330,8 +337,6 @@ class LocalManager with ChangeNotifier {
     }
     await _checkPathValidation();
     _checkNoMedia();
-    await ComicSourceManager().ensureInit();
-    restoreDownloadingTasks();
   }
 
   String findValidId(ComicType type) {
@@ -656,13 +661,17 @@ class LocalManager with ChangeNotifier {
     downloadingTasks.remove(task);
     notifyListeners();
     await saveCurrentDownloadingTasks();
+    if (task is ImagesDownloadTask) await task.deleteCheckpoint();
     if (autoStartDownloads) downloadingTasks.firstOrNull?.resume();
   }
 
   void removeTask(DownloadTask task) {
     downloadingTasks.remove(task);
     notifyListeners();
-    saveCurrentDownloadingTasks();
+    _serializeWrite(() async {
+      await _writePlan();
+      if (task is ImagesDownloadTask) await task.deleteCheckpoint();
+    });
   }
 
   void moveToFirst(DownloadTask task) {
@@ -679,28 +688,54 @@ class LocalManager with ChangeNotifier {
     }
   }
 
-  Future<void> saveCurrentDownloadingTasks() {
-    final contents = jsonEncode(
-      downloadingTasks.map((e) => e.toJson()).toList(),
-    );
-    final target = FilePath.join(App.dataPath, 'downloading_tasks.json');
+  // Serialize plan changes and checkpoints. Build snapshots inside the queue so
+  // a failed insertion cannot leak into a later, already scheduled write.
+  Future<void> _serializeWrite(Future<void> Function() action) {
     final write = _queueWrites.then((_) async {
       if (_queueRestoreError != null) throw _queueRestoreError!;
-      final temporary = File('$target.tmp');
-      await temporary.writeAsString(contents, flush: true);
-      await temporary.rename(target);
+      await action();
       _queueWriteError = null;
     });
-    // Attach an error handler even for legacy UI callers that do not await.
-    _queueWrites = write.catchError((Object error) {
+    _queueWrites = write.catchError((Object error, StackTrace stack) {
       _queueWriteError = error;
-      Log.error('Download queue', error);
+      Log.error('Download queue', error, stack);
     });
     return write;
   }
 
+  Future<void> _writePlan([DownloadTask? addition]) async {
+    final contents = jsonEncode([
+      for (final task in downloadingTasks) task.toJson(),
+      if (addition != null) addition.toJson(),
+    ]);
+    final target = FilePath.join(App.dataPath, 'downloading_tasks.json');
+    final temporary = File('$target.tmp');
+    await temporary.writeAsString(contents, flush: true);
+    await temporary.rename(target);
+  }
+
+  Future<void> saveCurrentDownloadingTasks() => _serializeWrite(_writePlan);
+
+  Future<void> checkpoint(ImagesDownloadTask task) => _serializeWrite(() async {
+    if (downloadingTasks.any((t) => identical(t, task))) {
+      await task.writeCheckpoint();
+    }
+  });
+
+  Future<void> checkpointActiveDownloads() async {
+    for (final task
+        in downloadingTasks.whereType<ImagesDownloadTask>().toList()) {
+      if (!task.isPaused) await checkpoint(task);
+    }
+    await flushDownloadingTasks();
+  }
+
   Future<void> flushDownloadingTasks() async {
-    await _queueWrites;
+    while (true) {
+      final pending = _queueWrites;
+      await pending;
+      if (identical(pending, _queueWrites)) break;
+    }
     if (_queueWriteError != null) throw _queueWriteError!;
   }
 
@@ -733,11 +768,20 @@ class LocalManager with ChangeNotifier {
     }
   }
 
-  void addTask(DownloadTask task) {
-    downloadingTasks.add(task);
-    notifyListeners();
-    saveCurrentDownloadingTasks();
-    if (autoStartDownloads) downloadingTasks.first.resume();
+  /// A task becomes visible to the UI and ranking monitor only after rename.
+  Future<bool> addTask(DownloadTask task) async {
+    var inserted = false;
+    await _serializeWrite(() async {
+      if (isDownloading(task.id, task.comicType)) return;
+      await _writePlan(task);
+      downloadingTasks.add(task);
+      inserted = true;
+    });
+    if (inserted) {
+      notifyListeners();
+      if (autoStartDownloads) downloadingTasks.firstOrNull?.resume();
+    }
+    return inserted;
   }
 
   void deleteComic(LocalComic c, [bool removeFileOnDisk = true]) {

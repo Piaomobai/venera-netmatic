@@ -497,6 +497,29 @@ class SchedulerStore {
     return false;
   }
 
+  /// Refresh only existing records. Observing a listed title must never create
+  /// a completed download, even when the run's follow-up quota is exhausted.
+  bool touchSeen(String namespace, String key, {DateTime? now}) {
+    _database.execute(
+      'UPDATE seen_items SET last_seen_at = ? WHERE namespace = ? AND item_key = ?;',
+      [(now ?? DateTime.now()).millisecondsSinceEpoch, namespace, key],
+    );
+    return _database.updatedRows > 0;
+  }
+
+  int lastAttempt(String namespace, String key) {
+    final rows = _database.select(
+      'SELECT last_seen_at FROM seen_items WHERE namespace = ? AND item_key = ?;',
+      [namespace, key],
+    );
+    return rows.isEmpty ? 0 : rows.first[0] as int;
+  }
+
+  void forgetItem(String namespace, String key) {
+    _database.execute('DELETE FROM seen_items WHERE namespace = ? AND item_key = ?;',
+        [namespace, key]);
+  }
+
   bool isSeen(String namespace, String key) {
     final rows = _database.select(
       'SELECT 1 FROM seen_items WHERE namespace = ? AND item_key = ?;',

@@ -1,6 +1,7 @@
 name: Analyze
 
 on:
+  workflow_call:
   pull_request:
   push:
     branches:
@@ -11,7 +12,7 @@ permissions:
 
 jobs:
   analyze:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
       - uses: subosito/flutter-action@v2
@@ -19,6 +20,18 @@ jobs:
           channel: stable
           flutter-version: 3.47.3
           cache: true
-      - run: flutter pub get
-      - run: flutter analyze --no-fatal-infos --no-fatal-warnings
-      - run: flutter test
+      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze --no-pub
+      - name: Check Dart regressions and initialization errors
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter test --no-pub -r expanded -j 4 |& tee "$RUNNER_TEMP/flutter-test.log"
+          if grep -Fq 'LateInitializationError:' "$RUNNER_TEMP/flutter-test.log"; then
+            echo "::error::Uninitialized state in Flutter tests"
+            exit 1
+          fi
+      - run: python3 -B tool/headless_gateway_test.py
+      - run: python3 -B tool/headless_client_test.py
+      - run: python3 -B tool/headless_gateway_ai_test.py

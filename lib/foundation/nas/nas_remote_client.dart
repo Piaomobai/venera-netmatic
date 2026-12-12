@@ -45,6 +45,41 @@ abstract interface class NasRemoteClient {
   });
 }
 
+/// A write lock must use a single exclusive create operation. A check followed
+/// by a normal ensureDirectory permits two clients to enter simultaneously.
+abstract interface class NasExclusiveDirectories {
+  Future<void> createExclusive(String path);
+  Future<void> removeEmpty(String path);
+}
+
+Future<T> withNasWriter<T>(
+  NasRemoteClient client,
+  String metadataRoot,
+  Future<T> Function() write,
+) async {
+  if (client is! NasExclusiveDirectories) {
+    throw UnsupportedError('This NAS client does not support exclusive writes');
+  }
+  final locking = client as NasExclusiveDirectories;
+  final lock = joinRemotePath([metadataRoot, 'write.lock']);
+  await client.ensureDirectory(metadataRoot);
+  try {
+    await locking.createExclusive(lock);
+  } catch (error) {
+    throw StateError(
+      'Cannot acquire NAS write lock at $lock. Check permissions '
+      'and retry after other clients finish. $error',
+    );
+  }
+  // Never expire a lock by wall clock. Uploads can run for hours and a
+  // disconnected writer can reconnect. Interrupted locks need manual review.
+  try {
+    return await write();
+  } finally {
+    await locking.removeEmpty(lock);
+  }
+}
+
 NasRemoteClient createNasRemoteClient(NasConnection connection) {
   return switch (connection.protocol) {
     NasProtocol.webdav => _WebDavNasClient(connection),
@@ -105,7 +140,7 @@ Future<void> replaceRemoteFileKeepingBackup({
   }
 }
 
-class _WebDavNasClient implements NasRemoteClient {
+class _WebDavNasClient implements NasRemoteClient, NasExclusiveDirectories {
   _WebDavNasClient(this.connection);
 
   final NasConnection connection;
@@ -132,9 +167,25 @@ class _WebDavNasClient implements NasRemoteClient {
   Future<void> close() async {}
 
   @override
+  Future<void> createExclusive(String path) async {
+    // Client.mkdir treats 405 (already exists) as success.
+    final response = await _client.c.wdMkcol(_client, _path(path));
+    if (response.statusCode != 201) {
+      throw StateError('MKCOL returned ${response.statusCode}');
+    }
+  }
+
+  @override
+  Future<void> removeEmpty(String path) => _client.remove(_path(path));
+
+  final _directories = <String>{};
+
+  @override
   Future<void> ensureDirectory(String path) async {
+    if (_directories.contains(path)) return;
     final normalized = normalizeRemotePath(path);
     if (normalized.isNotEmpty) await _client.mkdirAll(_path(normalized));
+    _directories.add(path);
   }
 
   @override
@@ -232,7 +283,7 @@ class _WebDavNasClient implements NasRemoteClient {
   }
 }
 
-class _FtpNasClient implements NasRemoteClient {
+class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
   _FtpNasClient(this.connection);
 
   final NasConnection connection;
@@ -266,20 +317,24 @@ class _FtpNasClient implements NasRemoteClient {
     Socket? activeSocket = socket;
     try {
       final iterator = StreamIterator(
-        socket.cast<List<int>>().transform(utf8.decoder).transform(const LineSplitter()),
+        socket
+            .cast<List<int>>()
+            .transform(utf8.decoder)
+            .transform(const LineSplitter()),
       );
       Future<String> readReply(String expectedPrefix) async {
         while (await iterator.moveNext().timeout(const Duration(seconds: 15))) {
           final line = iterator.current;
-          if (line.length >= 4 &&
-              RegExp(r'^\d{3} ').hasMatch(line)) {
+          if (line.length >= 4 && RegExp(r'^\d{3} ').hasMatch(line)) {
             if (!line.startsWith(expectedPrefix)) {
               throw TlsException('Unexpected FTPS handshake reply: $line');
             }
             return line;
           }
         }
-        throw const TlsException('FTPS server closed connection during TLS setup');
+        throw const TlsException(
+          'FTPS server closed connection during TLS setup',
+        );
       }
 
       await readReply('220 ');
@@ -302,14 +357,32 @@ class _FtpNasClient implements NasRemoteClient {
   }
 
   @override
+  Future<void> createExclusive(String path) async {
+    if (!await _client.makeDirectory(_ftpPath(path))) {
+      throw StateError('MKD rejected by NAS');
+    }
+  }
+
+  @override
+  Future<void> removeEmpty(String path) async {
+    if (!await _client.deleteEmptyDirectory(_ftpPath(path))) {
+      throw StateError('Could not release NAS write lock at $path');
+    }
+  }
+
+  final _directories = <String>{};
+
+  @override
   Future<void> ensureDirectory(String path) async {
     var current = '';
     for (final part in normalizeRemotePath(path).split('/')) {
       if (part.isEmpty) continue;
       current = '$current/$part';
+      if (_directories.contains(current)) continue;
       if (!await _client.createFolderIfNotExist(current)) {
         throw Exception('Could not create FTP directory: $current');
       }
+      _directories.add(current);
     }
   }
 
@@ -426,7 +499,7 @@ class _FtpNasClient implements NasRemoteClient {
   String _ftpPath(String path) => '/${normalizeRemotePath(path)}';
 }
 
-class _SmbNasClient implements NasRemoteClient {
+class _SmbNasClient implements NasRemoteClient, NasExclusiveDirectories {
   _SmbNasClient(this.connection);
 
   final NasConnection connection;
@@ -468,12 +541,24 @@ class _SmbNasClient implements NasRemoteClient {
   }
 
   @override
+  Future<void> createExclusive(String path) =>
+      pool.mkdir(normalizeRemotePath(path));
+
+  @override
+  Future<void> removeEmpty(String path) =>
+      pool.rmdir(normalizeRemotePath(path));
+
+  final _directories = <String>{};
+
+  @override
   Future<void> ensureDirectory(String path) async {
     var current = '';
     for (final part in normalizeRemotePath(path).split('/')) {
       if (part.isEmpty) continue;
       current = current.isEmpty ? part : '$current/$part';
+      if (_directories.contains(current)) continue;
       if (!await pool.exists(current)) await pool.mkdir(current);
+      _directories.add(current);
     }
   }
 

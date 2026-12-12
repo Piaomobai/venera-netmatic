@@ -167,6 +167,8 @@ HTTP 命令异步返回 request ID，使用该 ID 查询结果或取消。已接
 ./venera_netmatic --headless --json nas library nas-id --query '标题'
 ```
 
+连续筛选扫描严格限制返回数量。页码源按 `filter.nextPage` 和 `filter.nextOffset` 同时传入 `--page`、`--offset`，游标源原样传入 `filter.nextCursor` 给 `--cursor`。见[续查示例](multi_tag_search.md#连续扫描多页)。
+
 不同源分别使用页码或游标。搜索结果返回 `pagination`，以及相应的 `maxPage` 或 `nextCursor`。通过 `sources list` 获取筛选项，`--options` 中的值按源定义的顺序提供。
 
 排行选项必须来自 `ranking options`；picacg 的 `H24`、`D7`、`D30` 分别为日、周、月榜。分类选项来自 `categories options`，动态选项在查询前等待加载，隐藏规则与分类名称一起应用。排行、分类和标签目标查询均属于交互优先级，可以越过排队中的 NAS 工作。
@@ -262,6 +264,8 @@ python3 ./headless_client.py --token-file /private/api-token downloads resume
 没有整批执行期限时，`timeoutMs` 为 `null`，也没有 `executionDeadlineAt`；显式传入 `--timeout` 时仍返回实际期限。旧请求保留提交时已经持久化的执行预算，更新 worker 后如需切换为托管会话，提交 `downloads start` 完成安全接续。
 
 ## NAS 与 WebDAV 同步
+
+首次部署和故障处理见[多设备同步与故障恢复](webdav_sync.md)。用 `nas library` 当前返回的 `sourceKey` 和 `id` 下载，本地导入书重号时不要猜数字编号。下载后检查 `data.result.verified`。旧库未校验的副本不会获得完整同步标记。WebDAV 的 `data.result.synchronized` 为 `false` 表示未应用新版本。
 
 ```bash
 ./venera_netmatic --headless --json nas test nas-id

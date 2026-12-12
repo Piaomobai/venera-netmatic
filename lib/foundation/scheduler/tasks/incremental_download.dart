@@ -108,8 +108,10 @@ class IncrementalDownloadRunner extends SchedulableRunner {
     var upToDate = 0;
     var failures = 0;
 
-    final prevCursor = (context.task.lastSummary?['nextCursor'] as num?)?.toInt() ?? 0;
-    final startCursor = ((prevCursor % targets.length) + targets.length) % targets.length;
+    final prevCursor =
+        (context.task.lastSummary?['nextCursor'] as num?)?.toInt() ?? 0;
+    final startCursor =
+        ((prevCursor % targets.length) + targets.length) % targets.length;
     final orderedTargets = [
       ...targets.sublist(startCursor),
       ...targets.sublist(0, startCursor),
@@ -154,7 +156,7 @@ class IncrementalDownloadRunner extends SchedulableRunner {
         plan = plan.takeMissing(maxChapters);
       }
 
-      if (ComicDownloadPlanner.enqueue(
+      if (await ComicDownloadPlanner.enqueue(
         plan,
         nasConnectionId: nasConnectionId,
       )) {
@@ -166,6 +168,9 @@ class IncrementalDownloadRunner extends SchedulableRunner {
             'b': plan.title,
           }),
         );
+      } else if (!ComicDownloadPlanner.isQueued(plan)) {
+        failures++;
+        context.log('Failed to queue "${plan.title}"');
       }
 
       context.reportProgress(
@@ -205,9 +210,7 @@ class IncrementalDownloadRunner extends SchedulableRunner {
 
     return TaskRunOutcome(
       success: failures == 0,
-      error: failures > 0
-          ? '@a comic detail request(s) failed'.tlParams({'a': failures})
-          : null,
+      error: failures > 0 ? '@a failed'.tlParams({'a': failures}) : null,
       requestRetry: failures > 0,
       message: parts.join(', '),
       summary: {

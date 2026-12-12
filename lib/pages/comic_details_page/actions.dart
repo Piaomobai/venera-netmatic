@@ -233,18 +233,23 @@ abstract mixin class _ComicPageActions {
                         });
                       } else if (context.mounted) {
                         if (res.data.isNotEmpty) {
-                          LocalManager().addTask(
+                          if (!await _queueDownload(
                             ArchiveDownloadTask(
                               res.data,
                               comic,
                               nasConnectionId: nasConnectionId,
                             ),
-                          );
+                          )) {
+                            if (context.mounted) {
+                              setState(() => isGettingLink = false);
+                            }
+                            return;
+                          }
                           App.rootContext.showMessage(
                             message: "Download started".tl,
                           );
                         }
-                        context.pop();
+                        if (context.mounted) context.pop();
                       }
                     },
                     child: Text("Confirm".tl),
@@ -261,14 +266,16 @@ abstract mixin class _ComicPageActions {
     }
 
     if (comic.chapters == null) {
-      LocalManager().addTask(
+      if (!await _queueDownload(
         ImagesDownloadTask(
           source: comicSource,
           comicId: comic.id,
           comic: comic,
           nasConnectionId: nasConnectionId,
         ),
-      );
+      )) {
+        return;
+      }
     } else {
       List<int>? selected;
       var downloaded = <int>[];
@@ -291,7 +298,7 @@ abstract mixin class _ComicPageActions {
         ),
       );
       if (selected == null) return;
-      LocalManager().addTask(
+      if (!await _queueDownload(
         ImagesDownloadTask(
           source: comicSource,
           comicId: comic.id,
@@ -301,7 +308,9 @@ abstract mixin class _ComicPageActions {
             return comic.chapters!.ids.elementAt(i);
           }).toList(),
         ),
-      );
+      )) {
+        return;
+      }
     }
     App.rootContext.showMessage(message: "Download started".tl);
     update();
@@ -422,5 +431,18 @@ abstract mixin class _ComicPageActions {
         ),
       ),
     );
+  }
+}
+
+Future<bool> _queueDownload(DownloadTask task) async {
+  try {
+    final inserted = await LocalManager().addTask(task);
+    if (!inserted) {
+      App.rootContext.showMessage(message: 'Already downloading'.tl);
+    }
+    return inserted;
+  } catch (error) {
+    App.rootContext.showMessage(message: error.toString());
+    return false;
   }
 }

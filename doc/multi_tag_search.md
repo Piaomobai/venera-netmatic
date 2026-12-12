@@ -259,7 +259,7 @@ HTTP 网关通过 `POST /v1/commands` 提交，例如 `{"args":["multi-search","
 | 选项 | 说明 | 默认值 |
 | --- | --- | --- |
 | `--scan-pages N` | 本次最多读取的来源页数，1–100 | 1 |
-| `--limit N` | 凑够多少本就停止，最大 1000 | 50 |
+| `--limit N` | 本次完整命中的严格返回上限，最大 1000 | 50 |
 | `--start auto\|input\|current` | `current` 沿用当前列表；`auto` 估算后改从最少见的追加标签在同一漫画源搜索；`input` 从第一个追加标签搜索。其余条件均在本地校验 | `current` |
 | `--scan-budget SECONDS` | 时间预算，用完时返回已找到的结果 | 240 |
 
@@ -277,7 +277,16 @@ HTTP 网关通过 `POST /v1/commands` 提交，例如 `{"args":["multi-search","
 | `startPage` / `scannedPages` | 起始页与本次实际读取的页数 |
 | `stopReason` | `limit`（已凑够）、`scanLimit`（读完设定页数）、`exhausted`（来源到底）、`budget`（时间预算用完）或 `error`（中途出错，原因见 `error`） |
 | `exhausted` | 来源是否已到底 |
-| `nextPage` / `nextCursor` | 继续扫描时作为下一次的 `--page` / `--cursor`；到底时为 `null` |
+| `nextPage` / `nextOffset` | 页码源续查时同时传给 `--page` 和 `--offset`，后者表示本页已处理的命中数 |
+| `nextCursor` | 游标源续查时原样传给 `--cursor`，已包含页内位置。没有后继游标且本页读完时为 `null` |
+
+例如第一页命中两本，设 `--limit 1` 后返回 `nextPage=1`、`nextOffset=1`。第二次查询保留来源、筛选条件、排序和起点，带上这两个值即可读取第二本。
+
+```sh
+./venera_netmatic --headless --json search picacg 全彩 --filter '["连裤袜"]' --limit 1 --page 1 --offset 1
+```
+
+以 `filter.exhausted` 判断是否读完。续查会重读未处理完的来源页，实时改序或来源跨页重复时，调用方可按 `sourceKey` 和 `id` 去重。
 
 扫描模式默认执行时限为 6 分钟，同一漫画源的请求按上文“请求保护”排队与退避。
 

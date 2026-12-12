@@ -5,11 +5,14 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
+import 'package:venera_netmatic/foundation/comic_type.dart';
 import 'package:venera_netmatic/foundation/local.dart';
 import 'package:venera_netmatic/utils/data.dart';
 import 'package:venera_netmatic/utils/io.dart';
 
 import 'nas_connection.dart';
+import 'nas_identity.dart';
+import 'nas_manifest.dart';
 import 'nas_remote_client.dart';
 
 class NasSyncProgress {
@@ -80,11 +83,12 @@ class NasSyncResult {
 /// The NAS is shared by multiple devices, so a device's local library is only
 /// an update set. A comic missing locally must never be interpreted as a
 /// deletion from the NAS.
-@visibleForTesting
 Map<String, dynamic> mergeNasLibraryIndex(
   Map<String, dynamic>? existingIndex,
-  Iterable<LocalComic> updatedComics,
-) {
+  Iterable<LocalComic> updatedComics, {
+  Map<String, String> localUuids = const {},
+  String? revision,
+}) {
   if (existingIndex != null) {
     final format = existingIndex['format'];
     if (format != null && format != 1) {
@@ -99,28 +103,74 @@ Map<String, dynamic> mergeNasLibraryIndex(
       ? <dynamic>[]
       : List<dynamic>.from(existingIndex['comics'] as List);
   final indexesByIdentity = <String, int>{};
+  final byDirectory = <String, int>{};
   for (var index = 0; index < comics.length; index++) {
     final item = comics[index];
     if (item is Map) {
       final identity = _nasComicIdentity(Map<String, dynamic>.from(item));
-      if (identity != null) indexesByIdentity[identity] = index;
+      if (identity != null) {
+        if (indexesByIdentity.containsKey(identity)) {
+          throw StateError('Ambiguous NAS identity: $identity');
+        }
+        indexesByIdentity[identity] = index;
+      }
+      if (item['directory'] is String) {
+        final dir = normalizeRemotePath(
+          item['directory'] as String,
+        ).toLowerCase();
+        if (byDirectory.containsKey(dir)) {
+          throw StateError('Ambiguous NAS directory: $dir');
+        }
+        byDirectory[dir] = index;
+      }
     }
   }
 
   for (final comic in updatedComics) {
     final record = <String, dynamic>{
       ...comic.toJson(),
+      if (revision != null) 'revision': revision,
+      if (comic.comicType == ComicType.local && localUuids[comic.id] != null)
+        'bookUuid': localUuids[comic.id],
       'directory': comic.directory.replaceAll('\\', '/'),
       'downloadedChapters': comic.downloadedChapters,
       'createdAt': comic.createdAt.toUtc().toIso8601String(),
     };
     final identity = _nasComicIdentity(record);
     final existingIndex = identity == null ? null : indexesByIdentity[identity];
+    final directory = normalizeRemotePath(comic.directory);
+    final key = directory.toLowerCase();
+    if (directory.isEmpty ||
+        byDirectory[key] != null && byDirectory[key] != existingIndex) {
+      throw StateError(
+        'Another NAS comic owns directory "$directory". Rename the local folder before retrying.',
+      );
+    }
     if (existingIndex == null) {
       if (identity != null) indexesByIdentity[identity] = comics.length;
+      byDirectory[key] = comics.length;
       comics.add(record);
     } else {
-      comics[existingIndex] = record;
+      final old = Map<String, dynamic>.from(comics[existingIndex] as Map);
+      if (normalizeRemotePath(old['directory'] as String) != directory) {
+        throw StateError(
+          'Conflicting NAS directories for ${comic.title}. Refresh the library and retry.',
+        );
+      }
+      if (comic.comicType == ComicType.local) record['id'] = old['id'];
+      final previous = old['downloadedChapters'];
+      record['downloadedChapters'] = <String>{
+        if (previous is List) ...previous.map((e) => e.toString()),
+        ...comic.downloadedChapters,
+      }.toList();
+      final oldChapters = old['chapters'];
+      if (oldChapters is Map) {
+        record['chapters'] = mergeNasChapters(
+          ComicChapters.fromJson(oldChapters),
+          comic.chapters,
+        )?.toJson();
+      }
+      comics[existingIndex] = {...old, ...record};
     }
   }
 
@@ -130,6 +180,32 @@ Map<String, dynamic> mergeNasLibraryIndex(
     'generatedAt': DateTime.now().toUtc().toIso8601String(),
     'comics': comics,
   };
+}
+
+/// Preserve both catalogs and grouped layouts. A chapter moved to a new group
+/// must appear once, under the incoming group.
+ComicChapters? mergeNasChapters(ComicChapters? old, ComicChapters? incoming) {
+  if (old == null || old.length == 0) return incoming;
+  if (incoming == null || incoming.length == 0) return old;
+  if (!old.isGrouped || !incoming.isGrouped) {
+    return ComicChapters({...old.allChapters, ...incoming.allChapters});
+  }
+  final groups = <String, Map<String, String>>{};
+  final newIds = incoming.ids.toSet();
+  for (final name in old.groups) {
+    final retained = Map<String, String>.from(old.getGroup(name))
+      ..removeWhere(
+        (id, _) =>
+            newIds.contains(id) &&
+            (!incoming.groups.contains(name) ||
+                !incoming.getGroup(name).containsKey(id)),
+      );
+    if (retained.isNotEmpty) groups[name] = retained;
+  }
+  for (final name in incoming.groups) {
+    (groups[name] ??= {}).addAll(incoming.getGroup(name));
+  }
+  return ComicChapters.grouped(groups);
 }
 
 String? _nasComicIdentity(Map<String, dynamic> comic) {
@@ -143,6 +219,7 @@ String? _nasComicIdentity(Map<String, dynamic> comic) {
 
   if (id.isEmpty) return directory.isEmpty ? null : 'directory:$directory';
   if (sourceKey.isEmpty || sourceKey == 'local') {
+    if (comic['bookUuid'] is String) return 'uuid:${comic['bookUuid']}';
     return directory.isEmpty ? null : 'directory:$directory';
   }
 
@@ -170,13 +247,19 @@ String? _nasComicIdentity(Map<String, dynamic> comic) {
 }
 
 class NasManager with ChangeNotifier {
-  NasManager._();
+  NasManager._()
+    : _clientFactory = createNasRemoteClient,
+      _backup = exportAppData;
+
+  @visibleForTesting
+  NasManager.testing(this._clientFactory, this._backup);
+
+  final NasRemoteClient Function(NasConnection) _clientFactory;
+  final Future<File> Function(bool, bool) _backup;
 
   static final NasManager instance = NasManager._();
 
   static const _syncMarkersSetting = 'nasSyncedComics';
-  static const _manifestBatchSize = 25;
-  static const _manifestFlushInterval = Duration(seconds: 30);
 
   bool _isSyncing = false;
   Future<void> _syncQueue = Future<void>.value();
@@ -187,7 +270,7 @@ class NasManager with ChangeNotifier {
   NasSyncProgress? get progress => _progress;
   Object? get lastError => _lastError;
 
-  Future<T> _withSyncLock<T>(
+  Future<T> withSyncLock<T>(
     Future<T> Function() action, {
     void Function()? checkCancelled,
   }) async {
@@ -228,11 +311,26 @@ class NasManager with ChangeNotifier {
 
   /// Whether this comic was completely synchronized to this NAS and its
   /// inexpensive local metadata fingerprint is still unchanged.
-  bool isComicSynced(String connectionId, LocalComic comic) {
+  bool isComicSynced(
+    String connectionId,
+    LocalComic comic, {
+    String? revision,
+  }) {
+    final target = find(connectionId);
     final connectionMarkers = _readSyncMarkers()[connectionId];
     if (connectionMarkers is! Map) return false;
     final marker = connectionMarkers[_comicMarkerKey(comic)];
-    return marker is Map && marker['fingerprint'] == _comicFingerprint(comic);
+    return marker is Map &&
+        marker['target'] == (target == null ? null : nasTarget(target)) &&
+        (revision == null || revision == marker['revision']) &&
+        marker['fingerprint'] == _comicFingerprint(comic);
+  }
+
+  DateTime? lastSyncedAt(String connectionId, LocalComic comic) {
+    if (!isComicSynced(connectionId, comic)) return null;
+    final markers = _readSyncMarkers()[connectionId] as Map;
+    final timestamp = markers[_comicMarkerKey(comic)]['syncedAt'];
+    return timestamp is String ? DateTime.tryParse(timestamp)?.toLocal() : null;
   }
 
   /// Returns the NAS connections that have a current sync marker for [comic].
@@ -242,10 +340,38 @@ class NasManager with ChangeNotifier {
       .where((connection) => isComicSynced(connection.id, comic))
       .toList(growable: false);
 
-  Future<void> markComicsSynced(
-    String connectionId,
+  /// Do not retain a previous success if a refresh fails partway through.
+  Future<void> invalidateMarkers(
+    NasConnection connection,
     Iterable<LocalComic> comics,
   ) async {
+    final current = find(connection.id);
+    if (current == null || nasTarget(current) != nasTarget(connection)) return;
+    final markers = _readSyncMarkers();
+    final previous = markers[connection.id];
+    if (previous is! Map || previous.isEmpty) return;
+    final updated = Map<String, dynamic>.from(previous);
+    for (final comic in comics) {
+      updated.remove(_comicMarkerKey(comic));
+    }
+    if (previous.length == updated.length) return;
+    markers[connection.id] = updated;
+    appdata.settings[_syncMarkersSetting] = markers;
+    await appdata.saveData(false);
+    notifyListeners();
+  }
+
+  Future<void> markComicsSynced(
+    String connectionId,
+    Iterable<LocalComic> comics, {
+    NasConnection? expectedConnection,
+    String? revision,
+  }) async {
+    final current = find(connectionId);
+    final target = current == null ? null : nasTarget(current);
+    if (expectedConnection != null && target != nasTarget(expectedConnection)) {
+      return;
+    }
     final items = comics.toList(growable: false);
     if (items.isEmpty) return;
     final markers = _readSyncMarkers();
@@ -260,6 +386,8 @@ class NasManager with ChangeNotifier {
       connectionMarkers[_comicMarkerKey(comic)] = {
         'fingerprint': _comicFingerprint(comic),
         'syncedAt': timestamp,
+        'target': target,
+        'revision': revision,
       };
     }
     markers[connectionId] = connectionMarkers;
@@ -304,6 +432,10 @@ class NasManager with ChangeNotifier {
     if (index < 0) {
       updated.add(connection);
     } else {
+      if (nasTarget(updated[index]) != nasTarget(connection)) {
+        appdata.settings[_syncMarkersSetting] = _readSyncMarkers()
+          ..remove(connection.id);
+      }
       updated[index] = connection;
     }
     appdata.settings['nasConnections'] = updated
@@ -317,6 +449,7 @@ class NasManager with ChangeNotifier {
   }
 
   Future<void> deleteConnection(String id) async {
+    appdata.settings[_syncMarkersSetting] = _readSyncMarkers()..remove(id);
     final updated = connections.where((item) => item.id != id).toList();
     appdata.settings['nasConnections'] = updated
         .map((item) => item.toJson())
@@ -339,7 +472,7 @@ class NasManager with ChangeNotifier {
   Future<void> testConnection(NasConnection connection) async {
     final error = connection.validationError();
     if (error != null) throw FormatException(error);
-    final client = createNasRemoteClient(connection);
+    final client = _clientFactory(connection);
     try {
       await client.connect();
       await client.ensureDirectory(connection.remotePath);
@@ -353,467 +486,348 @@ class NasManager with ChangeNotifier {
   Future<NasSyncResult> syncAll(
     String connectionId, {
     void Function()? checkCancelled,
-  }) => _withSyncLock(
-    () => _syncAllLocked(connectionId, checkCancelled: checkCancelled),
+  }) => withSyncLock(
+    () => _sync(connectionId, checkCancelled: checkCancelled),
     checkCancelled: checkCancelled,
   );
-
-  Future<NasSyncResult> _syncAllLocked(
-    String connectionId, {
-    void Function()? checkCancelled,
-  }) async {
-    checkCancelled?.call();
-    final connection = find(connectionId);
-    if (connection == null) throw StateError('NAS connection not found');
-    _isSyncing = true;
-    _lastError = null;
-    _progress = const NasSyncProgress(
-      scannedFiles: 0,
-      totalFiles: 0,
-      uploadedFiles: 0,
-      skippedFiles: 0,
-      currentPath: '',
-      sentBytes: 0,
-      currentFileTotalBytes: 0,
-      completedBytes: 0,
-      totalBytes: 0,
-      uploadedBytes: 0,
-      bytesPerSecond: 0,
-    );
-    notifyListeners();
-
-    final client = createNasRemoteClient(connection);
-    try {
-      await client.connect();
-      checkCancelled?.call();
-      final files = await _libraryFiles(checkCancelled: checkCancelled);
-      final comics = LocalManager().getComics(LocalSortType.timeDesc);
-      final comicsWithFiles = <String, LocalComic>{};
-      final stats = <File, FileStat>{};
-      var overallBytes = 0;
-      for (final file in files) {
-        checkCancelled?.call();
-        final stat = await file.stat();
-        stats[file] = stat;
-        overallBytes += stat.size;
-      }
-      final manifest = await _readRemoteManifest(client, connection);
-      final dirtyManifest = <String, _NasManifestEntry>{};
-      var lastManifestFlush = DateTime.now();
-      var uploaded = 0;
-      var skipped = 0;
-      var uploadedBytes = 0;
-      var completedBytes = 0;
-      var scanned = 0;
-      final startedAt = DateTime.now();
-      _setProgress(
-        scanned: 0,
-        totalFiles: files.length,
-        uploaded: 0,
-        skipped: 0,
-        path: '',
-        sent: 0,
-        currentTotal: 0,
-        completedBytes: 0,
-        totalBytes: overallBytes,
-        uploadedBytes: 0,
-        startedAt: startedAt,
-      );
-      try {
-        for (final file in files) {
-          checkCancelled?.call();
-          scanned++;
-          final relative = _relativeLocalPath(file.path);
-          final stat = stats[file]!;
-          final owner = _findOwningComic(file, comics);
-          if (owner != null) {
-            comicsWithFiles[_comicMarkerKey(owner)] = owner;
-          }
-          final remote = joinRemotePath([
-            connection.remotePath,
-            'library',
-            relative,
-          ]);
-          final digest = await computeNasFileSha256(
-            file,
-            checkCancelled: checkCancelled,
-          );
-          checkCancelled?.call();
-          final remoteSize = await client.fileSize(remote);
-          checkCancelled?.call();
-          if (manifest[relative]?.matches(digest, stat.size) == true &&
-              remoteSize == stat.size) {
-            skipped++;
-            completedBytes += stat.size;
-            _setProgress(
-              scanned: scanned,
-              totalFiles: files.length,
-              uploaded: uploaded,
-              skipped: skipped,
-              path: relative,
-              sent: 0,
-              currentTotal: stat.size,
-              completedBytes: completedBytes,
-              totalBytes: overallBytes,
-              uploadedBytes: uploadedBytes,
-              startedAt: startedAt,
-            );
-            continue;
-          }
-          _setProgress(
-            scanned: scanned,
-            totalFiles: files.length,
-            uploaded: uploaded,
-            skipped: skipped,
-            path: relative,
-            sent: 0,
-            currentTotal: stat.size,
-            completedBytes: completedBytes,
-            totalBytes: overallBytes,
-            uploadedBytes: uploadedBytes,
-            startedAt: startedAt,
-          );
-          await client.uploadFile(
-            file,
-            remote,
-            preservePrevious: remoteSize != null,
-            onProgress: (sent, total) {
-              _setProgress(
-                scanned: scanned,
-                totalFiles: files.length,
-                uploaded: uploaded,
-                skipped: skipped,
-                path: relative,
-                sent: sent,
-                currentTotal: total,
-                completedBytes: completedBytes,
-                totalBytes: overallBytes,
-                uploadedBytes: uploadedBytes,
-                startedAt: startedAt,
-              );
-            },
-          );
-          uploaded++;
-          uploadedBytes += stat.size;
-          completedBytes += stat.size;
-          final entry = _NasManifestEntry(sha256: digest, size: stat.size);
-          manifest[relative] = entry;
-          dirtyManifest[relative] = entry;
-          if (dirtyManifest.length >= _manifestBatchSize ||
-              DateTime.now().difference(lastManifestFlush) >=
-                  _manifestFlushInterval) {
-            await _mergeAndWriteRemoteManifest(
-              client,
-              connection,
-              dirtyManifest,
-            );
-            lastManifestFlush = DateTime.now();
-          }
-          checkCancelled?.call();
-          _setProgress(
-            scanned: scanned,
-            totalFiles: files.length,
-            uploaded: uploaded,
-            skipped: skipped,
-            path: relative,
-            sent: 0,
-            currentTotal: stat.size,
-            completedBytes: completedBytes,
-            totalBytes: overallBytes,
-            uploadedBytes: uploadedBytes,
-            startedAt: startedAt,
-          );
-        }
-      } finally {
-        if (dirtyManifest.isNotEmpty) {
-          try {
-            await _mergeAndWriteRemoteManifest(
-              client,
-              connection,
-              dirtyManifest,
-            );
-          } catch (_) {}
-        }
-      }
-
-      _setProgress(
-        scanned: files.length,
-        totalFiles: files.length,
-        uploaded: uploaded,
-        skipped: skipped,
-        path: '_venera',
-        sent: 0,
-        currentTotal: 0,
-        completedBytes: completedBytes,
-        totalBytes: overallBytes,
-        uploadedBytes: uploadedBytes,
-        startedAt: startedAt,
-      );
-      checkCancelled?.call();
-      await _uploadMetadata(
-        client,
-        connection,
-        syncedComics: comicsWithFiles.values,
-      );
-      checkCancelled?.call();
-      await markComicsSynced(connection.id, comicsWithFiles.values);
-      return NasSyncResult(
-        uploadedFiles: uploaded,
-        skippedFiles: skipped,
-        totalBytes: uploadedBytes,
-      );
-    } catch (e) {
-      _lastError = e;
-      rethrow;
-    } finally {
-      try {
-        await client.close();
-      } catch (_) {}
-      _isSyncing = false;
-      notifyListeners();
-    }
-  }
 
   Future<void> uploadComicDirectory(
     String connectionId,
     LocalComic comic, {
     NasProgress? onProgress,
     void Function()? checkCancelled,
-  }) => _withSyncLock(
-    () => _uploadComicDirectoryLocked(
+  }) => withSyncLock(() async {
+    await _sync(
       connectionId,
-      comic,
+      comic: comic,
       onProgress: onProgress,
       checkCancelled: checkCancelled,
-    ),
-    checkCancelled: checkCancelled,
-  );
+    );
+  }, checkCancelled: checkCancelled);
 
   String _safeRemoteComicDirectory(LocalComic comic) {
     final candidate = LocalManager().relativeDirectoryOf(comic.baseDir);
-    try {
+    if (!FilePath.isAbsolute(candidate)) {
       final normalized = normalizeRemotePath(candidate);
       if (normalized.isNotEmpty) return normalized;
-    } catch (_) {}
+    }
     return sanitizeFileName(comic.title);
   }
 
-  Future<void> _uploadComicDirectoryLocked(
-    String connectionId,
-    LocalComic comic, {
+  Future<NasSyncResult> _sync(
+    String connectionId, {
+    LocalComic? comic,
     NasProgress? onProgress,
     void Function()? checkCancelled,
   }) async {
     checkCancelled?.call();
     final connection = find(connectionId);
     if (connection == null) throw StateError('NAS connection not found');
-    final base = Directory(comic.baseDir);
-    if (!await base.exists()) {
-      throw StateError('Downloaded comic directory is missing');
-    }
-    final remoteComicDir = _safeRemoteComicDirectory(comic);
-    final remoteComic = LocalComic(
-      id: comic.id,
-      title: comic.title,
-      subtitle: comic.subtitle,
-      tags: comic.tags,
-      directory: remoteComicDir,
-      chapters: comic.chapters,
-      cover: comic.cover,
-      comicType: comic.comicType,
-      originalSourceKey: comic.originalSourceKey,
-      downloadedChapters: comic.downloadedChapters,
-      createdAt: comic.createdAt,
-    );
-    final client = createNasRemoteClient(connection);
     _isSyncing = true;
     _lastError = null;
-    _progress = const NasSyncProgress(
-      scannedFiles: 0,
+    final startedAt = DateTime.now();
+    _setProgress(
+      scanned: 0,
       totalFiles: 0,
-      uploadedFiles: 0,
-      skippedFiles: 0,
-      currentPath: '',
-      sentBytes: 0,
-      currentFileTotalBytes: 0,
+      uploaded: 0,
+      skipped: 0,
+      path: '',
+      sent: 0,
+      currentTotal: 0,
       completedBytes: 0,
       totalBytes: 0,
       uploadedBytes: 0,
-      bytesPerSecond: 0,
+      startedAt: startedAt,
     );
-    notifyListeners();
+    final client = _clientFactory(connection);
     try {
-      await client.connect();
-      checkCancelled?.call();
-      final manifest = await _readRemoteManifest(client, connection);
-      final dirtyManifest = <String, _NasManifestEntry>{};
-      var lastManifestFlush = DateTime.now();
-      final files = <File>[];
-      await for (final entity in base.list(
-        recursive: true,
-        followLinks: false,
-      )) {
-        checkCancelled?.call();
-        if (entity is File && !_isNasTransferArtifact(entity.path)) {
-          files.add(entity);
-        }
-      }
-      if (files.isEmpty) {
-        throw StateError('Downloaded comic directory contains no files');
-      }
-      final stats = <File, FileStat>{};
+      final root = Directory(comic?.baseDir ?? LocalManager().path);
+      final comics = comic != null
+          ? [comic]
+          : LocalManager()
+                .getComics(LocalSortType.timeDesc)
+                .where((item) => !FilePath.isAbsolute(item.directory))
+                .toList();
+      await invalidateMarkers(connection, comics);
+      final files = await _libraryFiles(root, checkCancelled: checkCancelled);
+      final owners = NasOwnership(comics);
+      final grouped = <LocalComic, List<File>>{};
+      final sizes = <File, int>{};
       var overallBytes = 0;
       for (final file in files) {
         checkCancelled?.call();
-        final stat = await file.stat();
-        stats[file] = stat;
-        overallBytes += stat.size;
+        final size = await file.length();
+        sizes[file] = size;
+        overallBytes += size;
+        final owner = comic ?? owners.owner(file);
+        if (owner != null) (grouped[owner] ??= []).add(file);
       }
-      var completedBytes = 0;
-      var uploadedBytes = 0;
-      var uploaded = 0;
-      var skipped = 0;
-      final startedAt = DateTime.now();
-      try {
-        for (var index = 0; index < files.length; index++) {
-          checkCancelled?.call();
-          final entity = files[index];
-          final stat = stats[entity]!;
-          final relative = entity.path
-              .substring(base.path.length)
-              .replaceFirst(RegExp(r'^[\\/]'), '')
-              .replaceAll('\\', '/');
-          final remote = joinRemotePath([
-            connection.remotePath,
-            'library',
-            remoteComicDir,
-            relative,
-          ]);
-          final manifestKey = joinRemotePath([remoteComicDir, relative]);
-          final digest = await computeNasFileSha256(
-            entity,
-            checkCancelled: checkCancelled,
+      for (final item in comics) {
+        if (!grouped.containsKey(item)) {
+          throw StateError(
+            'Missing or empty comic directory: ${item.directory}',
           );
-          checkCancelled?.call();
-          final remoteSize = await client.fileSize(remote);
-          checkCancelled?.call();
-          if (manifest[manifestKey]?.matches(digest, stat.size) == true &&
-              remoteSize == stat.size) {
-            skipped++;
-            completedBytes += stat.size;
-            _setProgress(
-              scanned: index + 1,
-              totalFiles: files.length,
-              uploaded: uploaded,
-              skipped: skipped,
-              path: relative,
-              sent: 0,
-              currentTotal: stat.size,
-              completedBytes: completedBytes,
-              totalBytes: overallBytes,
-              uploadedBytes: uploadedBytes,
-              startedAt: startedAt,
-            );
-            continue;
+        }
+      }
+      await client.connect();
+      final metadataRoot = joinRemotePath([connection.remotePath, '_venera']);
+      final revision = DateTime.now().toUtc().toIso8601String();
+      final result = await withNasWriter(client, metadataRoot, () async {
+        checkCancelled?.call();
+        final previous = await _readRemoteLibraryIndex(client, metadataRoot);
+        final legacy = <String, Map>{};
+        final remoteDirs = <String, String>{};
+        final byIdentity = <String, String>{};
+        if (previous != null) {
+          for (final record in (previous['comics'] as List).whereType<Map>()) {
+            final dir = normalizeRemotePath(record['directory'] as String);
+            if (record['sourceKey'] == 'local' || record['sourceKey'] == null) {
+              if (record['bookUuid'] == null) {
+                legacy[dir] = record;
+                record['bookUuid'] = nasBookUuid(connection, record);
+              }
+              remoteDirs[record['bookUuid'] as String] = dir;
+            } else {
+              final key = _nasComicIdentity(Map<String, dynamic>.from(record));
+              if (key != null) byIdentity[key] = dir;
+            }
           }
-          _setProgress(
-            scanned: index + 1,
-            totalFiles: files.length,
-            uploaded: uploaded,
-            skipped: skipped,
-            path: relative,
-            sent: 0,
-            currentTotal: stat.size,
-            completedBytes: completedBytes,
-            totalBytes: overallBytes,
-            uploadedBytes: uploadedBytes,
-            startedAt: startedAt,
-          );
-          await client.uploadFile(
-            entity,
-            remote,
-            preservePrevious: remoteSize != null,
-            onProgress: (sent, total) {
-              onProgress?.call(sent, total);
-              _setProgress(
-                scanned: index + 1,
-                totalFiles: files.length,
-                uploaded: uploaded,
-                skipped: skipped,
-                path: relative,
-                sent: sent,
-                currentTotal: total,
-                completedBytes: completedBytes,
-                totalBytes: overallBytes,
-                uploadedBytes: uploadedBytes,
-                startedAt: startedAt,
+        }
+        final books = NasLocalBooks();
+        final localUuids = <String, String>{};
+        final updates = <LocalComic>[];
+        final remotePaths = <File, String>{};
+        final plannedPages = <String>{};
+        final plannedDirectories = <String>{};
+        for (final entry in grouped.entries) {
+          final item = entry.key;
+          var directory = _safeRemoteComicDirectory(item);
+          if (item.comicType == ComicType.local) {
+            final old = legacy[directory];
+            String? recovered;
+            if (old != null &&
+                books.uuidOf(item) == null &&
+                old['id'] == item.id &&
+                old['title'] == item.title &&
+                DateTime.tryParse(
+                      old['createdAt'].toString(),
+                    )?.millisecondsSinceEpoch ==
+                    item.createdAt.millisecondsSinceEpoch) {
+              recovered = old['bookUuid'] as String;
+            }
+            final uuid = books.assign(item, recovered);
+            localUuids[item.id] = uuid;
+            directory = remoteDirs[uuid] ?? directory;
+          } else {
+            final identity = _nasComicIdentity({
+              ...item.toJson(),
+              'directory': directory,
+            });
+            if (identity != null) directory = byIdentity[identity] ?? directory;
+          }
+          final paths = <String>{};
+          final pageDirs = <String>{};
+          for (final file in entry.value) {
+            final relative = normalizeRemotePath(
+              FilePath.relativeTo(item.baseDir, file.path),
+            );
+            paths.add(relative);
+            remotePaths[file] = joinRemotePath([directory, relative]);
+            if (isNasPage(relative)) {
+              if (sizes[file]! <= 0) throw StateError('Empty page: $relative');
+              plannedPages.add(remotePaths[file]!);
+              pageDirs.add(
+                relative.contains('/')
+                    ? relative.substring(0, relative.lastIndexOf('/'))
+                    : '',
               );
-            },
-          );
-          uploaded++;
-          completedBytes += stat.size;
-          uploadedBytes += stat.size;
-          final entry = _NasManifestEntry(
-            sha256: digest,
-            size: stat.size,
-          );
-          manifest[manifestKey] = entry;
-          dirtyManifest[manifestKey] = entry;
-          if (dirtyManifest.length >= _manifestBatchSize ||
-              DateTime.now().difference(lastManifestFlush) >=
-                  _manifestFlushInterval) {
-            await _mergeAndWriteRemoteManifest(
-              client,
-              connection,
-              dirtyManifest,
-            );
-            lastManifestFlush = DateTime.now();
+            }
           }
-          checkCancelled?.call();
+          for (final pageDir in pageDirs) {
+            plannedDirectories.add(joinRemotePath([directory, pageDir]));
+          }
+          final chapters = item.downloadedChapters.isNotEmpty
+              ? item.downloadedChapters
+              : item.chapters?.ids
+                        .where(
+                          (id) => pageDirs.contains(
+                            LocalManager.getChapterDirectoryName(id),
+                          ),
+                        )
+                        .toList() ??
+                    <String>[];
+          if ((item.cover.isNotEmpty &&
+                  !paths.contains(normalizeRemotePath(item.cover))) ||
+              (item.chapters == null
+                  ? !pageDirs.contains('')
+                  : chapters.isEmpty ||
+                        chapters.any(
+                          (id) => !pageDirs.contains(
+                            LocalManager.getChapterDirectoryName(id),
+                          ),
+                        ))) {
+            throw StateError('Missing comic pages or cover for ${item.title}');
+          }
+          updates.add(
+            LocalComic(
+              id: item.id,
+              title: item.title,
+              subtitle: item.subtitle,
+              tags: item.tags,
+              directory: directory,
+              chapters: item.chapters,
+              cover: item.cover,
+              comicType: item.comicType,
+              originalSourceKey: item.originalSourceKey,
+              downloadedChapters: chapters,
+              createdAt: item.createdAt,
+            ),
+          );
+        }
+        final index = mergeNasLibraryIndex(
+          previous,
+          updates,
+          localUuids: localUuids,
+          revision: revision,
+        );
+        // Persist new IDs before an upload can be interrupted.
+        if (localUuids.isNotEmpty) await books.save();
+        final savedManifest = await readNasManifest(client, connection);
+        if (savedManifest == null &&
+            previous != null &&
+            (previous['comics'] as List).whereType<Map>().any(
+              (item) => item['revision'] != null,
+            )) {
+          throw StateError(
+            'The NAS manifest is missing. Restore it before updating the library.',
+          );
+        }
+        final manifest = savedManifest ?? <String, NasDigest>{};
+        // A later upload must not mark a locally truncated chapter complete.
+        // Other chapters can legitimately be stored only on another device.
+        for (final path in manifest.keys) {
+          final slash = path.lastIndexOf('/');
+          if (slash > 0 &&
+              plannedDirectories.contains(path.substring(0, slash)) &&
+              isNasPage(path) &&
+              !plannedPages.contains(path)) {
+            throw StateError('Missing local page listed by the NAS: $path');
+          }
+        }
+        final browser = _NasFileSizes(client);
+        var dirty = false;
+        var uploaded = 0, skipped = 0, uploadedBytes = 0, completedBytes = 0;
+        var scanned = 0;
+        void progress(String path, int sent, int total) {
           _setProgress(
-            scanned: index + 1,
+            scanned: scanned,
             totalFiles: files.length,
             uploaded: uploaded,
             skipped: skipped,
-            path: relative,
-            sent: 0,
-            currentTotal: stat.size,
+            path: path,
+            sent: sent,
+            currentTotal: total,
             completedBytes: completedBytes,
             totalBytes: overallBytes,
             uploadedBytes: uploadedBytes,
             startedAt: startedAt,
           );
         }
-      } finally {
-        if (dirtyManifest.isNotEmpty) {
-          try {
-            await _mergeAndWriteRemoteManifest(
-              client,
-              connection,
-              dirtyManifest,
+
+        progress('', 0, 0);
+        try {
+          for (final file in files) {
+            checkCancelled?.call();
+            final key =
+                remotePaths[file] ??
+                normalizeRemotePath(_relativeLocalPath(file.path));
+            final remote = joinRemotePath([
+              connection.remotePath,
+              'library',
+              key,
+            ]);
+            final size = sizes[file]!;
+            final digest = (
+              size: size,
+              hash: await computeNasFileSha256(
+                file,
+                checkCancelled: checkCancelled,
+              ),
             );
-          } catch (_) {}
+            checkCancelled?.call();
+            final previousSize = await browser.sizeOf(remote);
+            checkCancelled?.call();
+            if (manifest[key] == digest && previousSize == size) {
+              skipped++;
+            } else {
+              progress(key, 0, size);
+              await client.uploadFile(
+                file,
+                remote,
+                preservePrevious: previousSize != null,
+                onProgress: (sent, total) {
+                  onProgress?.call(sent, total);
+                  progress(key, sent, total);
+                },
+              );
+              if (await file.length() != size) {
+                throw StateError('File changed during NAS upload: $key');
+              }
+              uploaded++;
+              uploadedBytes += size;
+              dirty = true;
+              manifest[key] = digest;
+            }
+            completedBytes += size;
+            scanned++;
+            progress(key, 0, size);
+          }
+        } catch (_) {
+          // On cancellation try to checkpoint, but keep the original cause.
+          if (dirty) {
+            try {
+              await writeNasManifest(client, connection, manifest);
+            } catch (_) {}
+          }
+          rethrow;
         }
-      }
-      _setProgress(
-        scanned: files.length,
-        totalFiles: files.length,
-        uploaded: uploaded,
-        skipped: skipped,
-        path: '_venera',
-        sent: 0,
-        currentTotal: 0,
-        completedBytes: completedBytes,
-        totalBytes: overallBytes,
-        uploadedBytes: uploadedBytes,
-        startedAt: startedAt,
+        // Normal completion requires a successful manifest commit. The lock
+        // lets us merge once per transfer rather than every 25 images.
+        if (dirty) await writeNasManifest(client, connection, manifest);
+        checkCancelled?.call();
+        progress('_venera', 0, 0);
+        if (updates.isNotEmpty) {
+          await client.uploadBytes(
+            Uint8List.fromList(utf8.encode(jsonEncode(index))),
+            joinRemotePath([metadataRoot, 'library-index.json']),
+          );
+        }
+        await appdata.saveData(false);
+        final backup = await _backup(true, false);
+        try {
+          await client.uploadFile(
+            backup,
+            joinRemotePath([metadataRoot, 'app-data.venera']),
+          );
+        } finally {
+          if (await backup.exists()) await backup.delete();
+        }
+        return NasSyncResult(
+          uploadedFiles: uploaded,
+          skippedFiles: skipped,
+          totalBytes: uploadedBytes,
+        );
+      });
+      checkCancelled?.call();
+      await markComicsSynced(
+        connection.id,
+        grouped.keys,
+        expectedConnection: connection,
+        revision: revision,
       );
-      checkCancelled?.call();
-      await _uploadMetadata(client, connection, syncedComics: [remoteComic]);
-      checkCancelled?.call();
-      await markComicSynced(connection.id, comic);
-    } catch (e) {
-      _lastError = e;
+      return result;
+    } catch (error) {
+      _lastError = error;
       rethrow;
     } finally {
       try {
@@ -824,8 +838,10 @@ class NasManager with ChangeNotifier {
     }
   }
 
-  Future<List<File>> _libraryFiles({void Function()? checkCancelled}) async {
-    final root = Directory(LocalManager().path);
+  Future<List<File>> _libraryFiles(
+    Directory root, {
+    void Function()? checkCancelled,
+  }) async {
     if (!await root.exists()) return const [];
     final result = <File>[];
     await for (final entity in root.list(recursive: true, followLinks: false)) {
@@ -854,58 +870,8 @@ class NasManager with ChangeNotifier {
         .replaceAll('\\', '/');
   }
 
-  LocalComic? _findOwningComic(File file, List<LocalComic> comics) {
-    final path = file.absolute.path.replaceAll('\\', '/').toLowerCase();
-    LocalComic? owner;
-    var longest = 0;
-    for (final comic in comics) {
-      final base = comic.baseDir.replaceAll('\\', '/').toLowerCase();
-      final prefix = base.endsWith('/') ? base : '$base/';
-      if (path.startsWith(prefix) && prefix.length > longest) {
-        owner = comic;
-        longest = prefix.length;
-      }
-    }
-    return owner;
-  }
-
-  Future<void> _uploadMetadata(
-    NasRemoteClient client,
-    NasConnection connection, {
-    required Iterable<LocalComic> syncedComics,
-  }) async {
-    final updates = syncedComics.toList(growable: false);
-    final metadataRoot = joinRemotePath([connection.remotePath, '_venera']);
-    if (updates.isNotEmpty) {
-      final existingIndex = await _readRemoteLibraryIndex(
-        client,
-        connection,
-        metadataRoot,
-      );
-      final index = mergeNasLibraryIndex(existingIndex, updates);
-      await client.uploadBytes(
-        Uint8List.fromList(
-          utf8.encode(const JsonEncoder.withIndent('  ').convert(index)),
-        ),
-        joinRemotePath([metadataRoot, 'library-index.json']),
-      );
-    }
-
-    await appdata.saveData(false);
-    final backup = await exportAppData(true, false);
-    try {
-      await client.uploadFile(
-        backup,
-        joinRemotePath([metadataRoot, 'app-data.venera']),
-      );
-    } finally {
-      if (await backup.exists()) await backup.delete();
-    }
-  }
-
   Future<Map<String, dynamic>?> _readRemoteLibraryIndex(
     NasRemoteClient client,
-    NasConnection connection,
     String metadataRoot,
   ) async {
     final indexPath = joinRemotePath([metadataRoot, 'library-index.json']);
@@ -971,74 +937,6 @@ class NasManager with ChangeNotifier {
     );
     notifyListeners();
   }
-
-  String _manifestPath(NasConnection connection) =>
-      joinRemotePath([connection.remotePath, '_venera', 'sync-manifest.json']);
-
-  Future<Map<String, _NasManifestEntry>> _readRemoteManifest(
-    NasRemoteClient client,
-    NasConnection connection,
-  ) async {
-    final path = _manifestPath(connection);
-    final bytes = await client.readBytes(path);
-    if (bytes == null) {
-      if (await client.fileSize(path) != null) {
-        throw StateError('Could not read the NAS sync manifest');
-      }
-      return {};
-    }
-    final decoded = jsonDecode(utf8.decode(bytes));
-    if (decoded is! Map || decoded['format'] != 1) {
-      throw const FormatException('Unsupported NAS sync manifest');
-    }
-    final rawFiles = decoded['files'];
-    if (rawFiles is! Map) {
-      throw const FormatException('Invalid NAS sync manifest');
-    }
-    final result = <String, _NasManifestEntry>{};
-    for (final entry in rawFiles.entries) {
-      if (entry.key is! String || entry.value is! Map) continue;
-      final value = Map<String, dynamic>.from(entry.value as Map);
-      final hash = value['sha256'];
-      final size = value['size'];
-      if (hash is String && size is num) {
-        result[entry.key as String] = _NasManifestEntry(
-          sha256: hash,
-          size: size.toInt(),
-        );
-      }
-    }
-    return result;
-  }
-
-  Future<void> _mergeAndWriteRemoteManifest(
-    NasRemoteClient client,
-    NasConnection connection,
-    Map<String, _NasManifestEntry> dirty,
-  ) async {
-    if (dirty.isEmpty) return;
-    final latest = await _readRemoteManifest(client, connection);
-    latest.addAll(dirty);
-    await _writeRemoteManifest(client, connection, latest);
-    dirty.clear();
-  }
-
-  Future<void> _writeRemoteManifest(
-    NasRemoteClient client,
-    NasConnection connection,
-    Map<String, _NasManifestEntry> manifest,
-  ) async {
-    final data = <String, dynamic>{
-      'format': 1,
-      'hash': 'sha256',
-      'updatedAt': DateTime.now().toUtc().toIso8601String(),
-      'files': manifest.map((path, entry) => MapEntry(path, entry.toJson())),
-    };
-    await client.uploadBytes(
-      Uint8List.fromList(utf8.encode(jsonEncode(data))),
-      _manifestPath(connection),
-    );
-  }
 }
 
 @visibleForTesting
@@ -1054,14 +952,55 @@ Future<String> computeNasFileSha256(
   return (await sha256.bind(chunks).first).toString();
 }
 
-class _NasManifestEntry {
-  const _NasManifestEntry({required this.sha256, required this.size});
+/// Parent lookups scale with path depth, not the size of the library.
+class NasOwnership {
+  NasOwnership(Iterable<LocalComic> comics) {
+    for (final item in comics) {
+      _byPath[_normalized(Directory(item.baseDir))] = item;
+    }
+  }
+  final _byPath = <String, LocalComic>{};
+  String _normalized(FileSystemEntity entity) {
+    final path = entity.absolute.path
+        .replaceAll('\\', '/')
+        .replaceFirst(RegExp(r'/+$'), '');
+    return Platform.isWindows ? path.toLowerCase() : path;
+  }
 
-  final String sha256;
-  final int size;
+  LocalComic? owner(File file) {
+    var path = _normalized(file);
+    while (path.contains('/')) {
+      path = path.substring(0, path.lastIndexOf('/'));
+      final match = _byPath[path];
+      if (match != null) return match;
+    }
+    return null;
+  }
+}
 
-  bool matches(String otherHash, int otherSize) =>
-      size == otherSize && sha256 == otherHash;
-
-  Map<String, dynamic> toJson() => {'sha256': sha256, 'size': size};
+/// Fetch sizes for existing directories in one listing. Some servers do not
+/// provide sizes or return an error for a missing folder, so retain stat.
+class _NasFileSizes {
+  _NasFileSizes(this.client);
+  final NasRemoteClient client;
+  final _directories = <String, Map<String, int?>?>{};
+  Future<int?> sizeOf(String path) async {
+    final slash = path.lastIndexOf('/');
+    final dir = path.substring(0, slash);
+    if (!_directories.containsKey(dir)) {
+      try {
+        await client.ensureDirectory(dir);
+        final items = await client.listDirectory(dir);
+        _directories[dir] = {
+          for (final item in items) item.name.split('/').last: item.size,
+        };
+      } catch (_) {
+        _directories[dir] = null;
+      }
+    }
+    final entries = _directories[dir];
+    final name = path.substring(slash + 1);
+    if (entries != null && !entries.containsKey(name)) return null;
+    return entries?[name] ?? await client.fileSize(path);
+  }
 }

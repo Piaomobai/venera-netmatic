@@ -11,6 +11,8 @@ import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/utils/io.dart';
 
 import 'nas_connection.dart';
+import 'nas_identity.dart';
+import 'nas_manifest.dart';
 import 'nas_manager.dart';
 import 'nas_remote_client.dart';
 
@@ -108,6 +110,8 @@ class NasLibraryComic with HistoryMixin {
     required this.chapters,
     required this.downloadedChapters,
     required this.createdAt,
+    this.bookUuid,
+    this.revision,
   });
 
   @override
@@ -123,6 +127,17 @@ class NasLibraryComic with HistoryMixin {
   final ComicChapters? chapters;
   final List<String> downloadedChapters;
   final DateTime? createdAt;
+  final String? bookUuid;
+  final String? revision;
+
+  String uuidFor(NasConnection connection) =>
+      bookUuid ??
+      nasBookUuid(connection, {
+        'id': id,
+        'directory': directory,
+        'title': title,
+        'createdAt': createdAt?.toUtc().toIso8601String(),
+      });
 
   bool get hasChapters => chapters != null;
 
@@ -170,6 +185,8 @@ class NasLibraryComic with HistoryMixin {
     final downloaded = json['downloadedChapters'];
     return NasLibraryComic(
       id: json['id']?.toString() ?? '',
+      bookUuid: json['bookUuid'] as String?,
+      revision: json['revision'] as String?,
       sourceKey: json['sourceKey']?.toString() ?? 'local',
       title: json['title']?.toString() ?? 'Untitled',
       subtitle: (json['subtitle'] ?? json['subTitle'])?.toString() ?? '',
@@ -187,48 +204,28 @@ class NasLibraryComic with HistoryMixin {
 
 /// Reads the NAS index and individual image files for one configured NAS.
 class NasLibraryService {
-  NasLibraryService(this.connection);
+  NasLibraryService(
+    this.connection, {
+    NasRemoteClient Function(NasConnection)? clientFactory,
+  }) : _clientFactory = clientFactory ?? createNasRemoteClient;
 
   final NasConnection connection;
+  final NasRemoteClient Function(NasConnection) _clientFactory;
+  bool lastDownloadVerified = false;
 
-  static const _imageExtensions = {
-    'jpg',
-    'jpeg',
-    'jpe',
-    'png',
-    'webp',
-    'gif',
-    'bmp',
-  };
+  LocalComic? localCopy(NasLibraryComic comic) {
+    if (comic.comicType == ComicType.local) {
+      return NasLocalBooks().find(comic.uuidFor(connection));
+    }
+    return LocalManager().find(comic.id, comic.comicType);
+  }
+
+  String historyId(NasLibraryComic comic) => comic.comicType == ComicType.local
+      ? localCopy(comic)?.id ?? 'nas-${comic.uuidFor(connection)}'
+      : comic.id;
 
   String get _indexPath =>
       joinRemotePath([connection.remotePath, '_venera', 'library-index.json']);
-
-  String get _manifestPath =>
-      joinRemotePath([connection.remotePath, '_venera', 'sync-manifest.json']);
-
-  Future<Map<String, ({int size, String hash})>> _loadManifest() async {
-    final bytes = await _withClient(
-      (client) => client.readBytes(_manifestPath),
-    );
-    if (bytes == null) return {};
-    final decoded = jsonDecode(utf8.decode(bytes));
-    if (decoded is! Map || decoded['format'] != 1 || decoded['files'] is! Map) {
-      throw const FormatException('The NAS sync manifest is invalid');
-    }
-    final result = <String, ({int size, String hash})>{};
-    for (final entry in (decoded['files'] as Map).entries) {
-      if (entry.key is! String || entry.value is! Map) continue;
-      final item = entry.value as Map;
-      if (item['size'] is num && item['sha256'] is String) {
-        result[entry.key as String] = (
-          size: (item['size'] as num).toInt(),
-          hash: item['sha256'] as String,
-        );
-      }
-    }
-    return result;
-  }
 
   Future<List<NasLibraryComic>> loadComics() async {
     final bytes = await _withClient((client) => client.readBytes(_indexPath));
@@ -240,14 +237,24 @@ class NasLibraryService {
       throw const FormatException('The NAS library index is invalid');
     }
     final comics = <NasLibraryComic>[];
-    for (final entry in decoded['comics'] as List) {
+    final ids = <String, int>{};
+    final entries = (decoded['comics'] as List).whereType<Map>();
+    for (final entry in entries) {
+      if ((entry['sourceKey'] ?? 'local') == 'local') {
+        ids.update(entry['id'].toString(), (n) => n + 1, ifAbsent: () => 1);
+      }
+    }
+    for (final entry in entries) {
       try {
-        if (entry is Map) {
-          final comic = NasLibraryComic.fromJson(
-            Map<String, dynamic>.from(entry),
-          );
-          if (comic.directory.isNotEmpty) comics.add(comic);
+        final record = Map<String, dynamic>.from(entry);
+        if ((entry['sourceKey'] ?? 'local') == 'local') {
+          final uuid = nasBookUuid(connection, entry);
+          record['bookUuid'] = uuid;
+          // CLI callers select by source and ID. Only disambiguate collisions.
+          if ((ids[entry['id'].toString()] ?? 0) > 1) record['id'] = uuid;
         }
+        final comic = NasLibraryComic.fromJson(record);
+        if (comic.directory.isNotEmpty) comics.add(comic);
       } catch (_) {
         // A malformed comic record must not hide the remaining NAS library.
       }
@@ -277,29 +284,49 @@ class NasLibraryService {
     NasLibraryComic comic, {
     NasLibraryDownloadProgress? onProgress,
     void Function()? checkCancelled,
-  }) async {
+  }) => NasManager.instance.withSyncLock(() async {
+    lastDownloadVerified = false;
     checkCancelled?.call();
     final type = comic.comicType;
-    final existing = LocalManager().find(comic.id, type);
-    final baseDirectory = await _findLocalDirectory(comic, existing);
+    final existing = localCopy(comic);
+    if (existing != null) {
+      await NasManager.instance.invalidateMarkers(connection, [existing]);
+    }
+    final localId =
+        existing?.id ??
+        (type == ComicType.local ? LocalManager().findValidId(type) : comic.id);
+    final baseDirectory = await _findLocalDirectory(comic, existing, localId);
     final base = Directory(baseDirectory);
     final staging = Directory(
       '${base.path}.venera-download-${DateTime.now().microsecondsSinceEpoch}',
     );
-    final manifest = await _loadManifest();
+    final manifest = await _withClient(
+      (client) => readNasManifest(client, connection),
+    );
+    if (manifest == null && comic.revision != null) {
+      throw StateError(
+        'The NAS manifest is missing. Re-sync the original library before downloading.',
+      );
+    }
+    if (manifest == null && existing != null) {
+      throw StateError(
+        'Unverified NAS data cannot replace a local copy. Re-sync the original library.',
+      );
+    }
     checkCancelled?.call();
     await staging.create(recursive: true);
 
     final session = openSession();
     final remoteFiles = <String>[];
     final downloadedChapters = <String>[];
+    final pages = <String>{};
     try {
       if (comic.cover.trim().isNotEmpty) {
         remoteFiles.add(_relativeFilePath(comic.cover));
       }
 
       if (comic.chapters == null) {
-        remoteFiles.addAll(await session.imagePaths(comic));
+        pages.addAll(await session.imagePaths(comic));
         checkCancelled?.call();
       } else {
         // Older index files did not always persist downloadedChapters.  In
@@ -312,22 +339,46 @@ class NasLibraryService {
           checkCancelled?.call();
           final images = await session.imagePaths(comic, chapterId: chapterId);
           checkCancelled?.call();
-          if (images.isEmpty) continue;
+          if (images.isEmpty) {
+            if (comic.downloadedChapters.isNotEmpty) {
+              throw StateError('NAS chapter has no pages: $chapterId');
+            }
+            continue;
+          }
           downloadedChapters.add(chapterId);
-          remoteFiles.addAll(images);
+          pages.addAll(images);
         }
       }
 
+      if (pages.isEmpty) {
+        throw StateError('NAS comic contains no readable pages');
+      }
+      remoteFiles.addAll(pages);
+      if (manifest != null) {
+        final prefix = '${normalizeRemotePath(comic.directory)}/';
+        final expectedDirs = {
+          if (comic.chapters == null) '',
+          for (final chapter in downloadedChapters)
+            LocalManager.getChapterDirectoryName(chapter),
+        };
+        for (final path in manifest.keys) {
+          if (!path.startsWith(prefix)) continue;
+          final relative = path.substring(prefix.length);
+          final slash = relative.lastIndexOf('/');
+          final directory = slash < 0 ? '' : relative.substring(0, slash);
+          if (expectedDirs.contains(directory) &&
+              isNasPage(relative) &&
+              !pages.contains(relative)) {
+            throw StateError('Missing NAS page: $relative');
+          }
+        }
+      }
       final files = <String>[];
       final seen = <String>{};
       for (final path in remoteFiles) {
         final normalized = _relativeFilePath(path);
         if (seen.add(normalized)) files.add(normalized);
       }
-      if (files.isEmpty) {
-        throw StateError('No readable files found for this comic on the NAS');
-      }
-
       for (var index = 0; index < files.length; index++) {
         checkCancelled?.call();
         final relative = files[index];
@@ -336,7 +387,10 @@ class NasLibraryService {
         if (bytes == null || bytes.isEmpty) {
           throw StateError('NAS file not found: $relative');
         }
-        final expected = manifest[joinRemotePath([comic.directory, relative])];
+        final expected = manifest?[joinRemotePath([comic.directory, relative])];
+        if (manifest != null && expected == null) {
+          throw StateError('No checksum for NAS file: $relative');
+        }
         if (expected != null &&
             (bytes.length != expected.size ||
                 sha256.convert(bytes).toString() != expected.hash)) {
@@ -360,30 +414,58 @@ class NasLibraryService {
         ...downloadedChapters,
       }.toList();
       final localComic = LocalComic(
-        id: comic.id,
+        id: localId,
         title: comic.title,
         subtitle: comic.subtitle,
         tags: List<String>.from(comic.tags),
         directory: LocalManager().relativeDirectoryOf(base.path),
-        chapters: comic.chapters,
+        chapters: mergeNasChapters(existing?.chapters, comic.chapters),
         cover: comic.cover.trim().isEmpty ? '' : _relativeFilePath(comic.cover),
         comicType: type,
         originalSourceKey: comic.resolvedSourceKey,
         downloadedChapters: allDownloadedChapters,
-        createdAt: comic.createdAt ?? DateTime.now(),
+        createdAt: existing?.createdAt ?? comic.createdAt ?? DateTime.now(),
       );
       checkCancelled?.call();
+      final latest = LocalManager().find(localId, type);
+      if (latest?.baseDir != existing?.baseDir ||
+          latest?.createdAt != existing?.createdAt ||
+          (existing == null &&
+              base.existsSync() &&
+              base.listSync().isNotEmpty)) {
+        throw StateError(
+          'Local library changed during NAS transfer. Retry the download.',
+        );
+      }
+      if (type == ComicType.local) {
+        final books = NasLocalBooks();
+        books.assign(localComic, comic.uuidFor(connection));
+        await books.save();
+      }
       final install = await NasFileInstall.begin(staging, base, files);
       try {
+        if (LocalManager().find(localId, type)?.baseDir != existing?.baseDir) {
+          throw StateError(
+            'Local comic ID changed during NAS transfer. Retry the download.',
+          );
+        }
         await LocalManager().add(localComic);
       } catch (_) {
         await install.rollback();
         rethrow;
       }
       await install.finish();
-      final persisted = LocalManager().find(comic.id, type) ?? localComic;
+      final persisted = LocalManager().find(localId, type) ?? localComic;
+      lastDownloadVerified = manifest != null;
       try {
-        await NasManager.instance.markComicSynced(connection.id, persisted);
+        if (lastDownloadVerified) {
+          await NasManager.instance.markComicsSynced(
+            connection.id,
+            [persisted],
+            expectedConnection: connection,
+            revision: comic.revision,
+          );
+        }
       } catch (error, stack) {
         Log.error(
           'NAS',
@@ -404,7 +486,7 @@ class NasLibraryService {
         );
       }
     }
-  }
+  }, checkCancelled: checkCancelled);
 
   NasLibrarySession openSession() => NasLibrarySession._(this);
 
@@ -425,7 +507,7 @@ class NasLibraryService {
                   !entry.isDirectory &&
                   !entry.name.startsWith('.') &&
                   !entry.name.toLowerCase().startsWith('cover.') &&
-                  _isImage(entry.name),
+                  isNasPage(entry.name),
             )
             .map((entry) => entry.name)
             .toList()
@@ -454,6 +536,7 @@ class NasLibraryService {
   Future<String> _findLocalDirectory(
     NasLibraryComic comic,
     LocalComic? existing,
+    String localId,
   ) async {
     if (existing != null) return existing.baseDir;
 
@@ -483,19 +566,13 @@ class NasLibraryService {
       }
     }
     final directory = await LocalManager().findValidDirectory(
-      comic.id,
+      localId,
       comic.comicType,
       comic.title,
       author: comic.subtitle,
       sourceKey: comic.resolvedSourceKey,
     );
     return directory.path;
-  }
-
-  bool _isImage(String path) {
-    final dot = path.lastIndexOf('.');
-    return dot >= 0 &&
-        _imageExtensions.contains(path.substring(dot + 1).toLowerCase());
   }
 
   int _compareImageNames(String a, String b) {
@@ -509,7 +586,7 @@ class NasLibraryService {
   Future<T> _withClient<T>(
     Future<T> Function(NasRemoteClient client) action,
   ) async {
-    final client = createNasRemoteClient(connection);
+    final client = _clientFactory(connection);
     try {
       await client.connect();
       return await action(client);
@@ -545,7 +622,7 @@ class NasLibrarySession {
   Future<NasRemoteClient> _connectedClient() async {
     final current = _client;
     if (current != null) return current;
-    final client = createNasRemoteClient(_service.connection);
+    final client = _service._clientFactory(_service.connection);
     try {
       await client.connect();
       _client = client;
