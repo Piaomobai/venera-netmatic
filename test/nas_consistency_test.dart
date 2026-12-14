@@ -15,6 +15,7 @@ import 'package:venera_netmatic/foundation/nas/nas_library.dart';
 import 'package:venera_netmatic/foundation/nas/nas_manager.dart';
 import 'package:venera_netmatic/foundation/nas/nas_manifest.dart';
 import 'package:venera_netmatic/foundation/nas/nas_remote_client.dart';
+import 'package:venera_netmatic/utils/webdav_paths.dart';
 
 const _target = NasConnection(
   id: 'nas',
@@ -117,6 +118,12 @@ class _MemoryNas implements NasRemoteClient, NasExclusiveDirectories {
   }
 }
 
+class _RejectingNas extends _MemoryNas {
+  @override
+  Future<void> createExclusive(String path) async =>
+      throw StateError('MKCOL 403');
+}
+
 LocalComic book(String dir, {String id = '1', String? chapter}) => LocalComic(
   id: id,
   title: dir,
@@ -181,11 +188,16 @@ void main() {
         isTrue,
       );
       var ran = false;
-      await withNasWriter(remote, 'meta', (_) async {
-        ran = true;
-        final mine = await readNasLock(remote, 'meta');
-        expect(mine?.lockId, isNot('old'));
-      });
+      await withNasWriter(
+        remote,
+        'meta',
+        heartbeat: const Duration(milliseconds: 10),
+        (_) async {
+          ran = true;
+          final mine = await readNasLock(remote, 'meta');
+          expect(mine?.lockId, isNot('old'));
+        },
+      );
       expect(ran, isTrue);
       expect(remote.locked, isEmpty);
       expect(remote.files.containsKey('meta/write.lock.json'), isFalse);
@@ -644,5 +656,98 @@ void main() {
     final map = NasOwnership([first, second]);
     expect(map.owner(File('${second.baseDir}/1/2.jpg')), second);
     expect(map.owner(File('${second.baseDir}-other/1.jpg')), first);
+  });
+
+  test('a lock whose heartbeat keeps changing is not taken over', () async {
+    remote.locked.add('meta/write.lock');
+    var beat = DateTime.now().subtract(const Duration(minutes: 30));
+    void write() => remote.put(
+      'meta/write.lock.json',
+      NasLockInfo(lockId: 'skewed', device: 'fast', heartbeatAt: beat).toJson(),
+    );
+    write();
+    // A live writer whose clock is behind still refreshes its holder.
+    final refresher = Timer.periodic(const Duration(milliseconds: 5), (_) {
+      beat = beat.add(const Duration(seconds: 1));
+      write();
+    });
+    try {
+      await expectLater(
+        withNasWriter(
+          remote,
+          'meta',
+          heartbeat: const Duration(milliseconds: 40),
+          (_) async => fail('took over a live lock'),
+        ),
+        throwsA(isA<NasLockBusyError>()),
+      );
+    } finally {
+      refresher.cancel();
+    }
+    expect(remote.locked, contains('meta/write.lock'));
+  });
+
+  test('a failed create without any lock keeps the original error', () async {
+    final failing = _RejectingNas();
+    await expectLater(
+      withNasWriter(failing, 'meta', (_) async => fail('entered')),
+      throwsA(
+        isA<StateError>().having((e) => e.message, 'message', 'MKCOL 403'),
+      ),
+    );
+  });
+
+  test('a lock that cannot be released still expires on its own', () async {
+    remote.failRelease = true;
+    final holder = NasLockInfo(
+      lockId: 'mine',
+      heartbeatAt: DateTime.now().subtract(const Duration(hours: 1)),
+    );
+    await expectLater(
+      withNasWriter(remote, 'meta', holder: holder, (_) async {}),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          contains('expires'),
+        ),
+      ),
+    );
+    final left = await readNasLock(remote, 'meta');
+    expect(left?.lockId, 'mine');
+    expect(left!.isStale(DateTime.now()), isFalse);
+  });
+
+  test('a writer whose holder file disappears stops writing', () async {
+    await expectLater(
+      withNasWriter(
+        remote,
+        'meta',
+        heartbeat: const Duration(milliseconds: 10),
+        (lease) async {
+          remote.files.remove('meta/write.lock.json');
+          await Future<void>.delayed(const Duration(milliseconds: 60));
+          lease.check();
+        },
+      ),
+      throwsA(isA<NasLockLostError>()),
+    );
+  });
+
+  test('WebDAV paths encode reserved characters per segment', () {
+    expect(
+      encodeWebDavPath('Venera/Batman #1/1.jpg'),
+      '/Venera/Batman%20%231/1.jpg',
+    );
+    expect(encodeWebDavPath('a/100%/b'), '/a/100%25/b');
+    expect(
+      encodeWebDavPath('漫画/第1话'),
+      '/${Uri.encodeComponent('漫画')}/${Uri.encodeComponent('第1话')}',
+    );
+    expect(
+      encodeWebDavPath('_venera/write.lock', directory: true),
+      '/_venera/write.lock/',
+    );
+    expect(encodeWebDavPath('', directory: true), '/');
   });
 }

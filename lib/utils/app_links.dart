@@ -34,7 +34,11 @@ Future<bool> handleAppLink(Uri uri) async {
         }
         if (id != null) {
           final resolvedId = id;
-          for (var i = 0; i < 5 && App.mainNavigatorKey?.currentContext == null; i++) {
+          for (
+            var i = 0;
+            i < 5 && App.mainNavigatorKey?.currentContext == null;
+            i++
+          ) {
             await Future.delayed(const Duration(milliseconds: 100));
           }
           final ctx = App.mainNavigatorKey?.currentContext;

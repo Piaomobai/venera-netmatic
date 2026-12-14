@@ -34,6 +34,10 @@ String nasErrorText(Object error) {
         : 'This NAS library is locked by an interrupted or older client (@a). After making sure no other device is writing, use Unlock NAS library in Settings > Network > NAS Storage.'
               .tlParams({'a': holder});
   }
+  if (error is NasLockLostError && error.indexCommitted) {
+    return 'Another device took over the NAS write lock after this device updated the library index. The comics are in the index, but the app data backup may overlap the other device. Upload again if you need a current app data backup.'
+        .tl;
+  }
   if (error is NasLockLostError) {
     return 'Another device took over the NAS write lock while this device was not responding. The library index was not changed. Upload again so it includes these files.'
         .tl;

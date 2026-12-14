@@ -11,6 +11,7 @@ import 'package:venera_netmatic/network/app_dio.dart';
 import 'package:venera_netmatic/utils/data.dart';
 import 'package:uuid/uuid.dart';
 import 'package:webdav_client/webdav_client.dart' hide File;
+import 'package:venera_netmatic/utils/webdav_paths.dart';
 
 import 'package:venera_netmatic/utils/translations.dart';
 
@@ -31,9 +32,16 @@ class DataSync with ChangeNotifier {
   }
 
   @visibleForTesting
-  DataSync.forTesting(Client client) : _client = client;
+  DataSync.forTesting(Client client)
+    : _client = client,
+      _move = ((client, from, to) => client.rename(from, to, false));
 
   Client? _client;
+
+  /// Renames without overwriting. The client's own MOVE encodes the
+  /// destination twice, which breaks base URLs that contain `%`.
+  Future<void> Function(Client client, String from, String to) _move =
+      (client, from, to) => webDavMove(client, from, to, overwrite: false);
   int _generation = 0;
 
   /// Invalidates queued automatic work, including work for another endpoint.
@@ -213,10 +221,17 @@ class DataSync with ChangeNotifier {
       if (!allowed()) return false;
       try {
         await client.write(temporary, bytes);
-        if (!allowed()) return false;
+        if (!allowed()) {
+          // Auto sync was turned off meanwhile: do not leave the partial
+          // upload behind on the server.
+          try {
+            await client.remove(temporary);
+          } catch (_) {}
+          return false;
+        }
         // Never fall back to overwriting another device's backup. Unique
         // names preserve both revisions even on servers ignoring Overwrite.
-        await client.rename('/$temporary', '/$name', false);
+        await _move(client, '/$temporary', '/$name');
       } catch (_) {
         if (allowed()) {
           try {
