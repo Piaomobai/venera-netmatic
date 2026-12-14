@@ -1,0 +1,22 @@
+# Optional OPDS catalog for KOReader, Panels, Chunky and other OPDS readers.
+#
+#   python3 tool/headless_setup.py --opds
+#   docker compose -f compose.yaml -f compose.opds.yaml up -d --wait
+#
+# The catalog is read-only and protected by HTTP Basic auth. It listens on
+# 127.0.0.1 by default; set VENERA_OPDS_BIND=0.0.0.0 (or a LAN address) to let
+# other devices connect, preferably behind a TLS reverse proxy.
+# See doc/opds_and_remote_library.md.
+services:
+  worker:
+    environment:
+      VENERA_OPDS_LISTEN: '0.0.0.0:8081'
+      VENERA_OPDS_CREDENTIALS_FILE: /run/secrets/opds_credentials
+      VENERA_OPDS_INCLUDE_NAS: '${VENERA_OPDS_INCLUDE_NAS:-true}'
+    ports:
+      - "${VENERA_OPDS_BIND:-127.0.0.1}:${VENERA_OPDS_PORT:-8081}:8081"
+    secrets:
+      - opds_credentials
+secrets:
+  opds_credentials:
+    file: ${VENERA_OPDS_SECRET_FILE:-./.secrets/opds-credentials.json}

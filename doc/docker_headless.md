@@ -53,6 +53,17 @@ worker 使用容器默认 UTC 时区。每日、每周及 cron 计划按 worker 
 
 使用 bind mount 替换命名数据卷时，需要使目录及漫画文件对 UID 10001 可读写。API 仍只挂载 IPC 卷，不能共享应用数据目录。备份应先停止 worker，避免复制正在写入的数据库；`docker compose down` 保留命名卷，`down --volumes` 会删除数据。
 
+## 可选：OPDS 服务与远程书库
+
+worker 可以同时提供只读的 OPDS 目录，让 KOReader、Panels、Chunky 等阅读器读取容器中的本地书库和已配置的 NAS 书库（逐页串流或下载即时打包的 CBZ，已下载漫画无需转换）。默认不开启，使用叠加文件启用：
+
+```bash
+python3 tool/headless_setup.py --opds
+docker compose -f compose.yaml -f compose.opds.yaml up -d --wait
+```
+
+默认只发布到宿主机 `127.0.0.1:8081`，局域网访问请在 `.env` 设置 `VENERA_OPDS_BIND=0.0.0.0`，外网访问请加 HTTPS 反向代理。Komga、Kavita 或 OPDS 目录也可以用 `libraries add` 添加为漫画源。详见 [OPDS 服务与远程书库](opds_and_remote_library.md)。
+
 ## HTTP 接口
 
 除 `/healthz` 外均需要 `Authorization: Bearer <token>`。只接受 JSON，不启用浏览器 CORS；携带 `Origin` 的请求被拒绝。

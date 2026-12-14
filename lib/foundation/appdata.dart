@@ -177,6 +177,8 @@ class Appdata with Init {
     "defaultNasConnectionId",
     "nasSyncedComics",
     "nasLocalBooks",
+    "remoteLibraries",
+    "opdsServer",
     "disableSyncFields",
     "deviceId",
   ];
@@ -300,6 +302,14 @@ class Settings with ChangeNotifier {
     'nasLocalBooks': <String, dynamic>{},
     'nasSyncedComics':
         <String, dynamic>{}, // device-local incremental NAS markers
+    'remoteLibraries': [], // device-local OPDS/Komga/Kavita connections
+    'opdsServer': <String, dynamic>{
+      'enabled': false,
+      'port': 8081,
+      'username': 'venera',
+      'password': '',
+      'includeNas': true,
+    }, // device-local OPDS catalog server
     "disableSyncFields": "", // "field1, field2, ..."
     'dataVersion': 0,
     'dataRevision': '',

@@ -1,5 +1,12 @@
 # 更新记录
 
+## 2.8.0+27 — 2026-12-14
+
+- 新增 OPDS 服务：将本地书库与 NAS 书库发布为 OPDS 1.2 目录（含 OPDS-PSE 逐页串流、OpenSearch 搜索、HTTP Basic 认证），KOReader、Panels、Chunky、Librera 等阅读器可直接浏览、串流阅读或下载章节。下载时即时打包为附带 `ComicInfo.xml` 的 CBZ，已下载的漫画（含旧版本下载与导入的漫画）无需转换。服务只读、默认关闭；同一地址连续 10 次密码错误后暂停 5 分钟。GUI 在“设置 → 网络 → OPDS 服务”开启（Android、iOS、macOS、Windows、Linux，必须设置密码）；Headless 使用 `service serve --opds-listen`（监听非回环地址时必须提供凭据文件），Docker 使用新的 `compose.opds.yaml`（默认只发布到宿主机 127.0.0.1）。
+- 新增远程书库：可将 Komga、Kavita 或任意 OPDS 目录添加为漫画源（“设置 → 网络 → 远程书库”或漫画源页面），支持发现页、按书库分类、搜索、聚合搜索、多标签搜索与标签筛选、阅读、收藏、历史和下载到本地书库；删除连接时保留已下载漫画，重新添加同一服务器会沿用原来的漫画源。连接与 OPDS 服务设置只保存在本机，不随 WebDAV 同步。Headless 新增 `libraries list/test/add/refresh/remove` 命令。
+- macOS Release 增加本地网络服务权限，iOS/macOS 增加本地网络用途说明。
+- 文档：新增 [OPDS 服务与远程书库](doc/opds_and_remote_library.md)。
+
 ## 2.7.6+26 — 2026-12-14
 
 - CI：推送和 PR 不再自动触发任何工作流，以节省 GitHub Actions 额度。`Analyze` 和 `Headless Docker` 需要时在 Actions 页面手动运行，手动发布工作流仍会先跑 `Analyze`。应用功能与 2.7.5 相同。

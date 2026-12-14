@@ -28,5 +28,7 @@
 	<string>MainMenu</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Venera connects to NAS and remote libraries (Komga, Kavita, OPDS) and serves the OPDS catalog to readers on your local network.</string>
 </dict>
 </plist>

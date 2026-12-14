@@ -47,6 +47,7 @@ Linux 无桌面部署和 AI HTTP 接入：[Docker 与 Headless 服务](doc/docke
 - 在漫画源支持时查看评论、标签等信息；
 - 在漫画源支持时登录、评论和评分；
 - 连接 NAS、管理远程媒体库并执行同步任务；
+- 与常用阅读器协议互通：内置 OPDS 服务（含 OPDS-PSE 逐页串流和即时打包 CBZ），让 KOReader、Panels、Chunky 等直接读取本地书库与 NAS 书库，已下载内容无需转换；并可把 Komga、Kavita 或任意 OPDS 目录添加为远程书库，像漫画源一样浏览、搜索（含聚合搜索与多标签搜索）、阅读和下载。GUI 各平台与 Headless/Docker 均可使用，详见 [OPDS 服务与远程书库](doc/opds_and_remote_library.md)；
 - 创建定时扫描、排行监控和增量下载任务；
 - AI 接入 Headless：MCP（stdio 与 HTTP）、等待结果、安全重试、按漫画源节流与限流冷却、长扫描续跑，以及默认关闭的可选输出规则和只读 token；Linux、macOS、Windows 与 Docker 均可运行，详见 [AI 接入 Headless](doc/headless_ai.md)。
 
@@ -89,6 +90,7 @@ flutter build apk --no-pub
 - [2.7.2 修复验收清单](doc/review_2.7.2.md)
 - [定时任务文档](doc/scheduled_tasks.md)
 - [Headless 模式文档](doc/headless_doc.md)
+- [OPDS 服务与远程书库](doc/opds_and_remote_library.md)
 - [Headless 漫画源登录](doc/headless_auth.md)
 - [AI 接入 Headless](doc/headless_ai.md)
 - [导入漫画文档](doc/import_comic.md)

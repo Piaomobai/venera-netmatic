@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
+import 'package:venera_netmatic/foundation/opds_server/opds_server.dart';
 import 'package:venera_netmatic/foundation/scheduler/engine.dart';
 import 'package:venera_netmatic/utils/io.dart' show overrideIO;
 import 'package:venera_netmatic/utils/request_throttle.dart';
@@ -226,6 +227,9 @@ class HeadlessService {
     );
     await queue.load();
     await downloads.load();
+    // Start the optional OPDS catalog before the IPC endpoint exists, so a
+    // bad OPDS option cannot leave a socket file behind.
+    final opds = await _startOpds();
     final ServerSocket server;
     if (tcp != null) {
       try {
@@ -305,6 +309,7 @@ class HeadlessService {
       'pid': pid,
       'socket': path,
       if (_ipcTokenPath != null) 'ipcTokenFile': _ipcTokenPath,
+      if (opds != null) 'opds': opds,
     });
     try {
       while (!control.cancelled && !control.timedOut) {
@@ -313,6 +318,7 @@ class HeadlessService {
     } finally {
       closing = true;
       timer.cancel();
+      await OpdsServer.instance.stop();
       await server.close();
       await subscription.cancel();
       for (final client in _activeClients.toList()) {
@@ -336,6 +342,79 @@ class HeadlessService {
     }
     control.check();
     return const CliResult(null, message: 'Worker stopped.');
+  }
+
+  /// Starts the read-only OPDS catalog when `--opds-listen` or
+  /// `VENERA_OPDS_LISTEN` is set. A non-loopback address requires Basic auth
+  /// credentials (`--opds-credentials-file` / `VENERA_OPDS_CREDENTIALS_FILE`,
+  /// JSON `{"username": "...", "password": "..."}`).
+  Future<String?> _startOpds() async {
+    final env = Platform.environment;
+    final listen = request.options['opds-listen'] ?? env['VENERA_OPDS_LISTEN'];
+    if (listen == null || listen.trim().isEmpty) return null;
+    final endpoint = OpdsServerConfig.parseListen(listen);
+    if (endpoint == null) {
+      throw const CliException(
+        'invalid_arguments',
+        'Use --opds-listen PORT or HOST:PORT.',
+        exitCode: 2,
+      );
+    }
+    final credentialsPath =
+        request.options['opds-credentials-file'] ??
+        env['VENERA_OPDS_CREDENTIALS_FILE'];
+    var username = '';
+    var password = '';
+    if (credentialsPath != null && credentialsPath.trim().isNotEmpty) {
+      final file = File(credentialsPath);
+      List<int> bytes;
+      try {
+        if (await file.length() > SourceCredentials.maxBytes) {
+          throw const FormatException();
+        }
+        bytes = await file.readAsBytes();
+      } catch (_) {
+        throw const CliException(
+          'credentials_unreadable',
+          'Could not read the OPDS credentials file.',
+          exitCode: 2,
+        );
+      }
+      final credentials = SourceCredentials.decode(bytes);
+      if (credentials.password == null) {
+        throw const CliException(
+          'invalid_credentials',
+          'OPDS credentials need a username and password.',
+          exitCode: 2,
+        );
+      }
+      username = credentials.username!;
+      password = credentials.password!;
+    } else if (!endpoint.$1.isLoopback) {
+      throw const CliException(
+        'invalid_arguments',
+        'An OPDS server outside loopback needs --opds-credentials-file.',
+        exitCode: 2,
+      );
+    }
+    try {
+      await OpdsServer.instance.start(
+        OpdsServerConfig(
+          address: endpoint.$1,
+          port: endpoint.$2,
+          username: username,
+          password: password,
+          includeNas: env['VENERA_OPDS_INCLUDE_NAS'] != 'false',
+        ),
+      );
+    } on SocketException catch (e) {
+      throw CliException(
+        'app_busy',
+        'The OPDS port is not available: ${e.message}',
+        exitCode: 3,
+      );
+    }
+    return '${endpoint.$1.address}:${OpdsServer.instance.port}';
   }
 
   Future<void> _client(Socket socket) async {

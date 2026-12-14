@@ -11,6 +11,7 @@ import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/foundation/comic_type.dart';
 import 'package:venera_netmatic/foundation/history.dart';
+import 'package:venera_netmatic/foundation/remote_library/remote_library.dart';
 import 'package:venera_netmatic/foundation/res.dart';
 import 'package:venera_netmatic/pages/category_comics_page.dart';
 import 'package:venera_netmatic/pages/search_result_page.dart';
@@ -58,6 +59,11 @@ class ComicSourceManager with ChangeNotifier, Init {
     _loadErrors.clear();
     await JsEngine().ensureInit();
     final path = "${App.dataPath}/comic_source";
+    // Remote libraries (OPDS, Komga, Kavita) are built-in sources configured
+    // in settings; they do not depend on the script directory.
+    for (final source in RemoteLibraryManager.instance.buildSources()) {
+      add(source);
+    }
     if (!(await Directory(path).exists())) {
       Directory(path).create();
       return;
@@ -405,7 +411,61 @@ class ComicSource {
     this.archiveDownloader,
     this._hasInitHook,
   );
+
+  /// A source implemented in Dart instead of a JavaScript file, such as a
+  /// remote library (OPDS, Komga, Kavita). It is managed by the app itself,
+  /// so it has no script file, update URL, comments or account flow.
+  ComicSource.builtin({
+    required this.name,
+    required this.key,
+    required this.version,
+    this.categoryData,
+    this.categoryComicsData,
+    this.explorePages = const [],
+    this.searchPageData,
+    required this.loadComicInfo,
+    required this.loadComicPages,
+    this.getImageLoadingConfig,
+    this.getThumbnailLoadingConfig,
+    this.imageBytesLoader,
+    this.linkHandler,
+    this.translations,
+  }) : account = null,
+       favoriteData = null,
+       settings = null,
+       loadComicThumbnail = null,
+       filePath = '$builtinPathPrefix$key',
+       url = '',
+       commentsLoader = null,
+       sendCommentFunc = null,
+       chapterCommentsLoader = null,
+       sendChapterCommentFunc = null,
+       likeOrUnlikeComic = null,
+       voteCommentFunc = null,
+       likeCommentFunc = null,
+       idMatcher = null,
+       handleClickTagEvent = null,
+       onTagSuggestionSelected = null,
+       enableTagsSuggestions = false,
+       enableTagsTranslate = false,
+       starRatingFunc = null,
+       archiveDownloader = null,
+       _hasInitHook = false;
+
+  static const builtinPathPrefix = 'builtin:';
+
+  /// Whether the app created this source in Dart. Built-in sources are
+  /// configured on their own settings page and never edited as files.
+  bool get isBuiltin => filePath.startsWith(builtinPathPrefix);
+
+  /// Loads an image whose bytes cannot be fetched with a plain HTTP request,
+  /// for example a page inside a remote archive. When set, it replaces the
+  /// HTTP request for comic images (reader and downloads).
+  ComicImageBytesLoader? imageBytesLoader;
 }
+
+typedef ComicImageBytesLoader =
+    Future<Uint8List> Function(String imageKey, String comicId, String epId);
 
 class AccountConfig {
   final LoginFunction? login;

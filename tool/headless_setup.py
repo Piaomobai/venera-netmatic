@@ -27,3 +27,35 @@ else:
     # to read the file. The parent remains 0700 to protect it on the host.
     target.chmod(0o444)
     print('API token created in .secrets/api-token (value not displayed).')
+
+# Optional OPDS catalog credentials, used by compose.opds.yaml. Created only
+# with --opds. Like the API token, the value is not printed: read it from the
+# file when configuring a reader app.
+import json
+import sys
+if '--opds' in sys.argv[1:]:
+    opds = root / 'opds-credentials.json'
+    if opds.is_symlink():
+        raise SystemExit('Refusing symlinked OPDS credentials.')
+    try:
+        descriptor = os.open(opds, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        try:
+            current = json.loads(opds.read_text())
+            valid = (isinstance(current, dict)
+                     and set(current) == {'username', 'password'}
+                     and all(isinstance(v, str) and v for v in current.values()))
+        except ValueError:
+            valid = False
+        if not valid:
+            raise SystemExit('Existing OPDS credentials are invalid; replace them manually.')
+        opds.chmod(0o444)
+        print('Existing OPDS credentials retained.')
+    else:
+        password = secrets.token_urlsafe(18)
+        with os.fdopen(descriptor, 'w') as stream:
+            json.dump({'username': 'venera', 'password': password}, stream)
+            stream.write('\n')
+        opds.chmod(0o444)
+        print('OPDS credentials created in .secrets/opds-credentials.json '
+              '(value not displayed).')

@@ -11,6 +11,7 @@ import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/network/app_dio.dart';
 import 'package:venera_netmatic/network/cache.dart';
 import 'package:venera_netmatic/network/cookie_jar.dart';
+import 'package:venera_netmatic/pages/settings/settings_page.dart';
 import 'package:venera_netmatic/pages/webview.dart';
 import 'package:venera_netmatic/utils/ext.dart';
 import 'package:venera_netmatic/utils/io.dart';
@@ -159,7 +160,7 @@ class _BodyState extends State<_Body> {
       slivers: [
         SliverAppbar(title: Text('Comic Source'.tl), style: AppbarStyle.shadow),
         buildCard(context),
-        for (var source in ComicSource.all())
+        for (var source in ComicSource.all().where((s) => !s.isBuiltin))
           _SliverComicSource(
             key: ValueKey(source.key),
             source: source,
@@ -273,6 +274,16 @@ class _BodyState extends State<_Body> {
                   icon: Icon(Icons.file_open_outlined),
                   label: Text("Use a config file".tl),
                   onPressed: _selectFile,
+                ),
+                FilledButton.tonalIcon(
+                  icon: Icon(Icons.dns_outlined),
+                  label: Text("Remote Libraries".tl),
+                  onPressed: () {
+                    showPopUpWidget(
+                      App.rootContext,
+                      const RemoteLibrarySettingsView(),
+                    );
+                  },
                 ),
                 FilledButton.tonalIcon(
                   icon: Icon(Icons.help_outline),

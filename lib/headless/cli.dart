@@ -106,7 +106,11 @@ class CliRequest {
   // command -> (minimum positional arguments, maximum, accepted options).
   static const specs = <String, (int, int, Set<String>)>{
     'help': (0, 2, {}),
-    'service serve': (0, 0, {'socket', 'ipc-token-file'}),
+    'service serve': (
+      0,
+      0,
+      {'socket', 'ipc-token-file', 'opds-listen', 'opds-credentials-file'},
+    ),
     'sources list': (0, 0, {}),
     'sources status': (1, 1, {}),
     'sources login': (
@@ -188,6 +192,11 @@ class CliRequest {
     'nas unlock': (1, 1, {'yes'}),
     'nas upload': (1, 1, {}),
     'nas download': (3, 3, {}),
+    'libraries list': (0, 0, {}),
+    'libraries test': (1, 1, {}),
+    'libraries add': (3, 3, {'credentials-file', 'credentials-stdin'}),
+    'libraries refresh': (1, 1, {}),
+    'libraries remove': (1, 1, {}),
     'webdav up': (0, 0, {}),
     'webdav down': (0, 0, {}),
     'updatescript all': (0, 0, {}),

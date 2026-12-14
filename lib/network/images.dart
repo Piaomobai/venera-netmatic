@@ -223,6 +223,20 @@ abstract class ImageDownloader {
       return;
     }
 
+    final bytesLoader = sourceKey == null
+        ? null
+        : ComicSource.find(sourceKey)?.imageBytesLoader;
+    if (bytesLoader != null) {
+      final data = await bytesLoader(imageKey, cid, eid);
+      await CacheManager().writeCache(cacheKey, data);
+      yield ImageDownloadProgress(
+        currentBytes: data.length,
+        totalBytes: data.length,
+        imageBytes: data,
+      );
+      return;
+    }
+
     Future<Map<String, dynamic>?> Function()? onLoadFailed;
 
     var configs = <String, dynamic>{};

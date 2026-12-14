@@ -55,5 +55,7 @@
   <string>Ensure that the operation is being performed by the user themselves.</string>
   <key>LSApplicationCategoryType</key>
   <string>public.app-category.books</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Venera connects to NAS and remote libraries (Komga, Kavita, OPDS) and serves the OPDS catalog to readers on your local network.</string>
 </dict>
 </plist>
