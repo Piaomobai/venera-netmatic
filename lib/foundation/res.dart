@@ -34,3 +34,9 @@ class Res<T> {
         subData = null,
         errorMessage = err;
 }
+
+/// `subData` of an empty page whose list is not finished yet (a paused tag
+/// filter scan). The page list must not treat that page as the last one.
+class MorePagesPending {
+  const MorePagesPending();
+}

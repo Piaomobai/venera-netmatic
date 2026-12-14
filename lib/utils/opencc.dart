@@ -18,6 +18,16 @@ abstract class OpenCC {
       _s2t[s] = t;
       _t2s[t] = s;
     }
+    // The table maps each simplified character to one traditional form, so
+    // other traditional forms of the same character would stay unconverted
+    // (頭髮, 乾淨, 這裡, 著名). Add them for traditional-to-simplified only.
+    const extra = {
+      '髮': '发', '乾': '干', '幹': '干', '裡': '里', '裏': '里', '著': '着',
+      '鬆': '松', '麵': '面', '鬍': '胡', '臺': '台', '檯': '台', '颱': '台',
+      '隻': '只', '祇': '只', '製': '制', '複': '复', '鍾': '钟', '鐘': '钟',
+      '餘': '余', '佔': '占', '彆': '别', '噁': '恶', '畫': '画', '劃': '划',
+    };
+    extra.forEach((t, s) => _t2s.putIfAbsent(t.runes.first, () => s.runes.first));
   }
 
   static bool hasChineseSimplified(String text) {

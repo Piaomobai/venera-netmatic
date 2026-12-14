@@ -229,6 +229,10 @@ class _SearchResultPageState extends State<SearchResultPage> {
       key: '$sourceKey\u0000$text\u0000$options',
       sourceKey: sourceKey,
       baseTerms: baseTerms,
+      searchOptions: options,
+      keywordSuffix: splitMultiTagInput(
+        text,
+      ).where((e) => e.startsWith('language:')).join(' '),
       loadPage: data.loadPage == null
           ? null
           : (i) => data.loadPage!(text, i, options),

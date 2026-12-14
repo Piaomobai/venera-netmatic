@@ -512,10 +512,11 @@ class LocalManager with ChangeNotifier {
     final res = _db.select(
       '''
       SELECT * FROM comics
-      WHERE title LIKE ? OR tags LIKE ? OR subtitle LIKE ? OR directory LIKE ?
+      WHERE title LIKE ?1 ESCAPE '\\' OR tags LIKE ?1 ESCAPE '\\'
+        OR subtitle LIKE ?1 ESCAPE '\\' OR directory LIKE ?1 ESCAPE '\\'
       ORDER BY created_at DESC;
     ''',
-      ['%$keyword%', '%$keyword%', '%$keyword%', '%$keyword%'],
+      [likePattern(keyword)],
     );
     return res.map((row) => LocalComic.fromRow(row)).toList();
   }
@@ -959,6 +960,11 @@ class LocalManager with ChangeNotifier {
     return result;
   }
 }
+
+/// A `LIKE ? ESCAPE '\\'` pattern matching [text] anywhere, with `%` and `_`
+/// in [text] taken literally.
+String likePattern(String text) =>
+    '%${text.replaceAll('\\', '\\\\').replaceAll('%', '\\%').replaceAll('_', '\\_')}%';
 
 enum LocalSortType {
   name("name"),

@@ -708,6 +708,14 @@ class MultiTagSourceFetcher {
     if (status.state == MultiTagSourceState.error) {
       return Res(null, errorMessage: status.errors.firstOrNull);
     }
+    // One query of this page failed in a way worth retrying (timeout,
+    // network, 429/5xx) while others returned results. Report the page as
+    // failed, so a retry reads it again instead of silently skipping it.
+    for (final error in status.errors) {
+      if (SourceRequestThrottle.isRetryable(error)) {
+        return Res(null, errorMessage: error);
+      }
+    }
     return Res(
       FilteredFetchResult(
         items: [
@@ -831,10 +839,10 @@ class _MultiTagSearchResultPageState extends State<MultiTagSearchResultPage> {
   }
 
   bool highlight(Comic comic, String tag) {
-    var n = expander.normalize(tag);
+    var n = MatchText(tag, expander.normalize);
     for (var g in groups) {
       if (g.excluded) continue;
-      if (g.matchKeys.any((k) => k.isNotEmpty && n.contains(k))) return true;
+      if (n.matches(g)) return true;
     }
     return false;
   }

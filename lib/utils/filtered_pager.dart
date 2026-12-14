@@ -100,6 +100,9 @@ class FilteredPager extends ChangeNotifier {
 
   bool get paused => pauseReason != null;
 
+  /// The user pressed Stop; the scan pauses at the next opportunity.
+  bool get stopRequested => _stopRequested;
+
   bool _stopRequested = false;
 
   bool cancelled = false;
@@ -275,7 +278,12 @@ class FilteredPager extends ChangeNotifier {
     if (cancelled && !exhausted && _buffer.length < need) {
       return const Res(null, errorMessage: 'Cancelled');
     }
-    return Res(itemsForPage(page), subData: totalPages);
+    final items = itemsForPage(page);
+    return Res(
+      items,
+      subData: totalPages ??
+          (items.isEmpty && paused ? const MorePagesPending() : null),
+    );
   }
 
   bool _disposed = false;
@@ -310,11 +318,15 @@ class LocalTagFilter {
     for (var g in groups.where((g) => g.excluded)) {
       if (comicMatchesGroup(comic, g, normalize) == true) return false;
     }
+    // A tag that definitely fails rejects the comic even when an earlier
+    // tag could not be decided.
+    var unknown = false;
     for (var g in groups.where((g) => !g.excluded)) {
       var r = comicMatchesGroup(comic, g, normalize);
-      if (r != true) return r;
+      if (r == false) return false;
+      if (r == null) unknown = true;
     }
-    return true;
+    return unknown ? null : true;
   }
 
   bool _excluded(Comic comic) => groups.any(
@@ -350,13 +362,35 @@ class LocalTagFilter {
   }
 
   bool highlight(String tag) {
-    var n = normalize(tag);
+    var n = MatchText(tag, normalize);
     for (var g in groups) {
       if (g.excluded) continue;
-      if (g.matchKeys.any((k) => k.isNotEmpty && n.contains(k))) return true;
+      if (n.matches(g)) return true;
     }
     return false;
   }
+}
+
+/// 分类名是否像标签：第一页带标签的漫画中至少一半命中该分类。
+/// 不是标签的分类（“最新”“排行榜”）无法在本地校验，从追加的标签开始搜索会把
+/// 几乎所有结果判为不符合，只能沿用当前列表在本地筛选。
+bool baseLooksLikeTag(
+  List<Comic> firstPage,
+  List<MultiTagTermGroup> baseGroups,
+  String Function(String) normalize,
+) {
+  if (baseGroups.isEmpty) return true;
+  final tagged = firstPage
+      .where((c) => c.tags != null && c.tags!.isNotEmpty)
+      .toList();
+  if (tagged.isEmpty) return false;
+  final hits = tagged
+      .where(
+        (c) =>
+            baseGroups.every((g) => comicMatchesGroup(c, g, normalize) == true),
+      )
+      .length;
+  return hits * 2 >= tagged.length;
 }
 
 /// 把来源的“按页读取”函数包装成筛选分页器的抓取函数。

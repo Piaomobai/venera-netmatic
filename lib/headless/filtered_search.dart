@@ -88,6 +88,7 @@ extension FilteredSearchCommands on HeadlessCommands {
       final scan = await scanFiltered(
         s: s,
         baseTerms: [category],
+        baseIsCategory: true,
         loadPage: (page) => categories.load(category, param, options, page),
         startPage: request.integer('page', 1, min: 1),
       );
@@ -193,6 +194,9 @@ extension FilteredSearchCommands on HeadlessCommands {
     Future<Res<List<Comic>>> Function(String? cursor)? loadNext,
     required int startPage,
     String? startCursor,
+    bool baseIsCategory = false,
+    List<String>? searchOptions,
+    String keywordSuffix = '',
   }) async {
     final expander = appExpander();
     final (accepted, rejected) = checkFilterTerms(baseTerms, expander);
@@ -269,13 +273,25 @@ extension FilteredSearchCommands on HeadlessCommands {
         s,
         minInterval: requestInterval,
         isCancelled: cancelled,
+        searchOptions: searchOptions,
+        keywordSuffix: keywordSuffix,
       );
       final maxQueries =
           ((appdata.settings['multiTagSearchMaxQueries'] as num?) ?? 4)
               .toInt()
               .clamp(1, 8);
       MultiTagTermGroup? start;
-      if (strategy == 'input') {
+      // 分类名不是标签时无法在本地校验，只能沿用当前列表（与图形界面相同）。
+      var categoryVerifiable = true;
+      if (baseIsCategory && baseGroups.isNotEmpty) {
+        final first = await control.wait(cached(1), timeout: budget);
+        categoryVerifiable =
+            first.success &&
+            baseLooksLikeTag(first.data, baseGroups, expander.normalize);
+      }
+      if (!categoryVerifiable) {
+        start = null;
+      } else if (strategy == 'input') {
         start = positive.first;
       } else {
         // 自动：比较当前列表与各筛选词的结果量，从最少见的开始。
@@ -548,6 +564,10 @@ extension FilteredSearchCommands on HeadlessCommands {
             : null,
         startPage: useCursor ? 1 : request.integer('page', 1, min: 1),
         startCursor: request.options['cursor'],
+        searchOptions: options,
+        keywordSuffix: splitMultiTagInput(
+          query,
+        ).where((e) => e.startsWith('language:')).join(' '),
       );
       return CliResult({
         'sourceKey': s.key,

@@ -1246,7 +1246,8 @@ class ComicListState extends State<ComicList> {
                 if (page > max && _page == page) {
                   _page = max;
                 }
-              } else {
+              } else if (max is! MorePagesPending) {
+                // A paused filter scan has not reached the end yet.
                 _maxPage ??= page;
               }
             });

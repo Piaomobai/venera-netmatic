@@ -174,34 +174,40 @@ extension MultiSearchCommands on HeadlessCommands {
       if (stopped || budgetHit) return;
       control.check();
       session.cancelled = false;
+      if (session.start == MultiTagStartStrategy.auto &&
+          session.groups.where((g) => !g.excluded).length > 1) {
+        // 自动模式下每个源各自估算结果量，从最少见的标签开始搜索。估算被
+        // 时间预算打断的源不建立执行器，续跑时重新估算，不会固定成输入顺序。
+        final started = {for (final r in session.runners) r.sources.first.key};
+        await Future.wait([
+          for (final r in session.runners)
+            r.run(pageCount: session.targetPages),
+          for (final source in session.sources)
+            if (!started.contains(source.key))
+              () async {
+                final ordered = await orderGroupsForSource(
+                  source,
+                  session.groups,
+                  session.start,
+                  options: session.options,
+                );
+                if (session.cancelled) return;
+                session.startTerms[source.key] = ordered
+                    .firstWhere((g) => !g.excluded)
+                    .input;
+                final runner = MultiTagSearchRunner(
+                  sources: [source],
+                  groups: ordered,
+                  normalize: session.normalize,
+                  options: session.options,
+                );
+                session.runners.add(runner);
+                await runner.run(pageCount: session.targetPages);
+              }(),
+        ]);
+        return;
+      }
       if (session.runners.isEmpty) {
-        if (session.start == MultiTagStartStrategy.auto &&
-            session.groups.where((g) => !g.excluded).length > 1) {
-          // 自动模式下每个源各自估算结果量，从最少见的标签开始搜索。
-          await Future.wait(
-            session.sources.map((source) async {
-              final ordered = await orderGroupsForSource(
-                source,
-                session.groups,
-                session.start,
-                options: session.options,
-              );
-              session.startTerms[source.key] = ordered
-                  .firstWhere((g) => !g.excluded)
-                  .input;
-              final runner = MultiTagSearchRunner(
-                sources: [source],
-                groups: ordered,
-                normalize: session.normalize,
-                options: session.options,
-              );
-              session.runners.add(runner);
-              if (session.cancelled) return;
-              await runner.run(pageCount: session.targetPages);
-            }),
-          );
-          return;
-        }
         session.runners.add(
           MultiTagSearchRunner(
             sources: session.sources,

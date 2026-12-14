@@ -33,6 +33,8 @@ class TagFilterState {
 
   MultiTagSourceAdapter? _adapter;
 
+  String? _adapterKey;
+
   MultiTagSourceFetcher? _fetcher;
 
   bool get active => filters.isNotEmpty;
@@ -40,12 +42,18 @@ class TagFilterState {
   /// 取得与当前列表条件 [key]（搜索词、排序等）对应的分页器；
   /// 条件、筛选词或筛选设置变化时重新建立。
   /// [loadPage] 与 [loadNext] 二选一，分别对应按页码和按游标分页的列表。
+  /// [baseIsCategory]：当前列表是分类，分类名不一定是标签，见 [baseLooksLikeTag]。
+  /// [searchOptions] 与 [keywordSuffix]：改从追加的标签搜索时沿用的搜索选项和
+  /// 附加条件（例如 `language:chinese`）。
   FilteredPager pagerFor({
     required String key,
     required String sourceKey,
     required List<String> baseTerms,
     PageLoader? loadPage,
     Future<Res<List<Comic>>> Function(String? cursor)? loadNext,
+    bool baseIsCategory = false,
+    List<String>? searchOptions,
+    String keywordSuffix = '',
   }) {
     var strategy = MultiTagSearchSettings.filterStartStrategy;
     var scanPages = MultiTagSearchSettings.scanPages;
@@ -66,11 +74,24 @@ class TagFilterState {
         ..clear()
         ..[1] = null;
     }
-    if (_adapter?.key != sourceKey) {
+    var adapterKey = [
+      sourceKey,
+      ...?searchOptions,
+      keywordSuffix,
+    ].join('\u0000');
+    if (_adapterKey != adapterKey) {
+      _adapterKey = adapterKey;
       var source = ComicSource.find(sourceKey);
       _adapter = source?.searchPageData == null
           ? null
-          : MultiTagSourceAdapter.fromComicSource(source!);
+          : MultiTagSourceAdapter.fromComicSource(
+              source!,
+              searchOptions: searchOptions,
+              keywordSuffix: keywordSuffix,
+              // Stop also interrupts the estimate of how common each tag is.
+              isCancelled: () =>
+                  _pager?.cancelled == true || _pager?.stopRequested == true,
+            );
     }
     MultiTagSearchSettings.applyThrottle();
     var expander = MultiTagSearchSettings.expander();
@@ -128,6 +149,13 @@ class TagFilterState {
           positive.isEmpty) {
         return currentFetch;
       }
+      if (baseIsCategory && baseGroups.isNotEmpty) {
+        var first = await cached(1);
+        if (!first.success ||
+            !baseLooksLikeTag(first.data, baseGroups, expander.normalize)) {
+          return currentFetch;
+        }
+      }
       MultiTagTermGroup start;
       if (strategy == MultiTagStartStrategy.input) {
         start = positive.first;
@@ -143,7 +171,7 @@ class TagFilterState {
         }
         var sizes = <int?>[baseSize];
         for (var g in positive) {
-          if (pager.cancelled) return currentFetch;
+          if (pager.cancelled || pager.stopRequested) return currentFetch;
           sizes.add(
             await estimateGroupSize(
               adapter,

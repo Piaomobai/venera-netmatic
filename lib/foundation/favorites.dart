@@ -538,6 +538,15 @@ class LocalFavoritesManager with ChangeNotifier, Init {
         throw "name is empty!";
       }
     }
+    // Folder names are SQL table names; a double quote would end the quoted
+    // identifier. Rename already rejects it.
+    if (name.contains('"')) {
+      if (renameWhenInvalidName) {
+        name = name.replaceAll('"', "'");
+      } else {
+        throw Exception('Folder name cannot contain "');
+      }
+    }
     if (existsFolder(name)) {
       if (renameWhenInvalidName) {
         var prevName = name;
@@ -1019,25 +1028,29 @@ class LocalFavoritesManager with ChangeNotifier, Init {
     notifyListeners();
   }
 
+  /// SQL LIKE ignores ASCII case, so the other words are compared the same
+  /// way in Dart.
+  static bool _matchesWord(FavoriteItem comic, String keyword) {
+    keyword = keyword.trim().toLowerCase();
+    if (keyword.isEmpty) return true;
+    return comic.name.toLowerCase().contains(keyword) ||
+        comic.author.toLowerCase().contains(keyword) ||
+        comic.tags.any((element) => element.toLowerCase().contains(keyword));
+  }
+
+  /// A folder name as a quoted SQL identifier.
+  static String _table(String folder) => '"${folder.replaceAll('"', '""')}"';
+
   List<FavoriteItem> searchInFolder(String folder, String keyword) {
     var keywordList = keyword.split(" ");
-    keyword = keywordList.first;
-    keyword = "%$keyword%";
     var res = _db.select("""
-      SELECT * FROM "$folder" 
-      WHERE name LIKE ? OR author LIKE ? OR tags LIKE ? OR translated_tags LIKE ?;
-    """, [keyword, keyword, keyword, keyword]);
+      SELECT * FROM ${_table(folder)}
+      WHERE name LIKE ?1 ESCAPE '\\' OR author LIKE ?1 ESCAPE '\\'
+        OR tags LIKE ?1 ESCAPE '\\' OR translated_tags LIKE ?1 ESCAPE '\\';
+    """, [likePattern(keywordList.first)]);
     var comics = res.map((e) => FavoriteItem.fromRow(e)).toList();
-    bool test(FavoriteItem comic, String keyword) {
-      if (comic.name.contains(keyword)) {
-        return true;
-      } else if (comic.author.contains(keyword)) {
-        return true;
-      } else if (comic.tags.any((element) => element.contains(keyword))) {
-        return true;
-      }
-      return false;
-    }
+    bool test(FavoriteItem comic, String keyword) =>
+        _matchesWord(comic, keyword);
 
     for (var i = 1; i < keywordList.length; i++) {
       comics =
@@ -1048,14 +1061,14 @@ class LocalFavoritesManager with ChangeNotifier, Init {
 
   List<FavoriteItem> search(String keyword) {
     var keywordList = keyword.split(" ");
-    keyword = keywordList.first;
+    final pattern = likePattern(keywordList.first);
     var comics = <FavoriteItem>{};
     for (var table in folderNames) {
-      keyword = "%$keyword%";
       var res = _db.select("""
-        SELECT * FROM "$table" 
-        WHERE name LIKE ? OR author LIKE ? OR tags LIKE ? OR translated_tags LIKE ?;
-      """, [keyword, keyword, keyword, keyword]);
+        SELECT * FROM ${_table(table)}
+        WHERE name LIKE ?1 ESCAPE '\\' OR author LIKE ?1 ESCAPE '\\'
+          OR tags LIKE ?1 ESCAPE '\\' OR translated_tags LIKE ?1 ESCAPE '\\';
+      """, [pattern]);
       for (var comic in res) {
         comics.add(FavoriteItem.fromRow(comic));
       }
@@ -1064,20 +1077,8 @@ class LocalFavoritesManager with ChangeNotifier, Init {
       }
     }
 
-    bool test(FavoriteItem comic, String keyword) {
-      keyword = keyword.trim();
-      if (keyword.isEmpty) {
-        return true;
-      }
-      if (comic.name.contains(keyword)) {
-        return true;
-      } else if (comic.author.contains(keyword)) {
-        return true;
-      } else if (comic.tags.any((element) => element.contains(keyword))) {
-        return true;
-      }
-      return false;
-    }
+    bool test(FavoriteItem comic, String keyword) =>
+        _matchesWord(comic, keyword);
 
     return comics.where((element) {
       for (var i = 1; i < keywordList.length; i++) {

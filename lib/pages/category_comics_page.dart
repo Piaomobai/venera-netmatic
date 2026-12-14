@@ -105,6 +105,7 @@ class _CategoryComicsPageState extends State<CategoryComicsPage> {
 
   void loadOptions() async {
     final res = await optionsLoader!(widget.category, widget.param);
+    if (!mounted) return;
     if (res.error) {
       setState(() {
         error = res.errorMessage;
@@ -176,6 +177,7 @@ class _CategoryComicsPageState extends State<CategoryComicsPage> {
       key: '${widget.category}\u0000${widget.param}\u0000$optionsValue',
       sourceKey: sourceKey,
       baseTerms: [widget.category],
+      baseIsCategory: true,
       loadPage: (i) => data.load(widget.category, widget.param, optionsValue, i),
     );
     return FilteredComicList(

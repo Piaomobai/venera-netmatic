@@ -482,4 +482,60 @@ void main() {
           const Duration(seconds: 30));
     });
   });
+
+  group('word boundaries for latin match keys', () {
+    test('short keys do not match inside other words', () {
+      final e = _expander(fuzzy: false);
+      final ntr = e.expand('-ntr');
+      final bl = e.expand('-耽美');
+      for (final tag in ['mind control', 'country', 'contract']) {
+        expect(
+          comicMatchesGroup(_comic('1', tags: [tag]), ntr, e.normalize),
+          isFalse,
+          reason: tag,
+        );
+      }
+      for (final tag in ['blowjob', 'blindfold', 'blonde']) {
+        expect(
+          comicMatchesGroup(_comic('1', tags: [tag]), bl, e.normalize),
+          isFalse,
+          reason: tag,
+        );
+      }
+      expect(
+        comicMatchesGroup(_comic('1', tags: ['NTR']), ntr, e.normalize),
+        isTrue,
+      );
+      expect(
+        comicMatchesGroup(_comic('1', tags: ['other:ntr']), ntr, e.normalize),
+        isTrue,
+      );
+      expect(
+        comicMatchesGroup(
+          _comic('1', tags: ['x'], title: '[NTR]某某'),
+          ntr,
+          e.normalize,
+        ),
+        isTrue,
+      );
+    });
+
+    test('multi-word and plural tags still match', () {
+      final e = _expander(fuzzy: false);
+      final color = e.expand('全彩');
+      expect(
+        comicMatchesGroup(_comic('1', tags: ['full_color']), color, e.normalize),
+        isTrue,
+      );
+      final maid = e.expand('女仆');
+      expect(
+        comicMatchesGroup(_comic('1', tags: ['maids']), maid, e.normalize),
+        isTrue,
+      );
+      expect(
+        comicMatchesGroup(_comic('1', tags: ['连裤袜控']), e.expand('连裤袜'), e.normalize),
+        isTrue,
+      );
+    });
+  });
 }

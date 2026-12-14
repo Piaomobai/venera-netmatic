@@ -338,9 +338,10 @@ class MultiTagQueryExpander {
       var candidates = <MapEntry<String, MultiTagRef>>[];
       for (var entry in _fuzzyIndex) {
         if (entry.key == normalizedTerm) continue;
-        if (entry.key.contains(normalizedTerm) ||
-            (entry.key.runes.length >= 2 &&
-                normalizedTerm.contains(entry.key))) {
+        // Only tags that contain the input. The reverse would widen a term
+        // to generic tags it contains (黑丝袜 → 丝袜), and `-黑丝袜` would
+        // then exclude every stockings comic.
+        if (entry.key.contains(normalizedTerm)) {
           candidates.add(entry);
         }
       }
@@ -386,18 +387,29 @@ class MultiTagSourceAdapter {
     required this.name,
     required this.search,
     this.formatTag,
+    this.timesRequests = false,
   });
 
+  /// [searchOptions] and [keywordSuffix] keep the conditions of the list
+  /// being filtered (sort, language, `language:chinese`) when the scan
+  /// starts from an added tag instead.
   factory MultiTagSourceAdapter.fromComicSource(
     ComicSource source, {
     bool throttled = true,
     Duration? minInterval,
     bool Function()? isCancelled,
+    List<String>? searchOptions,
+    String keywordSuffix = '',
   }) {
     final data = source.searchPageData!;
-    final options = (data.searchOptions ?? [])
+    final defaults = (data.searchOptions ?? [])
         .map((e) => e.defaultValue)
         .toList();
+    final options =
+        searchOptions != null && searchOptions.length == defaults.length
+        ? searchOptions
+        : defaults;
+    final suffix = keywordSuffix.trim();
     String? Function(MultiTagRef ref)? formatTag;
     if (source.onTagSuggestionSelected != null) {
       formatTag = (ref) {
@@ -416,6 +428,7 @@ class MultiTagSourceAdapter {
     final cursors = <String, Map<int, String?>>{};
     final cache = <String, Res<List<Comic>>>{};
     Future<Res<List<Comic>>> raw(String keyword, int page) async {
+      if (suffix.isNotEmpty) keyword = '$keyword $suffix';
       if (data.loadPage != null) {
         return data.loadPage!(keyword, page, options);
       }
@@ -436,6 +449,7 @@ class MultiTagSourceAdapter {
       key: source.key,
       name: source.name,
       formatTag: formatTag,
+      timesRequests: throttled,
       search: (keyword, page) async {
         var id = '$keyword\u0000$page';
         var cached = cache[id];
@@ -464,6 +478,10 @@ class MultiTagSourceAdapter {
   final String? Function(MultiTagRef ref)? formatTag;
 
   final Future<Res<List<Comic>>> Function(String keyword, int page) search;
+
+  /// The throttle already limits each request and retries it; an outer
+  /// timeout would also cut queueing, 429 cooldowns and retry waits short.
+  final bool timesRequests;
 }
 
 class MultiTagSearchOptions {
@@ -551,6 +569,61 @@ List<MultiTagPlannedQuery> planQueriesForSource(
   return result;
 }
 
+/// 用于本地匹配的文本：按 [normalize] 归一化后去掉空白，同时记住原文的词边界。
+///
+/// 中文等没有词边界的文字仍按子串匹配；英文、数字开头或结尾的匹配键必须落在词
+/// 边界上，否则 `ntr` 会命中 “mind control”“country”，`bl` 会命中 “blowjob”。
+/// 结尾允许一个复数 `s`（`maid` 命中 `maids`）。
+class MatchText {
+  MatchText(String raw, String Function(String) normalize) {
+    final buffer = StringBuffer();
+    _boundaries.add(0);
+    for (final part in raw.split(RegExp(r'[\s_]+'))) {
+      buffer.write(normalize(part));
+      _boundaries.add(buffer.length);
+    }
+    compact = buffer.toString();
+  }
+
+  late final String compact;
+
+  final _boundaries = <int>{};
+
+  static bool _isWordChar(int c) =>
+      (c >= 0x30 && c <= 0x39) || (c >= 0x61 && c <= 0x7a);
+
+  bool _boundaryAt(int index) =>
+      index <= 0 ||
+      index >= compact.length ||
+      _boundaries.contains(index) ||
+      !_isWordChar(compact.codeUnitAt(index - 1)) ||
+      !_isWordChar(compact.codeUnitAt(index));
+
+  bool contains(String key) {
+    if (key.isEmpty) return false;
+    final needStart = _isWordChar(key.codeUnitAt(0));
+    final needEnd = _isWordChar(key.codeUnitAt(key.length - 1));
+    var from = 0;
+    while (true) {
+      final i = compact.indexOf(key, from);
+      if (i < 0) return false;
+      final end = i + key.length;
+      final startOk = !needStart || _boundaryAt(i);
+      final endOk =
+          !needEnd ||
+          _boundaryAt(end) ||
+          (end < compact.length &&
+              compact.codeUnitAt(end) == 0x73 &&
+              _boundaryAt(end + 1));
+      if (startOk && endOk) return true;
+      from = i + 1;
+    }
+  }
+
+  /// 是否命中 [group] 的任一匹配键。
+  bool matches(MultiTagTermGroup group) => group.matchKeys.any(contains);
+}
+
 /// 本地匹配：返回漫画是否满足 [group]。`null` 表示信息不足无法判断。
 ///
 /// 漫画带有标签时只比对标签、标题和副标题，不看简介，避免简介里随口提到的词
@@ -566,11 +639,9 @@ bool? comicMatchesGroup(
     comic.title,
     if (comic.subtitle != null) comic.subtitle!,
     if (!hasTags) comic.description,
-  ].map(normalize).toList();
+  ];
   for (var text in haystack) {
-    for (var key in group.matchKeys) {
-      if (key.isNotEmpty && text.contains(key)) return true;
-    }
+    if (MatchText(text, normalize).matches(group)) return true;
   }
   return hasTags ? false : null;
 }
@@ -786,9 +857,10 @@ class MultiTagSearchRunner {
               if (_cancelled) {
                 return Future.value(const Res<List<Comic>>([]));
               }
-              return source
-                  .search(query.keyword, page)
-                  .timeout(options.requestTimeout);
+              final request = source.search(query.keyword, page);
+              return source.timesRequests
+                  ? request
+                  : request.timeout(options.requestTimeout);
             });
           } catch (e) {
             res = Res(null, errorMessage: e.toString());
@@ -872,10 +944,10 @@ Set<String> matchedTagsOf(
 ) {
   var result = <String>{};
   for (var tag in comic.tags ?? const <String>[]) {
-    var n = normalize(tag);
+    var n = MatchText(tag, normalize);
     for (var g in groups) {
       if (g.excluded) continue;
-      if (g.matchKeys.any((k) => k.isNotEmpty && n.contains(k))) {
+      if (n.matches(g)) {
         result.add(tag);
         break;
       }
