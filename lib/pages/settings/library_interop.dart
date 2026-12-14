@@ -401,10 +401,14 @@ class _OpdsServerSettingsViewState extends State<OpdsServerSettingsView> {
   }
 
   Future<void> _apply({required bool enabled}) async {
-    final port = int.tryParse(_port.text.trim());
+    var port = int.tryParse(_port.text.trim());
     if (port == null || port < 1024 || port > 65535) {
-      context.showMessage(message: 'Use a port between 1024 and 65535'.tl);
-      return;
+      if (enabled) {
+        context.showMessage(message: 'Use a port between 1024 and 65535'.tl);
+        return;
+      }
+      // Turning the server off must work whatever the port field holds.
+      port = _config['port'] is int ? _config['port'] as int : null;
     }
     if (enabled && _password.text.isEmpty) {
       context.showMessage(message: 'Set a password first'.tl);
@@ -413,7 +417,7 @@ class _OpdsServerSettingsViewState extends State<OpdsServerSettingsView> {
     setState(() => _applying = true);
     _config
       ..['enabled'] = enabled
-      ..['port'] = port
+      ..['port'] = port ?? _config['port']
       ..['username'] = _user.text.trim().isEmpty ? 'venera' : _user.text.trim()
       ..['password'] = _password.text;
     appdata.settings['opdsServer'] = Map<String, dynamic>.from(_config);

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:isolate';
 
+import 'package:crypto/crypto.dart' show sha1;
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter/widgets.dart' show ChangeNotifier;
 import 'package:flutter_saf/flutter_saf.dart';
@@ -1012,6 +1013,14 @@ class LocalManager with ChangeNotifier {
     final result = builder.toString();
     // `.` and `..` would address the comic folder or its parent.
     if (result == '.' || result == '..') return result.replaceAll('.', '_');
+    // No file system accepts a name over 255 bytes, so such chapters could
+    // never be downloaded (OPDS chapter ids encode whole URLs). Shorter
+    // names are kept unchanged so existing downloads are still found.
+    if (utf8.encode(result).length > 255) {
+      final hash = sha1.convert(utf8.encode(name)).toString();
+      final prefix = String.fromCharCodes(result.runes.take(40));
+      return '${prefix}_$hash';
+    }
     return result;
   }
 }

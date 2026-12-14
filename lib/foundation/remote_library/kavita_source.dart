@@ -69,8 +69,17 @@ class KavitaLibraryClient extends RemoteLibraryClient {
     ];
   });
 
+  /// Cover and page URLs are stored in favorites, history and command
+  /// output, so they never contain the API key. It is added only when the
+  /// image is requested (see [_withKey]).
   String coverOf(Object seriesId) =>
-      '${api('Image/series-cover')}?seriesId=$seriesId&apiKey=$_keyParam';
+      '${api('Image/series-cover')}?seriesId=$seriesId';
+
+  /// Kavita's image endpoints authenticate with the apiKey query parameter.
+  String _withKey(String url) {
+    if (!http.isSameOrigin(url) || url.contains('apiKey=')) return url;
+    return '$url${url.contains('?') ? '&' : '?'}apiKey=$_keyParam';
+  }
 
   Comic comicOf(Map series) {
     final id = series['id'] ?? series['seriesId'];
@@ -291,7 +300,7 @@ class KavitaLibraryClient extends RemoteLibraryClient {
         return Res([
           for (var i = 0; i < pages; i++)
             '${api('Reader/image')}?chapterId=$chapterId&page=$i'
-                '&apiKey=$_keyParam&extractPdf=true',
+                '&extractPdf=true',
         ]);
       });
     } catch (e) {
@@ -303,9 +312,11 @@ class KavitaLibraryClient extends RemoteLibraryClient {
     try {
       await _authenticate();
     } catch (_) {
-      // The apiKey query parameter is enough for images on most versions.
+      // The apiKey query parameter added by [_withKey] is enough for images
+      // on most versions.
     }
     return {
+      'url': _withKey(url),
       'headers': {...http.headersFor(url), 'Accept': 'image/*'},
     };
   }
@@ -385,6 +396,7 @@ class KavitaLibraryClient extends RemoteLibraryClient {
       getImageLoadingConfig: (imageKey, comicId, epId) =>
           _imageConfig(imageKey),
       getThumbnailLoadingConfig: (imageKey) async => {
+        'url': _withKey(imageKey),
         'headers': {...http.headersFor(imageKey), 'Accept': 'image/*'},
       },
     );

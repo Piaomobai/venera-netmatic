@@ -88,8 +88,23 @@ class OpdsServer with ChangeNotifier {
 
   OpdsServerConfig? get config => _config;
 
-  Future<void> start(OpdsServerConfig config) async {
-    await stop();
+  /// start/stop run one at a time: the start-up call from init and an
+  /// Apply in settings may overlap and must not leave a second server bound.
+  Future<void> _lifecycle = Future<void>.value();
+
+  Future<T> _serialized<T>(Future<T> Function() action) {
+    final next = _lifecycle.then((_) => action());
+    _lifecycle = next.then<void>((_) {}, onError: (_) {});
+    return next;
+  }
+
+  Future<void> start(OpdsServerConfig config) =>
+      _serialized(() => _start(config));
+
+  Future<void> stop() => _serialized(_stop);
+
+  Future<void> _start(OpdsServerConfig config) async {
+    await _stop();
     try {
       final server = await HttpServer.bind(
         config.address,
@@ -104,6 +119,14 @@ class OpdsServer with ChangeNotifier {
       server.listen(
         (request) => unawaited(_handle(request)),
         onError: (Object e) => Log.error('OPDS', 'Server error: $e'),
+        // The system can close the socket of a suspended mobile app; do not
+        // keep reporting "running" afterwards.
+        onDone: () {
+          if (identical(_server, server)) {
+            _server = null;
+            notifyListeners();
+          }
+        },
       );
       Log.info('OPDS', 'Listening on ${config.address.address}:${server.port}');
     } catch (e) {
@@ -114,7 +137,7 @@ class OpdsServer with ChangeNotifier {
     }
   }
 
-  Future<void> stop() async {
+  Future<void> _stop() async {
     final server = _server;
     _server = null;
     _config = null;
@@ -285,7 +308,12 @@ class OpdsServer with ChangeNotifier {
     } catch (e, s) {
       Log.error('OPDS', '${request.uri.path}: $e', s);
       try {
-        await _error(response, HttpStatus.internalServerError, '$e');
+        // The exception text can contain absolute paths; it is logged.
+        await _error(
+          response,
+          HttpStatus.internalServerError,
+          'Internal server error',
+        );
       } catch (_) {
         // The response may already be streaming.
         try {
@@ -676,8 +704,14 @@ class OpdsServer with ChangeNotifier {
         '    <link rel="http://opds-spec.org/image/thumbnail" href="$base/cover" type="image/jpeg"/>',
       );
     if (isBook) {
-      final pages = await library.pages(comic, null);
-      buffer.write(_bookLinks(base, '-', comic.title, pages.length));
+      // One comic whose folder is missing must not break the whole feed.
+      var pageCount = 0;
+      try {
+        pageCount = (await library.pages(comic, null)).length;
+      } catch (e) {
+        Log.warning('OPDS', 'Cannot list pages of ${comic.title}: $e');
+      }
+      buffer.write(_bookLinks(base, '-', comic.title, pageCount));
     } else {
       buffer.writeln(
         '    <link rel="subsection" href="$base" type="$_acqType"/>',
@@ -712,10 +746,16 @@ class OpdsServer with ChangeNotifier {
     for (final (index, chapter)
         in chapters.indexed.skip((page - 1) * size).take(size)) {
       final id = chapter.key.isEmpty ? '-' : encodeOpdsId(chapter.key);
-      final pages = await library.pages(
-        comic,
-        chapter.key.isEmpty ? null : chapter.key,
-      );
+      List<OpdsPage> pages;
+      try {
+        pages = await library.pages(
+          comic,
+          chapter.key.isEmpty ? null : chapter.key,
+        );
+      } catch (e) {
+        Log.warning('OPDS', 'Cannot list pages of ${chapter.value}: $e');
+        pages = const [];
+      }
       entries.add(
         '  <entry>\n'
         '    <id>urn:venera:${_esc(library.key)}:${_esc(comic.id)}:$id</id>\n'

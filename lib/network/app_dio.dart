@@ -331,7 +331,13 @@ class RHttpAdapter implements HttpClientAdapter {
             sentCookies = v;
             return true;
           }
-          return crossOrigin && lower == 'authorization';
+          // Credentials must not follow a redirect to another server.
+          return crossOrigin &&
+              const {
+                'authorization',
+                'proxy-authorization',
+                'x-api-key',
+              }.contains(lower);
         });
         final jarCookies = SingleInstanceCookieJar.instance
             ?.loadForRequestCookieHeader(nextUri, sourceKey: sourceKey);

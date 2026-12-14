@@ -35,7 +35,8 @@ Venera 与常见的漫画阅读器、书库服务器互通，分两个方向：
 - NAS 书库读取 NAS 同步写入的 `_venera/library-index.json`，索引缓存 5 分钟；只列出已同步的章节。逐页阅读时复用同一个 NAS 连接，2 分钟无请求后断开。
 - 每页 50 部漫画、每个章节列表 20 章，通过 `next`/`previous` 链接翻页。
 - 服务只读：不接受上传、删除或修改，只响应 GET/HEAD。
-- 同一来源地址连续 10 次用户名或密码错误后，该地址暂停 5 分钟（返回 429）；未带凭据的首次请求不计入。
+- 同一来源地址连续 10 次用户名或密码错误后，该地址暂停 5 分钟（返回 429）；未带凭据的首次请求不计入。经反向代理访问时所有客户端共用代理的地址，可能因他人输错而一起被暂停。
+- 服务器内部错误只返回“Internal server error”，详细原因写入日志；某本漫画的文件夹缺失时，该条目显示为 0 页，不影响整个目录。
 
 ### 在 GUI 中启用（Android / iOS / macOS / Windows / Linux）
 
@@ -47,7 +48,7 @@ Venera 与常见的漫画阅读器、书库服务器互通，分两个方向：
 说明：
 
 - GUI 服务监听所有网卡，供同一局域网的设备连接，使用 HTTP Basic 认证。请勿把端口直接暴露到公网；需要外网访问时请放在带 HTTPS 的反向代理之后。
-- Android / iOS 上服务只在 Venera 位于前台时运行；切到后台后系统可能暂停它。iOS 首次启用时可能弹出“本地网络”权限请求，需要允许。
+- Android / iOS 上服务只保证在 Venera 位于前台时运行；切到后台后系统可能暂停或关闭它，回到前台时会自动重新启动。iOS 首次启用时可能弹出“本地网络”权限请求，需要允许。
 - macOS App 已有网络服务权限（`com.apple.security.network.server`）。
 - Windows 首次启用时防火墙可能询问是否允许“专用网络”访问，需要允许。
 - 设置只保存在本机（不随 WebDAV 配置同步）。
@@ -141,7 +142,7 @@ Komga 使用 1.19 起的 `POST /api/v1/series/list`、`/api/v1/books/list` 接�
 - 连接配置（地址、用户名、密码、API 密钥）只保存在本机设置中，按项目约定以明文保存，便于 Headless 给 AI 使用；不随 WebDAV 配置同步。
 - 漫画源 key 由“类型 + 地址 + 用户名”计算（如 `komga_1a2b3c4d5e`），与连接名称无关。修改地址或用户名会变成新的漫画源，旧源的历史记录仍保留但无法再打开远程详情。
 - 连接名称同时作为发现页标题，不能与其他远程书库重名。
-- 远程书库的 OPDS 书籍 ID 自带书籍链接（Kavita 的 OPDS 链接中含 API Key），会出现在阅读历史数据中；如需避免，请使用 Kavita 类型而非 OPDS 类型连接 Kavita。
+- 远程书库的 OPDS 书籍 ID 自带书籍链接（Kavita 的 OPDS 链接中含 API Key），会出现在阅读历史数据中；如需避免，请使用 Kavita 类型而非 OPDS 类型连接 Kavita：Kavita 类型保存的封面和页面地址不含 API Key，只在请求图片时临时附加；连接错误信息中的地址也只保留主机名。
 - 使用 `http://` 时凭据以明文传输，只建议在可信局域网中使用。
 
 ## 三、Headless 命令
@@ -175,7 +176,7 @@ echo '{"apiKey":"xxxxxxxx"}' | ./venera_netmatic --headless --json \
 ./venera_netmatic --headless --json downloads add komga_1a2b3c4d5e <seriesId> --chapters '["<bookId>"]'
 ```
 
-通过 HTTP API / MCP：`libraries list` 和 `libraries test` 是只读命令（只读 token 可用）；`libraries add/refresh/remove` 是写入命令。服务模式不接受 `--credentials-file`/`--credentials-stdin`（与漫画源登录相同的安全限制），因此需要认证的服务器请用下列方式之一添加：
+通过 HTTP API / MCP：`libraries list` 是只读命令（只读 token 可用）；`libraries test`（会用保存的凭据访问服务器）和 `libraries add/refresh/remove` 需要可写 token。服务模式不接受 `--credentials-file`/`--credentials-stdin`（与漫画源登录相同的安全限制），因此需要认证的服务器请用下列方式之一添加：
 
 1. 在 GUI 中添加后，把配置随数据目录导入 worker（见 [Docker 与 Headless 服务](docker_headless.md#配置漫画源和-nas)）；
 2. 暂停 worker 后用一次性 CLI 添加，例如 Docker：

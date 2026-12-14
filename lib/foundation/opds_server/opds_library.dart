@@ -257,11 +257,13 @@ class NasOpdsLibrary implements OpdsLibrary {
   }
 
   static Future<void> closeAll() async {
-    for (final entry in _sessions.values) {
+    // Timers and requests may change the map while sessions close.
+    final sessions = _sessions.values.toList();
+    _sessions.clear();
+    for (final entry in sessions) {
       entry.$2.cancel();
       await entry.$1.close();
     }
-    _sessions.clear();
     _indexCache.clear();
     _pageCache.clear();
   }

@@ -319,8 +319,15 @@ class OpdsLibraryClient extends RemoteLibraryClient {
             'startIndex': '${(page - 1) * 20}',
             'count': '20',
           });
-          if (page == 1 || template.contains('{startPage')) {
-            return await loadFeedPage(url, page);
+          if (page == 1 ||
+              template.contains('{startPage') ||
+              template.contains('{startIndex')) {
+            // The URL already points at the requested page: load it as the
+            // first page of its own feed instead of following `next` links
+            // from it (which skipped pages).
+            final res = await loadFeedPage(url, 1);
+            if (res.error || page == 1) return res;
+            return Res(res.data, subData: res.subData == null ? null : page);
           }
           return await loadFeedPage(
             fillUriTemplate(template, {'searchTerms': keyword}),
@@ -390,7 +397,7 @@ class RemoteArchiveCache {
         if (await dir.exists()) await dir.delete(recursive: true);
         await dir.create(recursive: true);
         final archive = File('${dir.path}.download');
-        await archive.writeAsBytes(await http.getBytes(url), flush: true);
+        await http.downloadToFile(url, archive);
         try {
           await CBZ.extractArchive(archive, dir);
         } finally {

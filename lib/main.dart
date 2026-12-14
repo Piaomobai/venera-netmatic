@@ -14,6 +14,7 @@ import 'components/components.dart';
 import 'components/window_frame.dart';
 import 'foundation/app.dart';
 import 'foundation/appdata.dart';
+import 'foundation/opds_server/opds_server.dart';
 import 'foundation/process_lock.dart';
 import 'headless.dart';
 import 'init.dart';
@@ -93,6 +94,12 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.hidden || state == AppLifecycleState.detached) {
       unawaited(App.local.checkpointActiveDownloads());
+    }
+    if (App.isMobile &&
+        state == AppLifecycleState.resumed &&
+        !OpdsServer.instance.isRunning) {
+      // The system may close the server socket while the app is suspended.
+      unawaited(OpdsServer.instance.applySettings());
     }
     if (!App.isMobile || !appdata.settings['authorizationRequired']) {
       return;

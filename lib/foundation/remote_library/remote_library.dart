@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show ChangeNotifier;
@@ -320,12 +321,23 @@ class RemoteLibraryHttp {
     return baseUri.resolveUri(uri).toString();
   }
 
-  /// Only send credentials to the configured server.
+  /// Only send credentials to the configured server, and never over a
+  /// weaker scheme than the one configured.
   bool _sameOrigin(Uri uri) {
     final base = Uri.parse(connection.url);
-    return uri.host.toLowerCase() == base.host.toLowerCase() &&
+    return uri.scheme.toLowerCase() == base.scheme.toLowerCase() &&
+        uri.host.toLowerCase() == base.host.toLowerCase() &&
         uri.port == base.port;
   }
+
+  bool isSameOrigin(String url) => _sameOrigin(Uri.parse(url));
+
+  /// Error text from the network layer can contain the full request URL,
+  /// including keys in the query or path (Kavita). Keep only the host.
+  static String redactUrls(String text) => text.replaceAllMapped(
+    RegExp(r'''(https?)://([^/\s'"?#]+)[^\s'"]*'''),
+    (m) => '${m[1]}://${m[2]}/…',
+  );
 
   Map<String, String> headersFor(String url) =>
       _sameOrigin(Uri.parse(url)) ? authHeaders : const {};
@@ -345,6 +357,9 @@ class RemoteLibraryHttp {
           responseType: responseType,
           validateStatus: (_) => true,
           receiveTimeout: timeout,
+          // Redirects are followed below so that credentials are only
+          // re-sent to the configured server.
+          followRedirects: false,
         ),
       );
       final Response<T> response;
@@ -367,7 +382,8 @@ class RemoteLibraryHttp {
         );
       } on DioException catch (e) {
         throw RemoteLibraryException(
-          'Cannot reach ${Uri.parse(current).host}: ${e.message ?? e.error}',
+          'Cannot reach ${Uri.parse(current).host}: '
+          '${redactUrls('${e.message ?? e.error}')}',
         );
       }
       final status = response.statusCode ?? 0;
@@ -429,6 +445,31 @@ class RemoteLibraryHttp {
       timeout: timeout,
     );
     return response.data ?? const [];
+  }
+
+  /// Streams [url] into [file] without holding the whole body in memory
+  /// (archives can be several hundred megabytes).
+  Future<void> downloadToFile(
+    String url,
+    File file, {
+    Duration timeout = const Duration(minutes: 10),
+  }) async {
+    final response = await request<ResponseBody>(
+      url,
+      responseType: ResponseType.stream,
+      timeout: timeout,
+    );
+    final body = response.data;
+    if (body == null) {
+      throw const RemoteLibraryException('Empty response from the server');
+    }
+    final sink = file.openWrite();
+    try {
+      await sink.addStream(body.stream);
+      await sink.flush();
+    } finally {
+      await sink.close();
+    }
   }
 
   dynamic _decode(String? body) {

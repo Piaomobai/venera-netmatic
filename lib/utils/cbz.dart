@@ -77,7 +77,10 @@ abstract class CBZ {
   static Future<void> extractArchive(File file, Directory out) async {
     var fileType = await checkType(file);
     if (fileType.mime == 'application/zip') {
-      await extractComicArchive(file.path, out.path);
+      // Synchronous ZIP I/O must not block the UI isolate.
+      final archive = file.path;
+      final output = out.path;
+      await Isolate.run(() => extractComicArchive(archive, output));
     } else if (fileType.mime == "application/x-7z-compressed") {
       // flutter_7zip writes each entry to `out/<name>` without checking the
       // name, so reject unsafe names before anything is written.
