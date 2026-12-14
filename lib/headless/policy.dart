@@ -1,3 +1,24 @@
+/// Keep command routing, execution deadlines and worker slot accounting in
+/// agreement. A single-page filter without a scan option stays lightweight.
+const filterCommands = {'search', 'categories get', 'tags search'};
+const filterScanOptions = {
+  'scan-pages',
+  'scan-budget',
+  'limit',
+  'offset',
+  'start',
+};
+
+bool isScanRequest(String command, Map<String, String> options) =>
+    command == 'multi-search' ||
+    (filterCommands.contains(command) &&
+        options.containsKey('filter') &&
+        filterScanOptions.any(
+          (key) => key == 'start'
+              ? (options[key] ?? 'current') != 'current'
+              : options.containsKey(key),
+        ));
+
 /// Explicit limits also apply to one-shot CLI commands. Downloads use idle
 /// detection by default; other ordinary requests retain an execution budget.
 Duration? defaultExecutionTimeout(
@@ -29,16 +50,10 @@ Duration? defaultExecutionTimeout(
   }
   // Scans stop on their own --scan-budget (default 240 s) and return what
   // they found; the hard limit leaves room for that partial result.
-  if (command == 'multi-search' ||
-      (['search', 'categories get', 'tags search'].contains(command) &&
-          options.containsKey('filter') &&
-          (options.containsKey('scan-pages') ||
-              options.containsKey('scan-budget') ||
-              options.containsKey('limit') ||
-              (options['start'] ?? 'current') != 'current'))) {
+  if (isScanRequest(command, options)) {
     return const Duration(minutes: 6);
   }
-  if (['nas test', 'nas library'].contains(command)) {
+  if (['nas test', 'nas library', 'nas lock', 'nas unlock'].contains(command)) {
     return const Duration(minutes: 2);
   }
   return const Duration(minutes: 1);

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:isolate';
+import 'package:uuid/uuid.dart';
 import 'package:dio/dio.dart' show CancelToken;
 import 'package:venera_netmatic/foundation/async_control.dart';
 
@@ -198,6 +199,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     _resumeRequested = false;
     _coverCancellation?.cancel();
     _message = "Paused";
+    LocalManager().checkpoint(this);
     _currentSpeed = 0;
     var shouldMove = <int>[];
     for (var entry in tasks.entries) {
@@ -240,6 +242,77 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
 
   /// Current downloading chapter, index of [_images]
   int _chapter = 0;
+
+  // A unique plan id prevents a cancelled job's cursor being applied to a new
+  // download of the same book. Legacy plans acquire one on their next save.
+  String _planId = const Uuid().v4();
+  File get _checkpoint =>
+      File(FilePath.join(App.dataPath, 'progress-$_planId.json'));
+
+  Future<void> writeCheckpoint() async {
+    if (_images == null) return;
+    final file = _checkpoint;
+    final tmp = File('${file.path}.tmp');
+    await tmp.writeAsString(
+      jsonEncode({'pages': _downloadedCount}),
+      flush: true,
+    );
+    await tmp.rename(file.path);
+  }
+
+  Future<void> deleteCheckpoint() async {
+    await _checkpoint.deleteIgnoreError();
+    await File('${_checkpoint.path}.tmp').deleteIgnoreError();
+  }
+
+  /// Never advance past missing or empty files. Only trust a contiguous prefix
+  /// that this plan actually recorded, not unrelated pages in the destination.
+  void _restoreProgress(String? planId) {
+    final hasId = planId != null && RegExp(r'^[a-f0-9-]{36}$').hasMatch(planId);
+    if (hasId) _planId = planId;
+    final images = _images;
+    if (images == null || path == null) return;
+    var target = _downloadedCount;
+    if (hasId && _checkpoint.existsSync()) {
+      try {
+        final pages =
+            jsonDecode(_checkpoint.readAsStringSync())['pages'] as int;
+        if (pages >= 0 && pages <= _totalCount) target = pages;
+      } catch (error) {
+        Log.error('Download', 'Invalid page checkpoint: $error');
+      }
+    }
+    _chapter = _index = _downloadedCount = 0;
+    if (_cover != null && !File(_cover!.split('file://').last).existsSync()) {
+      _cover = null;
+    }
+    for (final entry in images.entries) {
+      if (_downloadedCount >= target) break;
+      final dir = Directory(
+        entry.key.isEmpty
+            ? path!
+            : FilePath.join(
+                path!,
+                LocalManager.getChapterDirectoryName(entry.key),
+              ),
+      );
+      if (!dir.existsSync()) break;
+      final present = <int>{};
+      for (final file in dir.listSync(followLinks: false).whereType<File>()) {
+        final page = int.tryParse(
+          path_util.basenameWithoutExtension(file.path),
+        );
+        if (page != null && file.lengthSync() > 0) present.add(page);
+      }
+      while (_index < entry.value.length) {
+        if (_downloadedCount >= target || !present.contains(_index)) return;
+        _index++;
+        _downloadedCount++;
+      }
+      _chapter++;
+      _index = 0;
+    }
+  }
 
   var tasks = <int, _ImageDownloadWrapper>{};
   final Set<_ImageDownloadWrapper> _inFlightImages = {};
@@ -511,6 +584,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     }
 
     if (!_isRunning) return;
+    final elapsed = Stopwatch()..start();
     while (_chapter < _images!.length) {
       var images = _images![_images!.keys.elementAt(_chapter)]!;
       tasks.clear();
@@ -530,10 +604,16 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
         _downloadedCount++;
         _message = "$_downloadedCount/$_totalCount";
         markActivity();
-        await LocalManager().saveCurrentDownloadingTasks();
+        if (_index < images.length &&
+            (_downloadedCount % 16 == 0 || elapsed.elapsed.inSeconds >= 5)) {
+          await LocalManager().checkpoint(this);
+          elapsed.reset();
+        }
       }
       _index = 0;
       _chapter++;
+      await LocalManager().checkpoint(this);
+      elapsed.reset();
     }
 
     if (!_isRunning || !await _uploadToNasIfNeeded()) return;
@@ -580,6 +660,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
   void _setError(String message) {
     _isRunning = false;
     _isError = true;
+    LocalManager().checkpoint(this);
     _message = message;
     notifyListeners();
     stopRecorder();
@@ -595,6 +676,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
   Map<String, dynamic> toJson() {
     return {
       "type": "ImagesDownloadTask",
+      "planId": _planId,
       "source": source.key,
       "comicId": comicId,
       "comic": comic?.toJson(),
@@ -638,7 +720,8 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
       .._downloadedCount = json["downloadedCount"]
       .._totalCount = json["totalCount"]
       .._index = json["index"]
-      .._chapter = json["chapter"];
+      .._chapter = json["chapter"]
+      .._restoreProgress(json["planId"] as String?);
   }
 
   @override

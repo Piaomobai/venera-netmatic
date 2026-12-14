@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:isolate';
 
-import 'package:path/path.dart' as path_util;
+import 'package:archive/archive_io.dart' show ZipFileEncoder;
 import 'package:sqlite3/sqlite3.dart';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
@@ -15,7 +15,7 @@ import 'package:venera_netmatic/foundation/scheduler/store.dart';
 import 'package:venera_netmatic/network/cookie_jar.dart';
 import 'package:venera_netmatic/network/download.dart';
 import 'package:venera_netmatic/utils/ext.dart';
-import 'package:zip_flutter/zip_flutter.dart';
+import 'package:venera_netmatic/utils/restore_journal.dart';
 
 import 'io.dart';
 
@@ -38,7 +38,8 @@ void _verifyDatabaseIntegrity(String dbPath) {
   try {
     db.execute('PRAGMA busy_timeout = 5000;');
     final res = db.select('PRAGMA quick_check;');
-    if (res.isEmpty || res.first.values.first?.toString().toLowerCase() != 'ok') {
+    if (res.isEmpty ||
+        res.first.values.first?.toString().toLowerCase() != 'ok') {
       throw FormatException('Database integrity check failed: $dbPath');
     }
   } finally {
@@ -46,26 +47,19 @@ void _verifyDatabaseIntegrity(String dbPath) {
   }
 }
 
-void _backupDatabaseWithSidecars(
-  String liveDbPath,
-  String backupPrefix,
-  List<({String live, String backup})> backups,
-) {
-  for (final suffix in ['', '-wal', '-shm']) {
-    final src = File('$liveDbPath$suffix');
-    if (src.existsSync()) {
-      final bak = '$backupPrefix$suffix';
-      File(bak).deleteIfExistsSync();
-      src.renameSync(bak);
-      backups.add((live: '$liveDbPath$suffix', backup: bak));
-    }
-  }
-}
-
 Future<File> exportAppData([
   bool sync = true,
   bool includeCookies = true,
+  int? version,
+  String? revision,
 ]) async {
+  if (appdata.restoring) throw StateError('Restore in progress');
+  await HistoryManager().flushProgress();
+  await appdata.flushPendingData();
+  for (final source in ComicSource.all()) {
+    await source.flushPendingData();
+  }
+  if (appdata.restoring) throw StateError('Restore in progress');
   final stamp = DateTime.now().microsecondsSinceEpoch;
   final cacheFilePath = FilePath.join(App.cachePath, '$stamp.venera');
   final cacheFile = File(cacheFilePath);
@@ -76,10 +70,12 @@ Future<File> exportAppData([
   }
   await stagingDir.create(recursive: true);
   try {
-    if (sync && !File(FilePath.join(dataPath, 'syncdata.json')).existsSync()) {
-      await appdata.saveData(false);
-    }
-    await Isolate.run(() {
+    final snapshot = sync
+        ? appdata.syncSnapshot(version: version, revision: revision)
+        : appdata.toJson();
+    final dataFile = File(FilePath.join(stagingDir.path, 'appdata.json'));
+    await dataFile.writeAsString(jsonEncode(snapshot), flush: true);
+    await Isolate.run(() async {
       _snapshotDatabase(
         FilePath.join(dataPath, 'history.db'),
         FilePath.join(stagingDir.path, 'history.db'),
@@ -100,7 +96,7 @@ Future<File> exportAppData([
         FilePath.join(stagingDir.path, 'scheduler.db'),
       );
 
-      final zipFile = ZipFile.open(cacheFilePath);
+      final zipFile = ZipFileEncoder()..create(cacheFilePath);
       try {
         for (final dbName in [
           'history.db',
@@ -110,26 +106,20 @@ Future<File> exportAppData([
         ]) {
           final stagedDb = File(FilePath.join(stagingDir.path, dbName));
           if (stagedDb.existsSync()) {
-            zipFile.addFile(dbName, stagedDb.path);
+            await zipFile.addFile(stagedDb, dbName);
           }
         }
-        final appdataPath = FilePath.join(
-          dataPath,
-          sync ? 'syncdata.json' : 'appdata.json',
-        );
-        if (File(appdataPath).existsSync()) {
-          zipFile.addFile('appdata.json', appdataPath);
-        }
+        await zipFile.addFile(dataFile, 'appdata.json');
         final sourceDir = Directory(FilePath.join(dataPath, 'comic_source'));
         if (sourceDir.existsSync()) {
           for (var file in sourceDir.listSync()) {
             if (file is File) {
-              zipFile.addFile('comic_source/${file.name}', file.path);
+              await zipFile.addFile(file, 'comic_source/${file.name}');
             }
           }
         }
       } finally {
-        zipFile.close();
+        await zipFile.close();
       }
     });
     return cacheFile;
@@ -141,182 +131,271 @@ Future<File> exportAppData([
   }
 }
 
-Future<void> importAppData(File file, [bool checkVersion = false]) async {
-  final stamp = DateTime.now().microsecondsSinceEpoch;
-  var cacheDirPath = FilePath.join(App.cachePath, 'temp_data_$stamp');
-  var cacheDir = Directory(cacheDirPath);
-  if (cacheDir.existsSync()) {
-    cacheDir.deleteSync(recursive: true);
-  }
-  cacheDir.createSync(recursive: true);
+enum ImportResult { applied, unchanged, cancelled }
+
+Future<ImportResult> importAppData(
+  File file, [
+  bool checkVersion = false,
+  int? expectedVersion,
+  String? expectedRevision,
+  bool Function()? allowed,
+]) async {
+  final cacheDir = await Directory(App.cachePath).createTemp('temp_data_');
   try {
-    await Isolate.run(() => extractComicArchive(file.path, cacheDirPath));
-    var historyFile = cacheDir.joinFile("history.db");
-    var localFavoriteFile = cacheDir.joinFile("local_favorite.db");
-    var appdataFile = cacheDir.joinFile("appdata.json");
-    var cookieFile = cacheDir.joinFile("cookie.db");
-    var schedulerFile = cacheDir.joinFile("scheduler.db");
-
-    Map<String, dynamic>? parsedAppdata;
-    if (appdataFile.existsSync()) {
-      final decoded = jsonDecode(await appdataFile.readAsString());
-      if (decoded is! Map) {
-        throw const FormatException('Invalid appdata.json in backup');
+    final cachePath = cacheDir.path;
+    await Isolate.run(() => extractComicArchive(file.path, cachePath));
+    final dataFile = cacheDir.joinFile('appdata.json');
+    Map<String, dynamic>? data;
+    if (dataFile.existsSync()) {
+      data = await Appdata.readSettingsFile(dataFile);
+      final settings = data!['settings'] as Map;
+      final version = settings['dataVersion'];
+      final revision = settings['dataRevision'] ?? '';
+      if ((version != null && (version is! int || version < 0)) ||
+          revision is! String) {
+        throw const FormatException('Invalid backup revision');
       }
-      parsedAppdata = Map<String, dynamic>.from(decoded);
       if (checkVersion) {
-        final settings = parsedAppdata['settings'];
-        final version = settings is Map ? settings['dataVersion'] : null;
-        if (version is int && version <= (appdata.settings['dataVersion'] as int? ?? 0)) {
-          return;
+        if (version is! int ||
+            (expectedVersion != null && version != expectedVersion) ||
+            (expectedRevision != null && revision != expectedRevision)) {
+          throw const FormatException(
+            'WebDAV filename and backup revision disagree. Keep the backup for manual recovery.',
+          );
         }
+        if (version <= (appdata.settings['dataVersion'] as int)) {
+          return ImportResult.unchanged;
+        }
+      }
+    } else if (checkVersion) {
+      throw const FormatException('WebDAV backup has no settings');
+    }
+
+    final databases = {
+      for (final name in [
+        'history.db',
+        'local_favorite.db',
+        'cookie.db',
+        'scheduler.db',
+      ])
+        if (cacheDir.joinFile(name).existsSync()) name: cacheDir.joinFile(name),
+    };
+    for (final db in databases.values) {
+      _verifyDatabaseIntegrity(db.path);
+      _checkSchema(db);
+    }
+    final scheduler = databases.remove('scheduler.db');
+    final tasks = scheduler == null
+        ? null
+        : SchedulerStore.readTasksFrom(scheduler.path);
+    if (scheduler != null) {
+      final db = sqlite3.open(scheduler.path, mode: OpenMode.readOnly);
+      try {
+        if (tasks!.length !=
+            db.select('SELECT count(*) FROM scheduled_tasks').first[0]) {
+          throw const FormatException('Unreadable scheduled task in backup');
+        }
+      } finally {
+        db.dispose();
       }
     }
 
-    for (final dbFile in [
-      historyFile,
-      localFavoriteFile,
-      cookieFile,
-      schedulerFile,
-    ]) {
-      if (await dbFile.exists()) {
-        _verifyDatabaseIntegrity(dbFile.path);
+    final sourceDir = Directory(FilePath.join(cachePath, 'comic_source'));
+    final sources = <File>[];
+    if (sourceDir.existsSync()) {
+      for (final entry in sourceDir.listSync(followLinks: false)) {
+        if (entry is! File ||
+            entry.name.contains('\\') ||
+            entry.name.contains('/')) {
+          throw const FormatException('Invalid comic source file');
+        }
+        sources.add(entry);
       }
     }
-
-    var comicSourceDir = Directory(FilePath.join(cacheDirPath, "comic_source"));
-    final stagedSources = <File>[];
-    if (comicSourceDir.existsSync()) {
-      for (final entity in comicSourceDir.listSync(followLinks: false)) {
-        if (entity is Link) {
-          throw FormatException('Unsafe symlink in comic_source: ${entity.path}');
-        }
-        if (entity is File) {
-          final name = entity.name;
-          if (name.isEmpty ||
-              name == '.' ||
-              name == '..' ||
-              name.contains('/') ||
-              name.contains('\\')) {
-            throw FormatException('Unsafe comic_source file name: $name');
-          }
-          stagedSources.add(entity);
-        }
-      }
+    if (data == null && databases.isEmpty && tasks == null && sources.isEmpty) {
+      throw const FormatException('Empty backup');
     }
+    await HistoryManager().flushProgress();
+    await appdata.flushPendingData();
+    for (final source in ComicSource.all()) {
+      await source.flushPendingData();
+    }
+    if (allowed != null && !allowed()) return ImportResult.cancelled;
+    final engine = SchedulerEngine();
+    if (appdata.restoring || engine.isBusy) {
+      throw StateError('Another restore or scheduled task is running');
+    }
+    final journal = RestoreJournal(App.dataPath);
+    final oldSettings =
+        jsonDecode(jsonEncode(appdata.toJson())) as Map<String, dynamic>;
+    final wasStarted = engine.isStarted;
+    final hadTimer = engine.hasTickTimer;
+    final hadStore = SchedulerStore().isOpen;
+    final schedulerPath = FilePath.join(App.dataPath, 'scheduler.db');
+    final hasHistory = databases.containsKey('history.db');
+    final hasFavorites = databases.containsKey('local_favorite.db');
+    final hasCookie = databases.containsKey('cookie.db');
+    final hadCookie = SingleInstanceCookieJar.instance != null;
+    var cookieClosed = false;
+    var reloadingSources = false;
 
-    final hasHistory = await historyFile.exists();
-    final hasFavorites = await localFavoriteFile.exists();
-    final hasCookie = await cookieFile.exists();
-
-    final liveHistory = FilePath.join(App.dataPath, 'history.db');
-    final liveFavorites = FilePath.join(App.dataPath, 'local_favorite.db');
-    final liveCookie = FilePath.join(App.dataPath, 'cookie.db');
-
-    final tmpHistory = '$liveHistory.importing_$stamp';
-    final tmpFavorites = '$liveFavorites.importing_$stamp';
-    final tmpCookie = '$liveCookie.importing_$stamp';
-
-    if (hasHistory) await historyFile.copy(tmpHistory);
-    if (hasFavorites) await localFavoriteFile.copy(tmpFavorites);
-    if (hasCookie) await cookieFile.copy(tmpCookie);
-
-    final backups = <({String live, String backup})>[];
-    var installed = false;
-    try {
-      if (hasHistory) await HistoryManager().closeAsync();
+    void closeDatabases() {
+      if (hasHistory) HistoryManager().close();
       if (hasFavorites) LocalFavoritesManager().close();
-      if (hasCookie) SingleInstanceCookieJar.instance?.dispose();
+      if (hasCookie && !cookieClosed && hadCookie) {
+        SingleInstanceCookieJar.instance!.dispose();
+        cookieClosed = true;
+      }
+      if (tasks != null) {
+        engine.close();
+      } else if (wasStarted) {
+        engine.stop();
+      }
+    }
 
-      if (hasHistory) {
-        _backupDatabaseWithSidecars(liveHistory, '$liveHistory.bak_$stamp', backups);
-        File(tmpHistory).renameSync(liveHistory);
-      }
-      if (hasFavorites) {
-        _backupDatabaseWithSidecars(liveFavorites, '$liveFavorites.bak_$stamp', backups);
-        File(tmpFavorites).renameSync(liveFavorites);
-      }
-      if (hasCookie) {
-        _backupDatabaseWithSidecars(liveCookie, '$liveCookie.bak_$stamp', backups);
-        File(tmpCookie).renameSync(liveCookie);
-      }
-      installed = true;
-    } catch (_) {
-      for (final p in [tmpHistory, tmpFavorites, tmpCookie]) {
-        File(p).deleteIfExistsSync();
-      }
-      for (final entry in backups.reversed) {
-        try {
-          if (File(entry.live).existsSync()) {
-            File(entry.live).deleteSync();
-          }
-          if (File(entry.backup).existsSync()) {
-            File(entry.backup).renameSync(entry.live);
-          }
-        } catch (_) {}
-      }
-      rethrow;
-    } finally {
-      if (installed) {
-        for (final entry in backups) {
-          File(entry.backup).deleteIfExistsSync();
-        }
-      }
+    Future<void> openDatabases() async {
       if (hasHistory) await HistoryManager().init();
       if (hasFavorites) await LocalFavoritesManager().init();
-      if (hasCookie) {
-        SingleInstanceCookieJar.instance = SingleInstanceCookieJar(liveCookie)..init();
+      if (cookieClosed) {
+        SingleInstanceCookieJar.instance!.init();
+        cookieClosed = false;
       }
     }
 
-    if (parsedAppdata != null) {
-      appdata.syncData(parsedAppdata);
-    }
-
-    // 手动导入时用备份中的定时任务替换现有任务；WebDAV 同步（checkVersion）
-    // 只在本机还没有任务时恢复，避免多台设备互相覆盖各自的任务。
-    if (await schedulerFile.exists()) {
-      final tasks = SchedulerStore.readTasksFrom(schedulerFile.path);
-      SchedulerEngine().restoreTasks(
-        tasks,
-        databasePath: FilePath.join(App.dataPath, 'scheduler.db'),
-        onlyIfEmpty: checkVersion,
-      );
-    }
-
-    if (comicSourceDir.existsSync()) {
-      final targetSourceDir = Directory(FilePath.join(App.dataPath, "comic_source"));
-      final backupSourceDir = Directory(
-        FilePath.join(App.dataPath, "comic_source.bak_$stamp"),
-      );
-      final hadOldSources = targetSourceDir.existsSync();
-      if (hadOldSources) {
-        targetSourceDir.renameSync(backupSourceDir.path);
+    Future<void> resumeScheduler() async {
+      if (wasStarted) {
+        await engine.init(
+          databasePath: schedulerPath,
+          startTimer: hadTimer,
+          markRunOnStart: false,
+          recoverRuns: false,
+          strict: true,
+        );
+      } else if (hadStore) {
+        SchedulerStore().open(schedulerPath);
       }
-      try {
-        targetSourceDir.createSync(recursive: true);
-        final canonicalTarget = path_util.canonicalize(targetSourceDir.path);
-        for (var file in stagedSources) {
-          var targetFile = FilePath.join(targetSourceDir.path, file.name);
-          if (!path_util.isWithin(canonicalTarget, path_util.canonicalize(targetFile))) {
-            throw FormatException('Unsafe comic_source target: ${file.name}');
-          }
-          await file.copy(targetFile);
+    }
+
+    appdata.restoring = true;
+    try {
+      closeDatabases();
+      journal.begin({
+        ...databases.keys,
+        if (tasks != null) 'scheduler.db',
+        if (sources.isNotEmpty) 'comic_source',
+        'appdata.json',
+        'syncdata.json',
+      });
+      for (final db in databases.entries) {
+        db.value.copySync(FilePath.join(App.dataPath, db.key));
+      }
+      if (sources.isNotEmpty) {
+        final target = Directory(FilePath.join(App.dataPath, 'comic_source'));
+        target.createSync();
+        for (final source in sources) {
+          source.copySync(FilePath.join(target.path, source.name));
         }
+      }
+      if (data != null) await appdata.syncData(data);
+      await openDatabases();
+      if (tasks != null) {
+        engine.restoreTasks(
+          tasks,
+          databasePath: schedulerPath,
+          onlyIfEmpty: checkVersion,
+        );
+      }
+      if (sources.isNotEmpty) {
+        reloadingSources = true;
         await ComicSourceManager().reload();
-        if (hadOldSources) {
-          backupSourceDir.deleteIgnoreError(recursive: true);
+        if (ComicSourceManager().loadErrors.isNotEmpty) {
+          throw const FormatException('Could not load restored comic sources');
         }
-      } catch (_) {
-        targetSourceDir.deleteIgnoreError(recursive: true);
-        if (hadOldSources && backupSourceDir.existsSync()) {
-          backupSourceDir.renameSync(targetSourceDir.path);
+        for (final source in ComicSource.all()) {
+          await source.flushPendingData();
         }
-        rethrow;
       }
+      await appdata.flushPendingData();
+      await resumeScheduler();
+      journal.commit();
+      return ImportResult.applied;
+    } catch (_) {
+      closeDatabases();
+      journal.recover();
+      appdata.restoreSnapshot(oldSettings);
+      await openDatabases();
+      await resumeScheduler();
+      if (reloadingSources) await ComicSourceManager().reload();
+      rethrow;
+    } finally {
+      appdata.restoring = false;
     }
   } finally {
-    cacheDir.deleteIgnoreError(recursive: true);
+    await cacheDir.deleteIgnoreError(recursive: true);
+  }
+}
+
+void _checkSchema(File file) {
+  final db = sqlite3.open(file.path, mode: OpenMode.readOnly);
+  try {
+    void requireColumns(String table, List<String> columns) {
+      final names = db
+          .select('SELECT name FROM pragma_table_info(?)', [table])
+          .map((row) => row['name'])
+          .toSet();
+      if (!names.containsAll(columns)) {
+        throw FormatException('Invalid ${file.name} schema');
+      }
+    }
+
+    switch (file.name) {
+      case 'history.db':
+        requireColumns('history', [
+          'id',
+          'type',
+          'title',
+          'subtitle',
+          'cover',
+          'ep',
+          'page',
+          'time',
+          'readEpisode',
+          'max_page',
+        ]);
+      case 'cookie.db':
+        requireColumns('cookies', [
+          'name',
+          'value',
+          'domain',
+          'path',
+          'expires',
+          'secure',
+          'httpOnly',
+        ]);
+      case 'local_favorite.db':
+        final tables = db.select(
+          "SELECT name FROM sqlite_master WHERE type='table'",
+        );
+        if (tables.isEmpty) {
+          throw const FormatException('Empty favorites database');
+        }
+        for (final table in tables) {
+          final name = table['name'] as String;
+          if (name == 'folder_order' || name == 'folder_sync') continue;
+          requireColumns(name, [
+            'id',
+            'name',
+            'type',
+            'author',
+            'tags',
+            'cover_path',
+            'time',
+            'display_order',
+          ]);
+        }
+    }
+  } finally {
+    db.dispose();
   }
 }
 

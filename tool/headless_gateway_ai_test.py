@@ -308,6 +308,20 @@ class GatewayAiTest(unittest.TestCase):
 
 
 class McpArgsTest(unittest.TestCase):
+    def test_filtered_scan_continuation(self):
+        for tool, positional in (
+            ('venera_search', {'query': 'q'}),
+            ('venera_category_comics', {'category': 'c'}),
+            ('venera_tag_search', {'namespace': 'n', 'tag': 't'}),
+        ):
+            args = mcp_tools.build_args(tool, {
+                'sourceKey': 's', 'filter': ['a'], 'page': 2,
+                'offset': 3, 'limit': 1, **positional,
+            })
+            self.assertEqual(args[args.index('--page') + 1], '2')
+            self.assertEqual(args[args.index('--offset') + 1], '3')
+            self.assertEqual(args[args.index('--limit') + 1], '1')
+
     def test_tool_arguments_become_safe_cli_arguments(self):
         self.assertEqual(
             mcp_tools.build_args('venera_multi_search',

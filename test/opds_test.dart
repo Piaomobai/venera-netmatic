@@ -315,6 +315,31 @@ void main() {
       expect(chapterFeed.entries.first.pseLink!.pseCount, 1);
     });
 
+    test('blocks a client after repeated wrong passwords', () async {
+      Future<int> attempt(String password) async {
+        final client = HttpClient();
+        final request = await client.getUrl(
+          Uri.parse('http://127.0.0.1:$port/opds'),
+        );
+        request.headers.set(
+          HttpHeaders.authorizationHeader,
+          'Basic ${base64Encode(utf8.encode('reader:$password'))}',
+        );
+        final response = await request.close();
+        await response.drain<void>();
+        client.close();
+        return response.statusCode;
+      }
+
+      for (var i = 0; i < 10; i++) {
+        expect(await attempt('wrong'), 401);
+      }
+      expect(await attempt('secret'), 429);
+      await OpdsServer.instance.start(OpdsServer.instance.config!);
+      port = OpdsServer.instance.port!;
+      expect(await attempt('secret'), 200);
+    });
+
     test('searches and rejects writes and unknown paths', () async {
       final search = await _get(
         port,

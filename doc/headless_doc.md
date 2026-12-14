@@ -145,6 +145,7 @@ HTTP 命令异步返回 request ID，使用该 ID 查询结果或取消。已接
 | `history list` | 阅读历史和进度 |
 | `nas list` | NAS ID、名称、协议及默认连接标记，不返回用户名和密码 |
 | `nas library <connectionId>` | NAS 书库索引 |
+| `nas lock <connectionId>` | NAS 写锁状态与持锁设备 |
 | `libraries list` | 远程书库（OPDS、Komga、Kavita）的 ID、类型、地址和 `sourceKey`，不返回密码和 API 密钥 |
 | `libraries test <id\|sourceKey>` | 测试远程书库连接，返回其中的书库/分区 |
 | `downloads list` | 已保存下载队列、进度及关联 jobId |
@@ -168,6 +169,8 @@ HTTP 命令异步返回 request ID，使用该 ID 查询结果或取消。已接
 ./venera_netmatic --headless --json favorites list --folder '追更'
 ./venera_netmatic --headless --json nas library nas-id --query '标题'
 ```
+
+连续筛选扫描严格限制返回数量。页码源按 `filter.nextPage` 和 `filter.nextOffset` 同时传入 `--page`、`--offset`，游标源原样传入 `filter.nextCursor` 给 `--cursor`。见[续查示例](multi_tag_search.md#连续扫描多页)。
 
 不同源分别使用页码或游标。搜索结果返回 `pagination`，以及相应的 `maxPage` 或 `nextCursor`。通过 `sources list` 获取筛选项，`--options` 中的值按源定义的顺序提供。
 
@@ -265,8 +268,12 @@ python3 ./headless_client.py --token-file /private/api-token downloads resume
 
 ## NAS 与 WebDAV 同步
 
+首次部署和故障处理见[多设备同步与故障恢复](webdav_sync.md)。用 `nas library` 当前返回的 `sourceKey` 和 `id` 下载，本地导入书重号时不要猜数字编号。下载后检查 `data.result.verified`。旧库未校验的副本不会获得完整同步标记。WebDAV 的 `data.result.synchronized` 为 `false` 表示未应用新版本。
+
 ```bash
 ./venera_netmatic --headless --json nas test nas-id
+./venera_netmatic --headless --json nas lock nas-id
+./venera_netmatic --headless --json nas unlock nas-id --yes
 ./venera_netmatic --headless --json nas upload nas-id
 ./venera_netmatic --headless --json nas download nas-id mysource comic-id
 ./venera_netmatic --headless --json webdav up
@@ -275,6 +282,9 @@ python3 ./headless_client.py --token-file /private/api-token downloads resume
 
 - `nas upload` 将本地书库增量上传到现有 NAS 连接，复用 SHA-256 清单和已有文件替换逻辑，不删除其他设备的漫画。
 - `nas download` 按连接、源和漫画 ID 下载指定漫画，校验可用的清单内容，成功后加入本地书库。
+- `nas lock` 返回 `locked` 和 `holder`（锁编号 `lockId`、持锁设备 `device`、平台 `platform`、开始时间 `startedAt`、最近心跳 `heartbeatAt`），以及 `stale`（心跳超过 10 分钟未更新，下次写入会自动接管）和 `autoExpires`（旧版或缺少信息的锁为 `false`，只能手动解除），只读。
+- `nas upload` 遇到其他设备持有写锁时，返回 `nas_locked`（`retryable: true`，`retryAfterMs` 为 60000，等对方写完或锁过期后原样重试即可）；锁来自 2.7.2 及更早版本、不会自动过期时返回 `nas_unlock_required`（`retryable: false`，按下一条确认后解除）。
+- `nas unlock` 移除中断设备残留的写锁，必须加 `--yes`，否则返回 `confirmation_required`。执行前先停掉所有写入该 NAS 的设备和定时任务。本进程正在进行的 NAS 写入结束后才会执行。详见[多设备同步与故障恢复](webdav_sync.md#写入冲突或断线)。
 - `webdav up/down` 同步应用配置备份，和 NAS 漫画文件传输是两套操作。未配置或业务层返回错误时返回非零退出码。
 - 应用数据备份（设置中的导出、`webdav up` 和 NAS 同步附带的 `app-data.venera`）包含定时任务（`scheduler.db`）。手动导入会用备份中的任务替换现有任务；`webdav down` 和自动同步只在本机还没有任何任务时恢复，避免多台设备互相覆盖。
 

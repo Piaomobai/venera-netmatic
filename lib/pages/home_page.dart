@@ -120,7 +120,7 @@ class _SyncDataWidgetState extends State<_SyncDataWidget>
     if (state == AppLifecycleState.resumed) {
       if (DateTime.now().difference(lastCheck) > const Duration(minutes: 10)) {
         lastCheck = DateTime.now();
-        DataSync().downloadData();
+        DataSync().downloadData(automatic: true);
       }
     }
   }

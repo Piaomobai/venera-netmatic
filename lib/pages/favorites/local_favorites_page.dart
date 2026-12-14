@@ -240,22 +240,25 @@ class _LocalFavoritesPageState extends State<_LocalFavoritesPage> {
     });
   }
 
-  bool downloadComic(FavoriteItem c, String? nasConnectionId) {
+  Future<bool> downloadComic(FavoriteItem c, String? nasConnectionId) async {
     var source = c.type.comicSource;
     if (source != null) {
       bool isDownloaded = LocalManager().isDownloaded(c.id, (c).type);
       if (isDownloaded) {
         return false;
       }
-      LocalManager().addTask(
-        ImagesDownloadTask(
-          source: source,
-          comicId: c.id,
-          comicTitle: c.title,
-          nasConnectionId: nasConnectionId,
-        ),
-      );
-      return true;
+      try {
+        return await LocalManager().addTask(
+          ImagesDownloadTask(
+            source: source,
+            comicId: c.id,
+            comicTitle: c.title,
+            nasConnectionId: nasConnectionId,
+          ),
+        );
+      } catch (error) {
+        if (mounted) context.showMessage(message: error.toString());
+      }
     }
     return false;
   }
@@ -264,12 +267,12 @@ class _LocalFavoritesPageState extends State<_LocalFavoritesPage> {
     final destination = await selectDownloadDestination(context);
     if (destination == null || !mounted) return;
     int count = 0;
-    for (var c in selectedComics.keys) {
-      if (downloadComic(c as FavoriteItem, destination.nasConnectionId)) {
+    for (var c in selectedComics.keys.toList()) {
+      if (await downloadComic(c as FavoriteItem, destination.nasConnectionId)) {
         count++;
       }
     }
-    if (count > 0) {
+    if (mounted && count > 0) {
       context.showMessage(
         message: "Added @c comics to download queue.".tlParams({"c": count}),
       );
@@ -688,10 +691,11 @@ class _LocalFavoritesPageState extends State<_LocalFavoritesPage> {
                       context,
                     );
                     if (destination == null || !mounted) return;
-                    if (downloadComic(
-                      c as FavoriteItem,
-                      destination.nasConnectionId,
-                    )) {
+                    if (await downloadComic(
+                          c as FavoriteItem,
+                          destination.nasConnectionId,
+                        ) &&
+                        context.mounted) {
                       context.showMessage(message: "Download started".tl);
                     }
                   },

@@ -8,6 +8,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_qjs/flutter_qjs.dart';
 import 'package:venera_netmatic/foundation/app.dart';
+import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/foundation/comic_type.dart';
 import 'package:venera_netmatic/foundation/history.dart';
 import 'package:venera_netmatic/foundation/remote_library/remote_library.dart';
@@ -276,6 +277,8 @@ class ComicSource {
   Future<void> saveData() {
     if (accountMutationInProgress) return Future<void>.value();
     final contents = jsonEncode(data);
+    final automatic = !App.isHeadless && !appdata.restoring &&
+        appdata.implicitData['webdavAutoSync'] == true;
     final write = _pendingSave.then((_) async {
       var file = File("${App.dataPath}/comic_source/$key.data");
       await file.parent.create(recursive: true);
@@ -305,7 +308,7 @@ class ComicSource {
       await temp.writeAsString(contents, flush: true);
       await temp.rename(file.path);
       _saveError = null;
-      if (!App.isHeadless) DataSync().uploadData();
+      if (automatic && !appdata.restoring) DataSync().onDataChanged();
     });
     // JS saveData is synchronous. Observe failures even when its caller cannot
     // await them; headless's final flush still reports a persistence failure.

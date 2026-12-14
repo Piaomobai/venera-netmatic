@@ -107,10 +107,17 @@ class CacheManager {
         type TEXT
       )
     ''');
+    ensureIndexes(_db);
     _scanDir(_dbPath, cachePath).then((value) {
       _currentSize = value;
       checkCache();
     });
+  }
+
+  /// Apply to pre-existing caches as well as newly created databases.
+  static void ensureIndexes(Database db) {
+    db.execute('CREATE INDEX IF NOT EXISTS ix_file ON cache(dir, name)');
+    db.execute('CREATE INDEX IF NOT EXISTS ix_expiry ON cache(expires)');
   }
 
   /// Get the singleton instance of CacheManager.

@@ -105,15 +105,6 @@ class _FakeSource implements ComicSource {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-void _ignoreCoverErrors() {
-  final original = FlutterError.onError;
-  FlutterError.onError = (details) {
-    if (details.library == 'image resource service') return;
-    original?.call(details);
-  };
-  addTearDown(() => FlutterError.onError = original);
-}
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory temp;
@@ -129,6 +120,7 @@ void main() {
     await TagsTranslation.readData();
     temp = await Directory.systemTemp.createTemp('tag-filter-');
     App.dataPath = temp.path;
+    App.cachePath = temp.path;
     App.isHeadless = true;
     // 测试中不等待请求间隔，失败重试也只等 1 毫秒。
     appdata.settings['sourceRequestInterval'] = 0;
@@ -153,7 +145,6 @@ void main() {
   });
 
   Future<void> pumpPage(WidgetTester tester, Widget page) async {
-    _ignoreCoverErrors();
     await tester.runAsync(() async {
       await tester.pumpWidget(
         MaterialApp(

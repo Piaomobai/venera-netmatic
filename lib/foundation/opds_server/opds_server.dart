@@ -118,6 +118,7 @@ class OpdsServer with ChangeNotifier {
     final server = _server;
     _server = null;
     _config = null;
+    _failures.clear();
     if (server != null) {
       await server.close(force: true);
       await NasOpdsLibrary.closeAll();
@@ -174,6 +175,39 @@ class OpdsServer with ChangeNotifier {
   OpdsLibrary? _library(String key) =>
       _libraries().where((l) => l.key == key).firstOrNull;
 
+  /// Failed logins per client address: (count, first failure, blocked until).
+  final _failures = <String, (int, DateTime, DateTime?)>{};
+  static const _maxFailures = 10;
+  static const _failureWindow = Duration(minutes: 10);
+  static const _blockTime = Duration(minutes: 5);
+
+  Duration? _blockedFor(String client) {
+    final entry = _failures[client];
+    final until = entry?.$3;
+    if (until == null) return null;
+    final left = until.difference(DateTime.now());
+    if (left.isNegative) {
+      _failures.remove(client);
+      return null;
+    }
+    return left;
+  }
+
+  void _recordFailure(String client) {
+    final now = DateTime.now();
+    var entry = _failures[client];
+    if (entry == null || now.difference(entry.$2) > _failureWindow) {
+      entry = (0, now, null);
+    }
+    final count = entry.$1 + 1;
+    _failures[client] = (
+      count,
+      entry.$2,
+      count >= _maxFailures ? now.add(_blockTime) : null,
+    );
+    if (_failures.length > 1000) _failures.remove(_failures.keys.first);
+  }
+
   bool _authorized(HttpRequest request) {
     final config = _config;
     if (config == null || !config.requiresAuth) return true;
@@ -209,13 +243,32 @@ class OpdsServer with ChangeNotifier {
       if (request.method != 'GET' && request.method != 'HEAD') {
         return await _error(response, HttpStatus.methodNotAllowed, 'Read only');
       }
+      final client = request.connectionInfo?.remoteAddress.address ?? '';
+      final blockedFor = _blockedFor(client);
+      if (blockedFor != null) {
+        response.headers.set(
+          HttpHeaders.retryAfterHeader,
+          '${blockedFor.inSeconds + 1}',
+        );
+        return await _error(
+          response,
+          HttpStatus.tooManyRequests,
+          'Too many failed logins',
+        );
+      }
       if (!_authorized(request)) {
+        // A request without credentials is how readers discover that a
+        // catalog needs a login; only wrong credentials count as failures.
+        if (request.headers.value(HttpHeaders.authorizationHeader) != null) {
+          _recordFailure(client);
+        }
         response.headers.set(
           HttpHeaders.wwwAuthenticateHeader,
           'Basic realm="Venera OPDS", charset="UTF-8"',
         );
         return await _error(response, HttpStatus.unauthorized, 'Unauthorized');
       }
+      _failures.remove(client);
       final segments = request.uri.pathSegments
           .where((s) => s.isNotEmpty)
           .toList();

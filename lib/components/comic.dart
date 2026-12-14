@@ -13,6 +13,7 @@ ImageProvider? _findImageProvider(Comic comic) {
     }
     image = FileImage(localComic.coverFile);
   } else {
+    if (comic.cover.trim().isEmpty && comic is! FavoriteItem) return null;
     image = CachedImageProvider(
       comic.cover,
       sourceKey: comic.sourceKey,

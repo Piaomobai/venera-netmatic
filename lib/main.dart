@@ -88,6 +88,9 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden || state == AppLifecycleState.detached) {
+      unawaited(App.local.checkpointActiveDownloads());
+    }
     if (!App.isMobile || !appdata.settings['authorizationRequired']) {
       return;
     }

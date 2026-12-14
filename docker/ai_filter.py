@@ -16,7 +16,7 @@ READ_COMMANDS = frozenset({
     'ranking options', 'ranking get', 'categories list', 'categories options',
     'categories get', 'tags resolve', 'tags search', 'comic get', 'comic chapters',
     'library list', 'favorites list', 'history list', 'jobs list', 'jobs get',
-    'downloads list', 'downloads status', 'nas list', 'nas library',
+    'downloads list', 'downloads status', 'nas list', 'nas library', 'nas lock',
     'libraries list',
     'scheduler list', 'scheduler types', 'scheduler history',
 })

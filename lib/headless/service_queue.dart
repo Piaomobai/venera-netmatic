@@ -29,6 +29,10 @@ class ServiceRequest {
   /// Client-supplied key; resubmitting the same key returns this request.
   final String? idempotencyKey;
 
+  // Further client keys assigned when active download drains coalesce.
+  // Like the original key, these are private and expire with this record.
+  final Set<String> _aliases = {};
+
   /// Read results are not journaled. After a restart their result is gone.
   bool resultExpired = false;
   final control = CliControl();
@@ -55,14 +59,7 @@ class ServiceRequest {
       ServiceQueue._reads.contains(request.command) || isEnqueueOnly;
 
   /// Long scans that must not occupy every query slot.
-  bool get isHeavy =>
-      request.command == 'multi-search' ||
-      (['search', 'categories get', 'tags search'].contains(request.command) &&
-          request.options.containsKey('filter') &&
-          (request.options.containsKey('scan-pages') ||
-              request.options.containsKey('scan-budget') ||
-              request.options.containsKey('limit') ||
-              (request.options['start'] ?? 'current') != 'current'));
+  bool get isHeavy => isScanRequest(request.command, request.options);
 
   /// Read-only results that are cheap to keep in memory only.
   bool get isVolatileResult =>
@@ -140,6 +137,7 @@ class ServiceRequest {
       else if (exitCodeWithoutResult != null)
         'exitCode': exitCodeWithoutResult,
       if (idempotencyKey != null) 'idempotencyKey': idempotencyKey,
+      if (_aliases.isNotEmpty) 'idempotencyAliases': _aliases.toList(),
       'args': request.toArguments(),
     };
   }
@@ -197,6 +195,7 @@ class ServiceQueue {
     'nas list',
     'nas test',
     'nas library',
+    'nas lock',
     'libraries list',
     'libraries test',
     'scheduler list',
@@ -221,6 +220,8 @@ class ServiceQueue {
     'nas download',
     'nas test',
     'nas library',
+    'nas lock',
+    'nas unlock',
     'webdav up',
   };
   static const _transferWrites = {
@@ -362,6 +363,9 @@ class ServiceQueue {
         origin: map['origin'] as String? ?? 'api',
         idempotencyKey: map['idempotencyKey'] as String?,
       );
+      r._aliases.addAll(
+        (map['idempotencyAliases'] as List? ?? const []).cast<String>(),
+      );
       r.state = map['state'] == 'running'
           ? 'interrupted'
           : map['state'] as String;
@@ -423,6 +427,23 @@ class ServiceQueue {
     _pump();
   }
 
+  // Reserve keys synchronously, even while the original submission is still
+  // being journaled. Concurrent retries must wait for the same durable write.
+  final Map<String, Future<void>> _aliasWrites = {};
+
+  Future<void> _persistAlias(ServiceRequest record, String key) async {
+    try {
+      await record._acceptance;
+      record._aliases.add(key);
+      await _save();
+    } catch (_) {
+      record._aliases.remove(key);
+      rethrow;
+    } finally {
+      _aliasWrites.remove(key);
+    }
+  }
+
   Future<ServiceRequest> submit(
     List<dynamic> args, {
     String origin = 'api',
@@ -446,8 +467,14 @@ class ServiceQueue {
       allowInternal: origin == 'download-session',
     );
     if (idempotencyKey != null && credentials == null) {
+      final pending = _aliasWrites[idempotencyKey];
+      if (pending != null) await pending;
       final previous = records.values
-          .where((r) => r.idempotencyKey == idempotencyKey)
+          .where(
+            (r) =>
+                r.idempotencyKey == idempotencyKey ||
+                r._aliases.contains(idempotencyKey),
+          )
           .firstOrNull;
       if (previous != null) {
         final candidate = ServiceRequest('', request, origin: origin);
@@ -494,7 +521,13 @@ class ServiceQueue {
           )
           .firstOrNull;
       if (existing != null) {
-        await existing._acceptance;
+        if (idempotencyKey == null) {
+          await existing._acceptance;
+        } else {
+          final write = _persistAlias(existing, idempotencyKey);
+          _aliasWrites[idempotencyKey] = write;
+          await write;
+        }
         return existing;
       }
     }

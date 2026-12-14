@@ -16,46 +16,120 @@ class Appdata with Init {
 
   var searchHistory = <String>[];
 
-  bool _isSavingData = false;
+  Future<void> _writes = Future.value();
+  Object? _writeError;
+  bool restoring = false;
 
   Future<void> flushPendingData() async {
-    while (_isSavingData) {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+    while (true) {
+      final current = _writes;
+      await current;
+      if (identical(current, _writes)) break;
     }
+    if (_writeError != null) throw StateError('Failed to save app settings.');
   }
 
-  Future<void> saveData([bool sync = true]) async {
-    while (_isSavingData) {
-      await Future.delayed(const Duration(milliseconds: 20));
-    }
-    _isSavingData = true;
-    try {
-      var futures = <Future>[];
-      var json = toJson();
-      var data = jsonEncode(json);
-      var file = File(FilePath.join(App.dataPath, 'appdata.json'));
-      futures.add(file.writeAsString(data));
+  Future<void> _enqueue(Future<void> Function() operation) {
+    final write = _writes.then((_) async {
+      await operation();
+      _writeError = null;
+    });
+    // UI callers do not always await saveData. Preserve the error on the
+    // returned future, but keep the queue usable for the next save.
+    _writes = write.catchError((Object error, StackTrace stack) {
+      _writeError = error;
+      Log.error('Appdata', 'Could not persist settings: $error', stack);
+    });
+    return write;
+  }
 
-      var disableSyncFields = json["settings"]["disableSyncFields"] as String;
-      var json4sync = jsonDecode(data);
-      final excluded = <String>{
-        ..._disableSync,
-        ...splitField(disableSyncFields),
-      };
-      for (var field in excluded) {
-        json4sync["settings"].remove(field);
+  Map<String, dynamic> syncSnapshot({int? version, String? revision}) {
+    final snapshot = jsonDecode(jsonEncode(toJson())) as Map<String, dynamic>;
+    final fields = snapshot['settings'] as Map<String, dynamic>;
+    for (final field in [
+      ..._disableSync,
+      ...splitField(fields['disableSyncFields'] as String),
+    ]) {
+      fields.remove(field);
+    }
+    // Revision metadata belongs to the protocol, never to user preferences.
+    fields['dataVersion'] = version ?? settings['dataVersion'];
+    fields['dataRevision'] = revision ?? settings['dataRevision'];
+    return snapshot;
+  }
+
+  Future<void> saveData([bool sync = true]) {
+    final automatic =
+        sync &&
+        !App.isHeadless &&
+        !restoring &&
+        implicitData['webdavAutoSync'] == true;
+    return _enqueue(() async {
+      final data = jsonEncode(toJson());
+      final filtered = jsonEncode(syncSnapshot());
+      await _replaceJson('syncdata.json', filtered);
+      await _replaceJson('appdata.json', data);
+      if (automatic && !restoring && implicitData['webdavAutoSync'] == true) {
+        DataSync().onDataChanged();
       }
-      var data4sync = jsonEncode(json4sync);
-      var file4sync = File(FilePath.join(App.dataPath, 'syncdata.json'));
-      futures.add(file4sync.writeAsString(data4sync));
+    });
+  }
 
-      await Future.wait(futures);
-    } finally {
-      _isSavingData = false;
+  Future<void> _replaceJson(String name, String value) async {
+    final path = FilePath.join(App.dataPath, name);
+    final target = File(path);
+    final temp = File('$path.tmp');
+    await temp.writeAsString(value, flush: true);
+    if (await target.exists()) {
+      final previous = await target.readAsString();
+      // A corrupt live file must never replace the last readable copy.
+      try {
+        final parsed = jsonDecode(previous);
+        if (parsed is Map &&
+            (name == 'implicitData.json' ||
+                (parsed['settings'] is Map &&
+                    parsed['searchHistory'] is List))) {
+          final backup = File('$path.bak.tmp');
+          await backup.writeAsString(previous, flush: true);
+          await backup.rename('$path.bak');
+        }
+      } on FormatException {
+        // Leave a valid .bak intact.
+      }
     }
-    if (sync && !App.isHeadless) {
-      DataSync().uploadData();
+    await temp.rename(path);
+  }
+
+  static Future<Map<String, dynamic>?> readSettingsFile(
+    File file, {
+    bool implicit = false,
+  }) async {
+    Object? failure;
+    for (final candidate in [file, File('${file.path}.bak')]) {
+      if (!await candidate.exists()) continue;
+      try {
+        final parsed = jsonDecode(await candidate.readAsString());
+        if (parsed is! Map<String, dynamic> ||
+            (!implicit &&
+                (parsed['settings'] is! Map ||
+                    parsed['searchHistory'] is! List ||
+                    (parsed['searchHistory'] as List).any(
+                      (e) => e is! String,
+                    )))) {
+          throw const FormatException('Invalid settings data');
+        }
+        // A previous preference file can predate the user switching sync off.
+        if (implicit && candidate.path != file.path) {
+          parsed['webdavAutoSync'] = false;
+        }
+        return parsed;
+      } catch (e) {
+        failure = e;
+        Log.error('Appdata', 'Could not read ${candidate.name}', e);
+      }
     }
+    if (failure != null) throw failure;
+    return null;
   }
 
   void addSearchHistory(String keyword) {
@@ -102,6 +176,7 @@ class Appdata with Init {
     "nasConnections",
     "defaultNasConnectionId",
     "nasSyncedComics",
+    "nasLocalBooks",
     "remoteLibraries",
     "opdsServer",
     "disableSyncFields",
@@ -109,7 +184,7 @@ class Appdata with Init {
   ];
 
   /// Sync data from another device
-  void syncData(Map<String, dynamic> data) {
+  Future<void> syncData(Map<String, dynamic> data) async {
     if (data['settings'] is Map) {
       var settings = data['settings'] as Map<String, dynamic>;
 
@@ -118,68 +193,60 @@ class Appdata with Init {
       );
 
       for (var key in settings.keys) {
-        if (!_disableSync.contains(key) && !customDisableSync.contains(key)) {
+        if (!_disableSync.contains(key) &&
+            (!customDisableSync.contains(key) ||
+                key == 'dataVersion' ||
+                key == 'dataRevision')) {
           this.settings[key] = settings[key];
         }
       }
     }
     searchHistory = List<String>.from(data['searchHistory'] ?? [])
       ..removeWhere((e) => e.trim().isEmpty);
-    saveData();
+    await saveData(false);
+  }
+
+  void restoreSnapshot(Map<String, dynamic> data) {
+    settings._data
+      ..clear()
+      ..addAll(data['settings'] as Map<String, dynamic>);
+    searchHistory = List<String>.from(data['searchHistory']);
   }
 
   var implicitData = <String, dynamic>{};
 
-  void writeImplicitData() async {
-    while (_isSavingData) {
-      await Future.delayed(const Duration(milliseconds: 20));
-    }
-    _isSavingData = true;
-    try {
-      var file = File(FilePath.join(App.dataPath, 'implicitData.json'));
-      await file.writeAsString(jsonEncode(implicitData));
-    } finally {
-      _isSavingData = false;
-    }
-  }
+  Future<void> writeImplicitData() => _enqueue(
+    () => _replaceJson('implicitData.json', jsonEncode(implicitData)),
+  );
 
   @override
   Future<void> doInit() async {
-    var dataPath = App.isInitialized
+    final dataPath = App.isInitialized
         ? App.dataPath
         : (await getApplicationSupportDirectory()).path;
-    var file = File(FilePath.join(dataPath, 'appdata.json'));
-    if (!await file.exists()) {
-      return;
-    }
-    try {
-      var json = jsonDecode(await file.readAsString());
-      for (var key in (json['settings'] as Map<String, dynamic>).keys) {
-        if (json['settings'][key] != null) {
-          settings[key] = json['settings'][key];
-        }
+    final file = File(FilePath.join(dataPath, 'appdata.json'));
+    final json = await readSettingsFile(file);
+    if (json != null) {
+      for (final entry in (json['settings'] as Map<String, dynamic>).entries) {
+        if (entry.value != null) settings[entry.key] = entry.value;
       }
       searchHistory = List.from(json['searchHistory']);
-    } catch (e) {
-      Log.error("Appdata", "Failed to load appdata", e);
-      if (App.isHeadless) rethrow;
-      Log.info("Appdata", "Resetting appdata");
-      file.deleteIgnoreError();
     }
     if ((settings["deviceId"] as String).isEmpty) {
       settings._data["deviceId"] = const Uuid().v4();
-      await saveData(false);
+      if (App.isInitialized) await saveData(false);
     }
     try {
-      var implicitDataFile = File(FilePath.join(dataPath, 'implicitData.json'));
-      if (await implicitDataFile.exists()) {
-        implicitData = jsonDecode(await implicitDataFile.readAsString());
-      }
+      implicitData =
+          await readSettingsFile(
+            File(FilePath.join(dataPath, 'implicitData.json')),
+            implicit: true,
+          ) ??
+          {};
     } catch (e) {
-      Log.error("Appdata", "Failed to load implicit data", e);
-      Log.info("Appdata", "Resetting implicit data");
-      var implicitDataFile = File(FilePath.join(dataPath, 'implicitData.json'));
-      implicitDataFile.deleteIgnoreError();
+      // Never opt back into automatic transfers after a broken preference.
+      implicitData = {'webdavAutoSync': false};
+      Log.error('Appdata', 'Failed to load implicit data', e);
     }
   }
 }
@@ -232,6 +299,7 @@ class Settings with ChangeNotifier {
     'webdav': [], // empty means not configured
     'nasConnections': [], // device-local NAS credentials and destinations
     'defaultNasConnectionId': null,
+    'nasLocalBooks': <String, dynamic>{},
     'nasSyncedComics':
         <String, dynamic>{}, // device-local incremental NAS markers
     'remoteLibraries': [], // device-local OPDS/Komga/Kavita connections
@@ -244,6 +312,7 @@ class Settings with ChangeNotifier {
     }, // device-local OPDS catalog server
     "disableSyncFields": "", // "field1, field2, ..."
     'dataVersion': 0,
+    'dataRevision': '',
     'quickFavorite': null,
     'enableTurnPageByVolumeKey': true,
     'enableClockAndBatteryInfoInReader': true,
@@ -284,7 +353,7 @@ class Settings with ChangeNotifier {
 
   operator []=(String key, dynamic value) {
     _data[key] = value;
-    if (key != "dataVersion") {
+    if (key != "dataVersion" && key != "dataRevision") {
       notifyListeners();
     }
   }

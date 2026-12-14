@@ -48,8 +48,57 @@ class _NasSettingsViewState extends State<NasSettingsView> {
       }
     } catch (e, s) {
       Log.error('NAS', 'NAS sync failed: $e', s);
-      if (mounted) setState(() => _message = 'NAS sync failed: $e');
+      if (mounted) {
+        setState(
+          () => _message = 'NAS sync failed: @a'.tlParams({
+            'a': nasErrorText(e),
+          }),
+        );
+      }
     }
+  }
+
+  Future<void> _unlock(NasConnection connection) async {
+    setState(() => _message = 'Checking NAS write lock...'.tl);
+    final NasLockInfo? lock;
+    try {
+      lock = await manager.lockStatus(connection);
+    } catch (e) {
+      if (mounted) setState(() => _message = 'NAS unlock failed: $e');
+      return;
+    }
+    if (!mounted) return;
+    if (lock == null) {
+      setState(() => _message = 'This NAS library is not locked.'.tl);
+      return;
+    }
+    setState(() => _message = null);
+    await showConfirmDialog(
+      context: context,
+      title: 'Unlock NAS library'.tl,
+      content:
+          'Held by: @a\n\nOnly unlock after a device was interrupted. Stop every other device and scheduled task that writes to this NAS first, or uploads may overwrite each other.'
+              .tlParams({'a': nasLockHolderText(lock)}) +
+          (lock.lockId != null
+              ? '\n\n${'This lock expires automatically 10 minutes after its device stops writing.'.tl}'
+              : ''),
+      confirmText: 'Unlock',
+      btnColor: context.colorScheme.error,
+      onConfirm: () async {
+        try {
+          final removed = await manager.forceUnlock(connection);
+          if (mounted) {
+            setState(
+              () => _message = removed
+                  ? 'NAS write lock removed.'.tl
+                  : 'This NAS library is not locked.'.tl,
+            );
+          }
+        } catch (e) {
+          if (mounted) setState(() => _message = 'NAS unlock failed: $e');
+        }
+      },
+    );
   }
 
   @override
@@ -112,6 +161,14 @@ class _NasSettingsViewState extends State<NasSettingsView> {
                               ? null
                               : () => _edit(connection),
                           icon: const Icon(Icons.edit_outlined),
+                        ),
+                        IconButton(
+                          key: Key('nas-unlock-${connection.id}'),
+                          tooltip: 'Unlock NAS library'.tl,
+                          onPressed: manager.isSyncing
+                              ? null
+                              : () => _unlock(connection),
+                          icon: const Icon(Icons.lock_open_outlined),
                         ),
                         IconButton(
                           tooltip: 'Delete'.tl,

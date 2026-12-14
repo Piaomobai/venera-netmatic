@@ -189,7 +189,7 @@ python3 tool/headless_compose_smoke.py
 
 前两项使用独立配置和本机 HTTP/WebDAV fixture，测试搜索、真实图片下载、NAS 上传下载、调度、取消恢复及分进程服务。auth-self-test 验证登录、换号、退出、续期、取消回滚、重启和凭据脱敏。Compose 测试创建独立项目、临时密钥和测试卷，检查权限、挂载隔离、健康检查和跨容器重启持久化，结束只删除它创建的测试卷，不使用正式数据。
 
-GitHub Actions 的 `Headless Docker` 工作流执行 amd64 镜像构建及以上四项检查，不推送镜像或发布版本。正式发布前仍需在目标 NAS 架构、Docker 版本、网络和存储权限下验证实际源登录及所用的 NAS 协议，fixture 不能替代这些环境检查。
+GitHub Actions 的 `Headless Docker` 工作流执行 amd64 镜像构建及以上四项检查，不推送镜像或发布版本。为节省 Actions 额度，它不会在推送或 PR 时自动运行，需要时在 Actions 页面手动运行（Run workflow）。正式发布前仍需在目标 NAS 架构、Docker 版本、网络和存储权限下验证实际源登录及所用的 NAS 协议，fixture 不能替代这些环境检查。
 
 2026-11-03 本地验证使用 Colima 的 ARM64 Linux 虚拟机（真实 Linux 内核）和 Docker：328 项 Flutter 测试、14 组容器账号/查询流程、9 组容器 CLI、15 组服务和 8 组 Compose 检查均通过。macOS 使用真实 picacg 账号和服务完成 32 项 CLI、13 项 API 检查，包括登录、搜索、日/周/月排行、分类、标签查询、失效 token 恢复、退出后拒绝访问和重新登录。另有 14 组 macOS 模拟流程以及 13 条无窗口/焦点探针。测试账号配置已清理，报告不包含账号密码或 token；Linux 的账号/查询检查使用模拟 API。本次没有运行 amd64 工作流，也没有使用真实 NAS 账号测试远端服务。
 

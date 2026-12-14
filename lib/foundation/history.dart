@@ -305,25 +305,52 @@ class HistoryManager with ChangeNotifier {
     });
   }
 
-  bool _haveAsyncTask = false;
-  Future<void>? _pendingWrite;
+  final _progress = <String, ({History item, Timer timer})>{};
+  Future<void> _writes = Future.value();
+  Object? _writeError;
 
-  /// Create a isolate to add history to prevent blocking the UI thread.
-  Future<void> addHistoryAsync(History newItem) async {
-    while (_haveAsyncTask) {
-      await Future.delayed(Duration(milliseconds: 20));
-    }
+  /// Coalesce updates per comic. The manager owns the timers so backups,
+  /// app backgrounding and reader disposal can all drain the same queue.
+  void scheduleProgress(History item) {
+    final key = _cacheKey(item.id, item.type);
+    _progress.remove(key)?.timer.cancel();
+    final timer = Timer(const Duration(seconds: 1), () {
+      final pending = _progress.remove(key);
+      if (pending != null) addHistoryAsync(pending.item);
+    });
+    _progress[key] = (item: item, timer: timer);
+  }
 
+  Future<void> flushProgress() async {
+    do {
+      for (final update in _progress.values.toList()) {
+        update.timer.cancel();
+        addHistoryAsync(update.item);
+      }
+      _progress.clear();
+      final pending = _writes;
+      await pending;
+      if (identical(pending, _writes) && _progress.isEmpty) break;
+    } while (true);
+    if (_writeError != null) throw StateError('Could not save reading progress');
+  }
+
+  Future<void> addHistoryAsync(History newItem) {
     final gen = _generation;
-    _haveAsyncTask = true;
-    try {
-      final op = _addHistoryAsync(_dbPath, newItem);
-      _pendingWrite = op;
-      await op;
-    } finally {
-      _pendingWrite = null;
-      _haveAsyncTask = false;
-    }
+    final write = _writes.then((_) async {
+      if (!isInitialized || gen != _generation) return;
+      await _addHistoryAsync(_dbPath, newItem);
+      _writeError = null;
+      _recordWrite(newItem, gen);
+    });
+    _writes = write.catchError((Object error, StackTrace stack) {
+      _writeError = error;
+      Log.error('History', error, stack);
+    });
+    return write;
+  }
+
+  void _recordWrite(History newItem, int gen) {
     if (!isInitialized || gen != _generation) return;
     final key = _cacheKey(newItem.id, newItem.type);
     if (_cachedHistoryIds == null) {
@@ -355,17 +382,7 @@ class HistoryManager with ChangeNotifier {
       newItem.maxPage,
       newItem.group
     ]);
-    final key = _cacheKey(newItem.id, newItem.type);
-    if (_cachedHistoryIds == null) {
-      updateCache();
-    } else {
-      _cachedHistoryIds![key] = true;
-    }
-    cachedHistories[key] = newItem;
-    if (cachedHistories.length > 10) {
-      cachedHistories.remove(cachedHistories.keys.first);
-    }
-    notifyListeners();
+    _recordWrite(newItem, _generation);
   }
 
   void clearHistory() {
@@ -474,6 +491,10 @@ void clearUnfavoritedHistory() {
   }
 
   void close() {
+    for (final update in _progress.values) {
+      update.timer.cancel();
+    }
+    _progress.clear();
     _generation++;
     final wasInitialized = isInitialized;
     isInitialized = false;
@@ -485,19 +506,8 @@ void clearUnfavoritedHistory() {
   }
 
   Future<void> closeAsync() async {
-    _generation++;
-    final wasInitialized = isInitialized;
-    isInitialized = false;
-    if (_pendingWrite != null) {
-      try {
-        await _pendingWrite;
-      } catch (_) {}
-    }
-    _cachedHistoryIds = null;
-    cachedHistories.clear();
-    if (wasInitialized) {
-      _db.dispose();
-    }
+    await flushProgress();
+    close();
   }
 
   void batchDeleteHistories(List<ComicID> histories) {

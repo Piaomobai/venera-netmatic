@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:venera_netmatic/headless/cli.dart';
 import 'package:venera_netmatic/headless/service_queue.dart';
+import 'package:venera_netmatic/headless/policy.dart'
+    show defaultExecutionTimeout;
 import 'package:venera_netmatic/headless/credentials.dart';
 
 Future<void> waitDone(ServiceRequest request) async {
@@ -464,7 +466,9 @@ void main() {
           return const CliResult(null);
         },
       );
-      await queue.submit(['downloads', 'run']);
+      // Only the pending mutation is under test. A slow journal flush
+      // during a concurrent build must not expire the blocking job first.
+      await queue.submit(['downloads', 'run', '--queue-timeout', '30']);
       await started.future;
       final pending = await queue.submit(['scheduler', 'delete', 'task']);
       await waitDone(pending);
@@ -508,7 +512,9 @@ void main() {
           return const CliResult(null);
         },
       );
-      await queue.submit(['downloads', 'run']);
+      // Only the pending mutation is under test. A slow journal flush
+      // during a concurrent build must not expire the blocking job first.
+      await queue.submit(['downloads', 'run', '--queue-timeout', '30']);
       await started.future;
       final pending = await queue.submit(['scheduler', 'delete', 'task']);
       await queue.shutdown();
@@ -706,6 +712,118 @@ void main() {
     expect(request.result!.exitCode, 130);
     await queue.shutdown();
   });
+  test('coalesced drain keys survive completion and restart', () async {
+    final release = Completer<void>();
+    var executions = 0;
+    ServiceQueue create() => ServiceQueue(
+      directory: directory.path,
+      execute: (_, _, _) async {
+        executions++;
+        await release.future;
+        return const CliResult(null);
+      },
+    );
+    final queue = create();
+    const args = ['downloads', 'run'];
+    final requests = await Future.wait([
+      for (final key in ['key-a', 'key-b', 'key-c', 'key-b'])
+        queue.submit(args, idempotencyKey: key),
+    ]);
+    final first = requests.first;
+    expect(requests.map((r) => r.id).toSet(), {first.id});
+    expect(jsonEncode(first.publicJson()), isNot(contains('key-b')));
+    final journal = await File(
+      '${directory.path}/service_requests.json',
+    ).readAsString();
+    expect(journal, contains('key-b'));
+    release.complete();
+    await waitDone(first);
+    expect((await queue.submit(args, idempotencyKey: 'key-b')).id, first.id);
+    await queue.shutdown();
+
+    final restored = create();
+    await restored.load();
+    restored.start();
+    for (final key in ['key-a', 'key-b', 'key-c']) {
+      final same = await restored.submit(args, idempotencyKey: key);
+      expect(same.id, first.id);
+      expect(same.state, 'completed');
+    }
+    await expectLater(
+      restored.submit(['downloads', 'list'], idempotencyKey: 'key-b'),
+      throwsA(
+        isA<CliException>().having(
+          (e) => e.code,
+          'code',
+          'idempotency_conflict',
+        ),
+      ),
+    );
+    await restored.shutdown();
+    expect(executions, 1);
+  });
+
+  test('a failed alias journal write is never acknowledged', () async {
+    final started = Completer<void>();
+    final release = Completer<void>();
+    final queue = ServiceQueue(
+      directory: directory.path,
+      execute: (_, _, _) async {
+        started.complete();
+        await release.future;
+        return const CliResult(null);
+      },
+    );
+    const args = ['downloads', 'run'];
+    final first = await queue.submit(args);
+    await started.future;
+    final blocked = await Directory(
+      '${directory.path}/service_requests.json.tmp',
+    ).create();
+    await expectLater(
+      queue.submit(args, idempotencyKey: 'retry'),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(jsonEncode(first.privateJson()), isNot(contains('retry')));
+    await blocked.delete();
+    expect((await queue.submit(args, idempotencyKey: 'retry')).id, first.id);
+    expect(jsonEncode(first.privateJson()), contains('retry'));
+    release.complete();
+    await waitDone(first);
+    await queue.shutdown();
+  });
+
+  test('all scan options select the same worker slots and budgets', () {
+    for (final args in [
+      ['search', 's', 'q'],
+      ['categories', 'get', 's', 'c'],
+      ['tags', 'search', 's', 'n', 't'],
+    ]) {
+      for (final (extra, heavy) in [
+        (<String>[], false),
+        (['--start', 'current'], false),
+        (['--start', 'auto'], true),
+        (['--start', 'input'], true),
+        (['--scan-pages', '3'], true),
+        (['--scan-budget', '10'], true),
+        (['--offset', '3'], true),
+        (['--limit', '1'], true),
+      ]) {
+        final request = ServiceQueue.validate([
+          ...args,
+          '--filter',
+          '["x"]',
+          ...extra,
+        ]);
+        expect(ServiceRequest('test', request).isHeavy, heavy);
+        expect(
+          defaultExecutionTimeout(request.command, options: request.options),
+          Duration(minutes: heavy ? 6 : 1),
+        );
+      }
+    }
+  });
+
   test('duplicate download drains reuse the same accepted request', () async {
     final release = Completer<void>();
     var executions = 0;

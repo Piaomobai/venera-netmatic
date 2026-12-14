@@ -9,6 +9,10 @@ import 'dart:math' as math;
 
 import 'package:venera_netmatic/foundation/res.dart';
 
+class _RequestCancelled implements Exception {}
+
+class _SourceBusy implements Exception {}
+
 class SourceRequestThrottle {
   SourceRequestThrottle._();
 
@@ -35,6 +39,15 @@ class SourceRequestThrottle {
 
   final Map<String, Future<void>> _chains = {};
 
+  // Future.timeout does not stop JS requests. Keep the source reserved until
+  // the original callback settles, even after its caller has stopped waiting.
+  // Each entry is a token, so a late release cannot clear a newer timeout.
+  final Map<String, Object> _draining = {};
+
+  /// 超时请求最多占住该源的时间。原请求一直不结束时，到点后解除忙碌，
+  /// 避免长期运行的 Headless worker 中该源永远不可用。
+  Duration maxDrain = const Duration(minutes: 3);
+
   final Map<String, DateTime> _lastStart = {};
 
   final Map<String, DateTime> _cooldownUntil = {};
@@ -49,6 +62,7 @@ class SourceRequestThrottle {
     _cooldownStep.clear();
     _stats.clear();
     _lastStart.clear();
+    _draining.clear();
   }
 
   /// 各漫画源的排队、限流与错误统计，供 Headless 状态接口使用。
@@ -58,6 +72,7 @@ class SourceRequestThrottle {
       for (final e in _stats.entries)
         e.key: {
           'pending': e.value.pending,
+          'waitingForTimedOutRequest': _draining.containsKey(e.key),
           'requests': e.value.requests,
           'errors': e.value.errors,
           'rateLimited': e.value.rateLimited,
@@ -89,31 +104,42 @@ class SourceRequestThrottle {
     String sourceKey,
     Future<T> Function() task, {
     Duration? minInterval,
+    bool Function()? isCancelled,
   }) {
     final completer = Completer<T>();
     final previous = _chains[sourceKey] ?? Future<void>.value();
     final stats = _statsFor(sourceKey)..pending += 1;
-    late Future<void> chain;
-    chain = previous.then((_) async {
-      final gap = minInterval != null && minInterval > interval
-          ? minInterval
-          : interval;
-      final last = _lastStart[sourceKey];
-      if (last != null && gap > Duration.zero) {
-        final wait = gap - DateTime.now().difference(last);
-        if (wait > Duration.zero) await Future<void>.delayed(wait);
-      }
-      final cooldown = cooldownRemaining(sourceKey);
-      if (cooldown > Duration.zero) await Future<void>.delayed(cooldown);
-      _lastStart[sourceKey] = DateTime.now();
-      stats
-        ..pending -= 1
-        ..requests += 1;
-      // 同一漫画源的请求逐个完成，避免并发打满。
+    void check() {
+      if (isCancelled?.call() ?? false) throw _RequestCancelled();
+      if (_draining.containsKey(sourceKey)) throw _SourceBusy();
+    }
+
+    final chain = previous.then((_) async {
+      var started = false;
       try {
+        check();
+        final gap = minInterval != null && minInterval > interval
+            ? minInterval
+            : interval;
+        final last = _lastStart[sourceKey];
+        if (last != null && gap > Duration.zero) {
+          final wait = gap - DateTime.now().difference(last);
+          if (wait > Duration.zero) await Future<void>.delayed(wait);
+          check();
+        }
+        final cooldown = cooldownRemaining(sourceKey);
+        if (cooldown > Duration.zero) await Future<void>.delayed(cooldown);
+        check();
+        _lastStart[sourceKey] = DateTime.now();
+        started = true;
+        stats
+          ..pending -= 1
+          ..requests += 1;
         completer.complete(await task());
       } catch (e, s) {
         completer.completeError(e, s);
+      } finally {
+        if (!started) stats.pending--;
       }
     });
     _chains[sourceKey] = chain;
@@ -124,7 +150,8 @@ class SourceRequestThrottle {
   }
 
   /// 带间隔、冷却、超时与重试地执行一个漫画源请求。
-  /// [isCancelled] 为 true 时不再重试；[minInterval] 只能把间隔调大；
+  /// 排队和冷却结束后检查 [isCancelled]，取消后不再发起请求。
+  /// 未结束的超时请求会暂停该源，其他源仍可用。[minInterval] 只能把间隔调大；
   /// [maxRetries] 覆盖默认重试次数。
   Future<Res<T>> run<T>(
     String sourceKey,
@@ -138,23 +165,60 @@ class SourceRequestThrottle {
     final retries = maxRetries ?? this.maxRetries;
     Res<T> res = const Res(null, errorMessage: 'Unknown error');
     for (var attempt = 0; attempt <= retries; attempt++) {
+      if (isCancelled?.call() ?? false) return const Res.error('Cancelled');
       if (attempt > 0) {
-        if (isCancelled?.call() ?? false) break;
         await Future<void>.delayed(delay);
         delay *= 2;
-        if (isCancelled?.call() ?? false) break;
+        if (isCancelled?.call() ?? false) return const Res.error('Cancelled');
       }
+      var timedOut = false;
       try {
         res = await schedule(
           sourceKey,
-          () => request().timeout(requestTimeout ?? timeout),
+          () {
+            final active = request();
+            return active.timeout(
+              requestTimeout ?? timeout,
+              onTimeout: () {
+                timedOut = true;
+                final token = Object();
+                _draining[sourceKey] = token;
+                late final Timer cap;
+                void release() {
+                  cap.cancel();
+                  if (identical(_draining[sourceKey], token)) {
+                    _draining.remove(sourceKey);
+                  }
+                }
+
+                // A request that never settles must not block the source for
+                // the rest of the process lifetime.
+                cap = Timer(maxDrain, release);
+                // Discard both late answers and late errors. Neither may affect
+                // a result that has already been returned to a caller.
+                unawaited(
+                  active.then<void>(
+                    (_) => release(),
+                    onError: (Object _) => release(),
+                  ),
+                );
+                throw TimeoutException('Request timed out');
+              },
+            );
+          },
           minInterval: minInterval,
+          isCancelled: isCancelled,
         );
+      } on _RequestCancelled {
+        return const Res.error('Cancelled');
+      } on _SourceBusy {
+        return const Res.error('Source busy after timeout. Retry later.');
       } on TimeoutException {
         res = const Res(null, errorMessage: 'Request timed out');
       } catch (e) {
         res = Res(null, errorMessage: e.toString());
       }
+      if (isCancelled?.call() ?? false) return const Res.error('Cancelled');
       if (!res.error) {
         _cooldownStep.remove(sourceKey);
         break;
@@ -167,7 +231,7 @@ class SourceRequestThrottle {
         stats.rateLimited++;
         _enterCooldown(sourceKey, retryAfter(res.errorMessage));
       }
-      if (!isRetryable(res.errorMessage)) break;
+      if (timedOut || !isRetryable(res.errorMessage)) break;
     }
     return res;
   }
@@ -217,7 +281,8 @@ class SourceRequestThrottle {
   static bool isRetryable(String? message) {
     if (message == null) return true;
     final m = message.toLowerCase();
-    if (m.contains('cloudflare') ||
+    if (m == 'cancelled' ||
+        m.contains('cloudflare') ||
         m.contains('login') ||
         m.contains('登录') ||
         m.contains('登入') ||

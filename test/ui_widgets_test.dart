@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:venera_netmatic/foundation/app.dart';
@@ -77,14 +75,17 @@ Future<void> pumpPage(WidgetTester tester, Widget child) async {
 }
 
 void main() {
-  setUpAll(() {
+  setUpAll(() async {
     _tempDirectory = Directory.systemTemp.createTempSync('venera_ui_test');
+    App.dataPath = App.cachePath = _tempDirectory.path;
+    await LocalManager().openLibrary();
     _installTranslations();
   });
 
   tearDownAll(() {
     SchedulerEngine().close();
     SchedulerStore().close();
+    LocalManager().dispose();
     if (_tempDirectory.existsSync()) {
       try {
         _tempDirectory.deleteSync(recursive: true);
@@ -369,10 +370,7 @@ void main() {
   });
 
   group('StorageManagerPage', () {
-    testWidgets('renders without an initialised local library',
-        (tester) async {
-      // LocalManager is not initialised in tests, which is exactly the state
-      // that used to throw a LateInitializationError from build().
+    testWidgets('renders an empty local library', (tester) async {
       await pumpPage(tester, const StorageManagerPage());
 
       expect(find.text('Storage'), findsOneWidget);
@@ -428,36 +426,9 @@ void main() {
     });
   });
 
-  // Kept last: initialising LocalManager here would change the state the
-  // StorageManagerPage test above observes.
   group('LocalComicsPage groups the library by source', () {
-    var ready = false;
     late ComicType unknownSource;
-
     setUpAll(() async {
-      App.dataPath = _tempDirectory.path;
-      App.cachePath = _tempDirectory.path;
-      // LocalManager.init() ends with ComicSourceManager().ensureInit(), which
-      // never completes without a JS engine, so it is fire-and-forget here.
-      // Opening local.db and resolving the library path both happen first.
-      unawaited(LocalManager().init());
-      for (var i = 0; i < 60; i++) {
-        await Future.delayed(const Duration(milliseconds: 50));
-        try {
-          final path = LocalManager().path;
-          if (path.isNotEmpty && Directory(path).existsSync()) {
-            ready = true;
-            break;
-          }
-        } catch (_) {
-          // `path` is a late field; not assigned yet.
-        }
-      }
-      if (!ready) {
-        // ignore: avoid_print
-        print('SKIPPED (local.db could not be opened in this environment)');
-        return;
-      }
       // A source that is not installed: its type resolves to no ComicSource, so
       // the group name falls back to `Source <n>` rather than throwing.
       unknownSource = ComicType.fromKey('not-installed-source');
@@ -473,9 +444,6 @@ void main() {
 
     testWidgets('renders one titled group per source, local last',
         (tester) async {
-      if (!ready) {
-        return;
-      }
       await pumpPage(tester, const LocalComicsPage());
 
       // Two sources -> two group headers, named by the same function that names
@@ -503,9 +471,6 @@ void main() {
     // the only type whose sourceKey may be 'local'; every other type has to
     // fall back instead of asserting.
     test('a comic from an uninstalled source still reports a source key', () {
-      if (!ready) {
-        return;
-      }
       LocalComic build(ComicType type) => LocalComic(
             id: 'orphan-1',
             title: 'Orphan',

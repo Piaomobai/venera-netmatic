@@ -7,7 +7,7 @@ are the command's JSON ``data``.
 import json
 
 PROTOCOL_VERSIONS = ('2025-06-18', '2025-03-26', '2024-11-05')
-SERVER_INFO = {'name': 'venera-netmatic', 'version': '2.7.1'}
+SERVER_INFO = {'name': 'venera-netmatic', 'version': '2.8.0'}
 INSTRUCTIONS = (
     'Tools for a comic library app. Search one source with venera_search, or '
     'several tags across sources with venera_multi_search. List results omit '
@@ -27,6 +27,8 @@ _SCAN = {
     'scanPages': {**_INT, 'maximum': 100,
                   'description': 'With filter: read up to N source pages.'},
     'limit': {**_INT, 'maximum': 1000},
+    'offset': {'type': 'integer', 'minimum': 0,
+               'description': 'Use filter.nextOffset with filter.nextPage. For cursor sources, pass only filter.nextCursor as cursor.'},
     'start': {'type': 'string', 'enum': ['auto', 'input', 'current'],
               'description': 'With filter: which tag to search online first.'},
     'scanBudget': {**_INT, 'maximum': 3600,
@@ -132,7 +134,7 @@ def _opt(args, name, value):
 
 def _scan_options(args, p):
     for key, name in (('filter', 'filter'), ('scanPages', 'scan-pages'),
-                      ('limit', 'limit'), ('start', 'start'),
+                      ('limit', 'limit'), ('offset', 'offset'), ('start', 'start'),
                       ('scanBudget', 'scan-budget'),
                       ('withDescription', 'with-description')):
         _opt(args, name, p.get(key))

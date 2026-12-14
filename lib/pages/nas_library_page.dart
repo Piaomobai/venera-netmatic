@@ -13,6 +13,7 @@ import 'package:venera_netmatic/pages/reader/reader.dart';
 import 'package:venera_netmatic/pages/nas_sync_progress.dart';
 import 'package:venera_netmatic/pages/settings/settings_page.dart';
 import 'package:venera_netmatic/utils/translations.dart';
+import 'package:venera_netmatic/foundation/nas/nas_error_text.dart';
 
 /// A browser for comics previously synchronized to a NAS, with optional local
 /// import for offline reading.
@@ -128,7 +129,11 @@ class _NasLibraryPageState extends State<NasLibraryPage> {
       }
     } catch (e, s) {
       Log.error('NAS', 'NAS full sync failed: $e', s);
-      if (mounted) context.showMessage(message: 'NAS sync failed: $e');
+      if (mounted) {
+        context.showMessage(
+          message: 'NAS sync failed: @a'.tlParams({'a': nasErrorText(e)}),
+        );
+      }
     }
   }
 
@@ -441,15 +446,15 @@ class _NasCoverState extends State<_NasCover> {
     _coverFuture = widget.service
         .readComicFile(widget.comic, widget.comic.cover)
         .then((bytes) {
-      if (bytes != null && bytes.isNotEmpty) {
-        _cache.remove(key);
-        _cache[key] = bytes;
-        while (_cache.length > _maxCacheEntries) {
-          _cache.remove(_cache.keys.first);
-        }
-      }
-      return bytes;
-    });
+          if (bytes != null && bytes.isNotEmpty) {
+            _cache.remove(key);
+            _cache[key] = bytes;
+            while (_cache.length > _maxCacheEntries) {
+              _cache.remove(_cache.keys.first);
+            }
+          }
+          return bytes;
+        });
   }
 
   @override
@@ -523,7 +528,11 @@ class _NasComicDetailPageState extends State<NasComicDetailPage> {
         },
       );
       if (mounted) {
-        context.showMessage(message: 'Comic downloaded locally'.tl);
+        context.showMessage(
+          message: widget.service.lastDownloadVerified
+              ? 'Comic downloaded locally'.tl
+              : 'Downloaded without verification (legacy NAS library)'.tl,
+        );
       }
     } catch (error, stack) {
       Log.error('NAS', 'Failed to download comic from NAS: $error', stack);
@@ -543,10 +552,21 @@ class _NasComicDetailPageState extends State<NasComicDetailPage> {
     final service = widget.service;
     final chapterCount = comic.chapters?.length ?? 0;
     final storedChapters = comic.downloadedChapters.length;
-    final local = LocalManager().find(comic.id, comic.comicType);
+    final local = service.localCopy(comic);
     final isCloudSynced =
         local != null &&
-        NasManager.instance.isComicSynced(service.connection.id, local);
+        comic.revision != null &&
+        local.downloadedChapters.toSet().containsAll(
+          comic.downloadedChapters,
+        ) &&
+        NasManager.instance.isComicSynced(
+          service.connection.id,
+          local,
+          revision: comic.revision,
+        );
+    final syncedAt = isCloudSynced
+        ? NasManager.instance.lastSyncedAt(service.connection.id, local)
+        : null;
     return Scaffold(
       appBar: AppBar(title: Text(comic.title)),
       body: ListView(
@@ -592,23 +612,25 @@ class _NasComicDetailPageState extends State<NasComicDetailPage> {
             label: Text('Read from NAS'.tl),
           ),
           const SizedBox(height: 10),
-          if (isCloudSynced)
+          if (syncedAt != null)
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: Icon(
                 Icons.cloud_done,
                 color: Theme.of(context).colorScheme.primary,
               ),
-              title: Text('Downloaded locally and synced to NAS'.tl),
-              subtitle: Text('This copy will be skipped by the next sync.'.tl),
-            )
-          else
-            OutlinedButton.icon(
-              key: const Key('nas-comic-download-local'),
-              onPressed: _downloading ? null : _downloadToLocal,
-              icon: const Icon(Icons.download_for_offline_outlined),
-              label: Text('Download to local'.tl),
+              title: Text('Last synced'.tl),
+              subtitle: Text(
+                '${MaterialLocalizations.of(context).formatMediumDate(syncedAt)} '
+                '${TimeOfDay.fromDateTime(syncedAt).format(context)}',
+              ),
             ),
+          OutlinedButton.icon(
+            key: const Key('nas-comic-download-local'),
+            onPressed: _downloading ? null : _downloadToLocal,
+            icon: const Icon(Icons.download_for_offline_outlined),
+            label: Text('Download to local'.tl),
+          ),
           if (_downloading) ...[
             const SizedBox(height: 10),
             LinearProgressIndicator(
@@ -659,15 +681,17 @@ class _NasComicReaderPageState extends State<NasComicReaderPage> {
   Widget build(BuildContext context) {
     final comic = widget.comic;
     final type = comic.comicType;
-    final history = HistoryManager().find(comic.id, type);
+    final id = widget.service.historyId(comic);
+    final history = HistoryManager().find(id, type);
     final firstChapter = _firstDownloadedChapter(comic);
     final hasValidHistoryEp = history != null && history.ep >= 1;
     return Reader(
       type: type,
-      cid: comic.id,
+      cid: id,
       name: comic.title,
       chapters: comic.chapters,
-      history: history ?? History.fromModel(model: comic, ep: 0, page: 0),
+      history:
+          history ?? (History.fromModel(model: comic, ep: 0, page: 0)..id = id),
       initialChapter: hasValidHistoryEp ? history.ep : firstChapter.$1,
       initialChapterGroup: hasValidHistoryEp ? history.group : firstChapter.$2,
       initialPage: hasValidHistoryEp ? history.page : null,

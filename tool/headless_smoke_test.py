@@ -4,6 +4,7 @@ No real source, account or NAS is used. Run with --executable and --profile-root
 """
 import argparse
 import base64
+import datetime
 import hashlib
 import http.server
 import json
@@ -111,6 +112,9 @@ class Dav(http.server.BaseHTTPRequestHandler):
         with self.lock:
             if key not in self.files:
                 return self.reply(404)
+            # Like Apache mod_dav: no overwrite unless asked.
+            if target in self.files and self.headers.get('Overwrite', 'T').upper() == 'F':
+                return self.reply(412)
             self.files[target] = self.files.pop(key)
         self.reply(201)
 
@@ -119,6 +123,9 @@ class Dav(http.server.BaseHTTPRequestHandler):
         key = self.path_key()
         with self.lock:
             if key not in self.dirs and key not in self.files:
+                return self.reply(404)
+            # Like Apache mod_dav, a file addressed as a folder does not exist.
+            if key in self.files and urllib.parse.urlsplit(self.path).path.endswith('/'):
                 return self.reply(404)
             paths = [key]
             if self.headers.get('Depth') != '0':
@@ -225,7 +232,49 @@ def main():
             run(first, 'nas', 'test', 'nas')
             run(first, 'nas', 'upload', 'nas')
             assert run(second, 'nas', 'library', 'nas')['data']['total'] == 1
-            run(second, 'nas', 'download', 'nas', 'fixture', 'book')
+            # A changed remote page is replaced in place, keeping a backup.
+            page = next(path for path in Dav.files if '/library/' in path and path.endswith('/0.png'))
+            original = Dav.files[page]
+            Dav.files[page] = b'damaged'
+            assert run(first, 'nas', 'upload', 'nas')['data']['result']['uploadedFiles'] >= 1
+            assert Dav.files[page] == original
+            lock = '/Venera/_venera/write.lock'
+            assert lock not in Dav.dirs
+            Dav.dirs.add(lock)
+            previous = dict(Dav.files)
+            busy = run(first, 'nas', 'upload', 'nas', code=1)
+            assert busy['code'] == 'nas_unlock_required' and not busy['retryable'], busy
+            assert Dav.files == previous and lock in Dav.dirs
+            # A live writer's lock is worth retrying after the suggested wait.
+            Dav.files[lock + '.json'] = json.dumps({'lockId': 'live', 'device': 'busy',
+                'heartbeatAt': datetime.datetime.now(datetime.timezone.utc).isoformat()}).encode()
+            busy = run(first, 'nas', 'upload', 'nas', code=1)
+            assert busy['code'] == 'nas_locked' and busy['retryable'], busy
+            assert busy['retryAfterMs'] == 60000, busy
+            del Dav.files[lock + '.json']
+            # A lock without holder details never expires and needs confirmation.
+            info = run(first, 'nas', 'lock', 'nas')['data']
+            assert info['locked'] and not info['autoExpires'], info
+            assert run(first, 'nas', 'unlock', 'nas', code=2)['code'] == 'confirmation_required'
+            assert run(first, 'nas', 'unlock', 'nas', '--yes')['data']['removed']
+            assert lock not in Dav.dirs
+            assert not run(first, 'nas', 'lock', 'nas')['data']['locked']
+            # A writer that stopped refreshing for over ten minutes is taken over.
+            Dav.dirs.add(lock)
+            Dav.files[lock + '.json'] = json.dumps({'lockId': 'stale', 'device': 'gone',
+                'startedAt': '2026-01-01T00:00:00Z', 'heartbeatAt': '2026-01-01T00:00:00Z'}).encode()
+            info = run(first, 'nas', 'lock', 'nas')['data']
+            assert info['stale'] and info['holder']['device'] == 'gone', info
+            run(first, 'nas', 'upload', 'nas')
+            assert lock not in Dav.dirs and lock + '.json' not in Dav.files
+            passed.append('NAS lock status, confirmed unlock and stale lock takeover')
+            page = next(path for path in Dav.files if '/library/' in path and path.endswith('/0.png'))
+            original = Dav.files.pop(page)
+            assert run(second, 'nas', 'download', 'nas', 'fixture', 'book', code=1)['status'] == 'error'
+            assert run(second, 'library', 'list')['data']['total'] == 0
+            Dav.files[page] = original
+            assert run(second, 'nas', 'download', 'nas', 'fixture', 'book')['data']['result']['verified']
+            passed.append('NAS exclusive writer, missing page rejection and successful retry')
             assert run(second, 'library', 'list')['data']['total'] == 1
             passed.append('NAS upload, index query, checksum validation and download')
             source_path = first / 'comic_source' / 'fixture.js'
@@ -240,15 +289,29 @@ def main():
             assert set(run(second, 'nas', 'library', 'nas')['data']['items'][0]['downloadedChapters']) == {'one', 'two'}
             run(first, 'scheduler', 'delete', incremental)
             passed.append('Scheduled incremental download waits for local commit and NAS upload')
-            run(first, 'webdav', 'up')
+            def appdata(path):
+                return json.loads((path / 'appdata.json').read_text())
+
+            initial = appdata(first)
+            initial['searchHistory'] = ['sync-fixture']
+            (first / 'appdata.json').write_text(json.dumps(initial))
+            configuration = profile('configuration')
+            assert run(first, 'webdav', 'up')['data']['result']['synchronized']
+            assert appdata(first)['settings']['dataVersion'] == 1
+            assert run(configuration, 'webdav', 'down')['data']['result']['synchronized']
+            assert appdata(configuration)['searchHistory'] == ['sync-fixture']
+            assert appdata(configuration)['settings']['dataVersion'] == 1
+            assert not run(configuration, 'webdav', 'down')['data']['result']['synchronized']
+            assert run(configuration, 'sources', 'list')['data']['sources']
             Dav.fail_backup = True
             assert run(first, 'webdav', 'up', code=1)['status'] == 'error'
+            assert appdata(first)['settings']['dataVersion'] == 1
             Dav.fail_backup = False
             run(first, 'webdav', 'up')
-            configuration = profile('configuration')
-            run(configuration, 'webdav', 'down')
-            assert run(configuration, 'sources', 'list')['data']['sources']
-            passed.append('WebDAV upload, import, source reload and failed upload exit code')
+            assert appdata(first)['settings']['dataVersion'] == 2
+            assert run(configuration, 'webdav', 'down')['data']['result']['synchronized']
+            assert appdata(configuration)['settings']['dataVersion'] == 2
+            passed.append('WebDAV 0→1, repeated pull, failed upload, restart and 1→2')
             ids = []
             for name in ['one', 'two']:
                 result = run(first, 'scheduler', 'create', 'nasSync', '--name', name,

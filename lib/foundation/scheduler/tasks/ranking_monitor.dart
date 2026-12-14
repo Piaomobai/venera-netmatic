@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/async_control.dart';
 import 'package:venera_netmatic/foundation/comic_type.dart';
@@ -175,6 +177,10 @@ class RankingMonitorRunner extends SchedulableRunner {
     final forgetAfterDays = context.configValue('forgetAfterDays', 90);
     final maxNew = context.configValue('maxNewPerRun', 50).clamp(1, 10000);
 
+    final autoDownload = context.configValue('autoDownload', false);
+    final autoFavorite = context.configValue('autoFavorite', false);
+    final folder = context.configValue('favoriteFolder', '').trim();
+    final store = SchedulerStore();
     var optionsScanned = 0;
     var failedOptions = 0;
     var comicsSeen = 0;
@@ -193,10 +199,10 @@ class RankingMonitorRunner extends SchedulableRunner {
       // Ranked lists go stale slowly; forget ids that have vanished so a title
       // that leaves and later returns counts as new again.
       if (forgetAfterDays > 0 && SchedulerStore().isOpen) {
-        SchedulerStore().pruneSeenBefore(
-          namespace,
-          DateTime.now().subtract(Duration(days: forgetAfterDays)),
-        );
+        final cutoff = DateTime.now().subtract(Duration(days: forgetAfterDays));
+        store.pruneSeenBefore(namespace, cutoff);
+        store.pruneSeenBefore(favoriteNamespace(source.key), cutoff);
+        store.pruneSeenBefore(attemptNamespace(source.key), cutoff);
       }
 
       for (final option in options) {
@@ -234,18 +240,19 @@ class RankingMonitorRunner extends SchedulableRunner {
           if (!discoveredIds.add('${source.key}\u0000${comic.id}')) {
             continue;
           }
-          // Read-only on purpose. Recording a comic as seen is a promise that
-          // it will never be offered again, so it may only be written once the
-          // comic's download is actually settled -- see _remember. Doing it
-          // here, at detection time, silently consumed comics that were never
-          // downloaded: everything the maxNewPerRun limit skipped, everything
-          // whose details failed to load, and the entire list whenever
-          // auto-download was off.
-          final alreadySeen = SchedulerStore().isOpen
-              ? SchedulerStore().isSeen(namespace, comic.id)
-              : false;
-          if (!alreadySeen) {
-            discovered.add(_DiscoveredComic(source, comic, option));
+          final work = pendingActions(
+            store,
+            source.key,
+            comic.id,
+            folder: folder,
+            autoDownload: autoDownload,
+            autoFavorite: autoFavorite,
+            taskId: context.task.id,
+          );
+          if (work != null) {
+            discovered.add(
+              _DiscoveredComic(source, comic, option, work, discovered.length),
+            );
           }
         }
         context.log(
@@ -284,6 +291,11 @@ class RankingMonitorRunner extends SchedulableRunner {
       );
     }
 
+    // Prioritize untried titles, then retry the least recently attempted.
+    discovered.sort((a, b) {
+      final order = a.work.lastAttempt.compareTo(b.work.lastAttempt);
+      return order == 0 ? a.position.compareTo(b.position) : order;
+    });
     final followUp = await _applyFollowUpActions(
       context,
       discovered,
@@ -291,10 +303,9 @@ class RankingMonitorRunner extends SchedulableRunner {
       throttleMs: throttleMs,
     );
 
-    // Everything not remembered is still owed a download, whether it was never
-    // examined because maxNewPerRun ran out, read back as unreadable, or could
-    // not be queued. This is what makes "left for the next run" true.
-    final leftForNextRun = discovered.length - followUp.remembered;
+    final leftForNextRun = discovered.length - followUp.completed;
+    final failed =
+        failedOptions + followUp.detailFailures + followUp.actionFailures > 0;
     final summary = <String, dynamic>{
       'sourcesScanned': sources.length,
       'optionsScanned': optionsScanned,
@@ -308,6 +319,8 @@ class RankingMonitorRunner extends SchedulableRunner {
       'remembered': followUp.remembered,
       'leftForNextRun': leftForNextRun,
       'detailFailures': followUp.detailFailures,
+      'actionFailures': followUp.actionFailures,
+      'completedActionsForComics': followUp.completed,
     };
 
     final parts = <String>[
@@ -332,6 +345,9 @@ class RankingMonitorRunner extends SchedulableRunner {
     if (followUp.detailFailures > 0) {
       parts.add('@a unreadable'.tlParams({'a': followUp.detailFailures}));
     }
+    if (followUp.actionFailures > 0) {
+      parts.add('@a failed'.tlParams({'a': followUp.actionFailures}));
+    }
     if (failedOptions > 0) {
       parts.add('@a option(s) failed'.tlParams({'a': failedOptions}));
     }
@@ -340,11 +356,9 @@ class RankingMonitorRunner extends SchedulableRunner {
     }
 
     return TaskRunOutcome(
-      success: failedOptions == 0 && followUp.detailFailures == 0,
-      error: failedOptions > 0 || followUp.detailFailures > 0
-          ? 'Some ranking requests or comic details failed'.tl
-          : null,
-      requestRetry: failedOptions > 0 || followUp.detailFailures > 0,
+      success: !failed,
+      error: failed ? parts.join(', ') : null,
+      requestRetry: failed,
       message: parts.join(', '),
       summary: summary,
     );
@@ -352,6 +366,41 @@ class RankingMonitorRunner extends SchedulableRunner {
 
   /// Namespace used to remember ids seen for [sourceKey].
   static String seenNamespace(String sourceKey) => 'ranking:$sourceKey';
+
+  static String favoriteNamespace(String source) => 'ranking-favorite:$source';
+  static String attemptNamespace(String source) => 'ranking-attempt:$source';
+
+  static RankingActions? pendingActions(
+    SchedulerStore store,
+    String source,
+    String id, {
+    required String folder,
+    required bool autoDownload,
+    required bool autoFavorite,
+    required String taskId,
+  }) {
+    final downloaded =
+        store.isOpen && store.touchSeen(seenNamespace(source), id);
+    final favoriteKey = jsonEncode([folder, id]);
+    final favoriteDone =
+        autoFavorite &&
+        store.isOpen &&
+        store.touchSeen(favoriteNamespace(source), favoriteKey);
+    final download = autoDownload && !downloaded;
+    final favorite = autoFavorite && !favoriteDone;
+    final reportOnly = !autoDownload && !autoFavorite && !downloaded;
+    if (!download && !favorite && !reportOnly) return null;
+    final attemptKey = jsonEncode([taskId, id]);
+    return RankingActions(
+      download,
+      favorite,
+      favoriteKey,
+      attemptKey,
+      store.isOpen
+          ? store.lastAttempt(attemptNamespace(source), attemptKey)
+          : 0,
+    );
+  }
 
   /// Reads the new per-source ranking selection from a persisted config.
   ///
@@ -569,6 +618,9 @@ class RankingMonitorRunner extends SchedulableRunner {
     var upToDate = 0;
     var remembered = 0;
     var detailFailures = 0;
+    var actionFailures = 0;
+    var completed = 0;
+    final store = SchedulerStore();
 
     for (final item in discovered) {
       if (processed >= maxNew) {
@@ -576,6 +628,9 @@ class RankingMonitorRunner extends SchedulableRunner {
       }
       context.throwIfCancelled();
       processed++;
+      final work = item.work;
+      final attempts = attemptNamespace(item.source.key);
+      if (store.isOpen) store.markSeen(attempts, work.attemptKey);
 
       final details = await ComicDownloadPlanner.loadDetails(
         item.source,
@@ -589,14 +644,25 @@ class RankingMonitorRunner extends SchedulableRunner {
         continue;
       }
 
-      if (autoFavorite && folder.isNotEmpty) {
-        if (_addToFavorites(folder, details, item.source)) {
-          favorited++;
+      var settled = true;
+      if (work.favorite) {
+        final added = _addToFavorites(folder, details, item.source);
+        if (added == null) {
+          settled = false;
+          actionFailures++;
+        } else {
+          if (added) favorited++;
+          if (store.isOpen) {
+            store.markSeen(
+              favoriteNamespace(item.source.key),
+              work.favoriteKey,
+            );
+          }
         }
       }
 
-      if (autoDownload) {
-        final action = _handOffDownload(
+      if (work.download) {
+        final action = await _handOffDownload(
           ComicDownloadPlanner.plan(details, item.source),
           nasConnectionId: context.task.config['nasConnectionId'] as String?,
         );
@@ -606,19 +672,16 @@ class RankingMonitorRunner extends SchedulableRunner {
           case DownloadFollowUp.queued:
             queued++;
           case DownloadFollowUp.alreadyQueued:
-          case DownloadFollowUp.failed:
             break;
+          case DownloadFollowUp.failed:
+            settled = false;
+            actionFailures++;
         }
-        // A failed hand-off stays unremembered on purpose, so the next run
-        // retries it rather than losing the comic for good.
-        if (action.isSettled && _remember(item)) {
-          remembered++;
-        }
-      } else {
-        // auto-download is off, so this comic has not been downloaded and
-        // therefore is not remembered. Only favouriting ran, and that is
-        // idempotent, so repeating it next run costs nothing. This is what lets
-        // the toggle be switched on later without the ranking having been lost.
+        if (action.isSettled && _remember(item)) remembered++;
+      }
+      if (settled) {
+        completed++;
+        if (store.isOpen) store.forgetItem(attempts, work.attemptKey);
       }
 
       context.reportProgress(
@@ -640,6 +703,8 @@ class RankingMonitorRunner extends SchedulableRunner {
       upToDate: upToDate,
       remembered: remembered,
       detailFailures: detailFailures,
+      actionFailures: actionFailures,
+      completed: completed,
     );
   }
 
@@ -648,14 +713,17 @@ class RankingMonitorRunner extends SchedulableRunner {
   /// A comic that is already in the queue counts as settled too: the queue is
   /// persisted in `downloading_tasks.json` and resumed on start, so the
   /// download is owed either way, and queueing it twice would be rejected.
-  DownloadFollowUp _handOffDownload(
+  Future<DownloadFollowUp> _handOffDownload(
     DownloadPlan plan, {
     String? nasConnectionId,
-  }) {
+  }) async {
     if (!plan.hasWork) {
       return DownloadFollowUp.alreadyComplete;
     }
-    if (ComicDownloadPlanner.enqueue(plan, nasConnectionId: nasConnectionId)) {
+    if (await ComicDownloadPlanner.enqueue(
+      plan,
+      nasConnectionId: nasConnectionId,
+    )) {
       return DownloadFollowUp.queued;
     }
     return ComicDownloadPlanner.isQueued(plan)
@@ -680,7 +748,7 @@ class RankingMonitorRunner extends SchedulableRunner {
     return true;
   }
 
-  bool _addToFavorites(
+  bool? _addToFavorites(
     String folder,
     ComicDetails details,
     ComicSource source,
@@ -713,14 +781,38 @@ class RankingMonitorRunner extends SchedulableRunner {
       );
     } catch (e, s) {
       Log.error('Ranking', 'Failed to favourite ${details.comicId}: $e', s);
-      return false;
+      return null;
     }
   }
 }
 
-/// A comic seen for the first time, together with where it was found.
+class RankingActions {
+  const RankingActions(
+    this.download,
+    this.favorite,
+    this.favoriteKey,
+    this.attemptKey,
+    this.lastAttempt,
+  );
+  final bool download;
+  final bool favorite;
+  final String favoriteKey;
+  final String attemptKey;
+  final int lastAttempt;
+}
+
+/// A listed comic with at least one outstanding action.
 class _DiscoveredComic {
-  const _DiscoveredComic(this.source, this.comic, this.option);
+  const _DiscoveredComic(
+    this.source,
+    this.comic,
+    this.option,
+    this.work,
+    this.position,
+  );
+
+  final RankingActions work;
+  final int position;
 
   final ComicSource source;
   final Comic comic;
@@ -757,6 +849,8 @@ class _FollowUpResult {
     this.upToDate = 0,
     this.remembered = 0,
     this.detailFailures = 0,
+    this.actionFailures = 0,
+    this.completed = 0,
   });
 
   /// Comics examined this run, capped by `maxNewPerRun`.
@@ -776,4 +870,6 @@ class _FollowUpResult {
   final int remembered;
 
   final int detailFailures;
+  final int actionFailures;
+  final int completed;
 }

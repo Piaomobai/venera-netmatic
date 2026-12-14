@@ -5,6 +5,15 @@ The original design targeted Venera 1.6.3 on Windows. The test counts and
 build logs below describe that development period. For current commands and
 deployment instructions, see the [Headless CLI](headless_doc.md#定时任务).
 
+## 排行监控使用方法
+
+1. 打开「定时任务」，新增排行监控，选择来源、榜单、页数和运行周期。建议先把每轮上限 `maxNewPerRun` 设为 2。
+2. 开启自动收藏，填写收藏夹，运行两次。在榜单保持不变且至少有三本书时，第二轮会继续处理后面的书。收藏记录按来源和目标收藏夹区分，删除收藏后若要重新收录，可清除记忆。
+3. 需要下载时再开启自动下载。收藏记录不占用下载名额。下载任务持久化后才会记为已处理。已排队的条目仍需在下载页面检查实际完成状态。
+4. 运行记录中的 `detailFailures` 是详情读取失败数，`actionFailures` 是收藏或下载交接失败数，`leftForNextRun` 为尚未完成本轮所需操作的书数。失败会保留重试机会，未尝试的书先处理。持续在榜的已处理条目每次被观察到都会刷新时间，离榜达到 `forgetAfterDays` 才会过期，设为 0 关闭过期清理。
+
+下载计划保存在 `downloading_tasks.json`。图片下载进度另存为 `progress-<计划 ID>.json`。每完成 16 页或距上次检查点超过 5 秒后完成下一页时保存，章节结束、暂停、进入后台和正常关闭时也会尝试保存。恢复时从已记录的连续非空页面继续，发现缺页会回退。强制结束进程可能需要重下尚未记录的页面。
+
 ## Goal
 
 1. A scheduling engine with persistent task definitions and run history.
@@ -428,63 +437,18 @@ and pinned the algorithm before Dart was available; `flutter analyze` and
 
 ## Remembered comics
 
-The ranking monitor keeps a record of comics it has **finished with**, in the
-`seen_items` table under the namespace `ranking:<sourceKey>`. A comic counts as
-"new" only while it is absent from that record, which is what stops a nightly
-scan from re-downloading the same titles forever.
+The monitor stores separate actions in `seen_items`. A re-listed title refreshes
+the timestamp of an existing record without creating a download record.
+`ranking:<sourceKey>` records a completed local copy or a durable queue entry.
+`ranking-favorite:<sourceKey>` records the folder and title after successful
+collection or a confirmed duplicate. `ranking-attempt:<sourceKey>` tracks
+pending attempts per task. The next run tries untouched titles first and
+orders retries by oldest attempt. The Forget action clears all three records
+for the selected sources.
 
-### The record is written only once the download is settled
-
-The first implementation wrote the record at *detection* time, before any
-follow-up action was considered:
-
-```dart
-// WRONG -- the original code, since replaced by a read-only isSeen check
-final isNew = SchedulerStore().markSeen(namespace, comic.id);
-if (isNew) discovered.add(...);
-```
-
-That made "seen" mean *listed* rather than *handled*, and it silently lost
-downloads in four separate ways:
-
-| Case | What the old code recorded | Consequence |
-|---|---|---|
-| `autoDownload` off | every comic | turning the toggle on later did nothing |
-| more new comics than `maxNewPerRun` | every comic, including the untried tail | `N left for the next run` was a lie; those titles never came back |
-| comic details failed to load | the comic | never retried |
-| queueing the download failed | the comic | never retried |
-
-The scan is now read-only, and `_remember` runs only once
-`DownloadFollowUp.isSettled` says the download is done with:
-
-```dart
-// _handOffDownload
-if (!plan.hasWork)  return DownloadFollowUp.alreadyComplete;  // already on disk
-if (enqueue(plan))  return DownloadFollowUp.queued;           // handed over
-return isQueued(plan)
-    ? DownloadFollowUp.alreadyQueued                          // already owed
-    : DownloadFollowUp.failed;                                // stays unrecorded
-```
-
-`failed` is deliberately the only unsettled outcome, and therefore the only one
-that is never recorded. `DownloadFollowUp` exists as a value precisely so that
-rule can be tested without a source, a store, or a library on disk —
-`download_planner_test.dart` pins it, including that `failed` is the *only*
-unsettled value.
-
-Two consequences are intended rather than bugs:
-
-* **With auto-download off, nothing is ever recorded**, so the summary keeps
-  reporting the same comics as new on every run. That is accurate — nothing has
-  been consumed — and it is exactly what makes switching the toggle on later
-  work.
-* **A comic is recorded when it is queued, not when its download finishes.** The
-  queue is persisted in `downloading_tasks.json` and resumed on start, so a
-  queued comic is owed its download either way. Waiting for completion instead
-  would re-fetch details for every in-flight comic on every run, which is the
-  API traffic the record exists to avoid. The one hole left is a queued download
-  that fails permanently inside the download subsystem; the Forget button below
-  is the way back from that.
+If both actions are off, titles remain available for future runs. A failed
+handoff requests a retry. The run summary counts completed titles separately
+from downloads remembered by the monitor.
 
 ### Live verification through download enqueueing
 
@@ -773,19 +737,13 @@ ImagesDownloadTask({
 });
 ```
 
-`resume()`/`pause()`/`cancel()` return `void` (the bodies are `async`), so they
-**cannot be awaited** and there is no completion future.
+`resume()`, `pause()` and `cancel()` return immediately. Await `task.settled`
+to let in-flight operations finish. `await LocalManager().addTask(task)`
+persists the queue before reporting success. It returns false for a duplicate
+and throws on a storage error. With auto-start enabled the queue resumes its
+head. Recovery checks the files behind the saved page cursor.
 
-`LocalManager().addTask(task)` (`local.dart:554-559`) appends to the FIFO
-`downloadingTasks`, then calls `resume()` on the **head of the list, not the new
-task**. So it does not start the new task, and execution is serialised to one
-task at a time. Only `completeTask` (`local.dart:502-508`) starts the next.
-Hazards: an errored head is re-resumed rather than the queued task; a
-manually-paused head is un-paused; tasks restored by `restoreDownloadingTasks()`
-are never auto-resumed.
-
-**`resume()` never consults `downloadedChapters` or the filesystem** — it will
-re-download chapters and overwrite the same `"$index$ext"` filenames. The caller
+The caller
 must filter:
 
 ```dart
@@ -795,7 +753,7 @@ final missing = comic.chapters!.ids
     .where((id) => !(local?.downloadedChapters.contains(id) ?? false))
     .toList();
 if (missing.isNotEmpty) {
-  LocalManager().addTask(ImagesDownloadTask(
+  await LocalManager().addTask(ImagesDownloadTask(
     source: source, comicId: comicId, comic: comic, chapters: missing,
   ));
 }
@@ -839,7 +797,7 @@ Schema migrations follow `history.dart:223-225`: read `PRAGMA table_info(t)` and
 
 `appdata.settings['key'] = value` only mutates memory and calls
 `notifyListeners()`; **`appdata.saveData()` must be called to persist**, and with
-the default `sync: true` it also fires `DataSync().uploadData()`. For
+the default `sync: true` it requests an upload only when automatic sync is enabled. For
 device-local scheduler state prefer the scheduler's own SQLite file, or
 `appdata.implicitData['k'] = v` + `appdata.writeImplicitData()`.
 
@@ -914,12 +872,9 @@ device-local scheduler state prefer the scheduler's own SQLite file, or
   the pages and their interactions, but nobody has clicked through a real window
   at a real screen size. Layout problems that only appear at particular window
   sizes would not have been caught.
-- **The ranking monitor and download runner have no integration test.** Both
-  depend on `ComicSourceManager` (a QuickJS runtime that needs a Flutter binding
-  and real comic-source scripts) and on `LocalManager` (which needs
-  `path_provider`), neither of which is reachable inside `flutter test`. Their
-  config validation, registration and identity are tested; their scraping and
-  enqueueing are not.
+- **Integration coverage.** `test/durable_ranking_test.dart` uses a fake source
+  with real SQLite databases. `tool/headless_smoke_test.py` exercises the
+  compiled download runner against an isolated loopback server.
 
 ### A widget-test gotcha worth recording
 
@@ -940,12 +895,9 @@ message actively misleads: it looks like a missing widget, not an off-screen one
   `follow_updates.dart:119-137` (channel of 10, 5 consumers, throttled every 5
   items). The runners currently throttle with a fixed inter-request delay
   (`throttleMs`, default 300 ms) and the engine runs one task at a time.
-- **`newComics` truncation is deliberate but lossy.** The ranking monitor records
-  every detected id as seen, then applies follow-up actions (favourite,
-  download) to at most `maxNewPerRun`. When it truncates, the remainder is
-  *never re-processed* — it is reported in the run summary as
-  `processed` vs `newComics` and called out in the run message. Raise
-  `maxNewPerRun` if that matters.
+- **Ranking quotas.** Titles beyond `maxNewPerRun` remain eligible when
+  listed again. A title that leaves all scanned pages before the next run
+  cannot be rediscovered until it reappears.
 - **The ranking monitor does not call `ensureInit()`.** `Init.ensureInit()`
   awaits a `Completer` that is never completed if `init()` was never started
   (`utils/init.dart:12-19`), so calling it from a runner could hang forever.

@@ -145,10 +145,7 @@ class _TaskEditorPageState extends State<TaskEditorPage> {
 
   /// Forgets every comic recorded as seen for the selected sources.
   ///
-  /// This is the only way back from a scan that ran before auto-download was
-  /// enabled. The scanner records *every* comic it lists, whether or not any
-  /// follow-up action is on, so without a reset the whole ranking stays
-  /// "already seen" and nothing is ever queued.
+  /// Clear all independent action records, including retries.
   void _forgetRemembered() {
     final store = SchedulerStore();
     if (!store.isOpen) {
@@ -160,6 +157,8 @@ class _TaskEditorPageState extends State<TaskEditorPage> {
       try {
         cleared += store.countSeen(namespace);
         store.clearSeen(namespace);
+        store.clearSeen(RankingMonitorRunner.favoriteNamespace(sourceKey));
+        store.clearSeen(RankingMonitorRunner.attemptNamespace(sourceKey));
       } catch (e) {
         Log.error('Scheduler', 'Failed to clear remembered items: $e');
       }

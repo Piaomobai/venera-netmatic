@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/comic_type.dart';
@@ -260,44 +258,25 @@ void main() {
   // The real thing: asking LocalManager for a directory for a new download must
   // actually create `<source>/<author>/<title>` on disk.
   group('findValidDirectory creates the hierarchy', () {
-    var sqliteAvailable = false;
+    late Directory temp;
     late Directory root;
 
     setUpAll(() async {
-      final temp = Directory.systemTemp.createTempSync('venera_layout_e2e');
+      temp = Directory.systemTemp.createTempSync('venera_layout_e2e');
       App.dataPath = temp.path;
       App.cachePath = temp.path;
-      // LocalManager.init() ends with ComicSourceManager().ensureInit(), which
-      // never completes without a JS engine. Everything needed here -- opening
-      // local.db and resolving the library path -- happens before that, so the
-      // call is fire-and-forget and we poll for the library directory.
-      unawaited(LocalManager().init());
-      for (var i = 0; i < 60; i++) {
-        await Future.delayed(const Duration(milliseconds: 50));
-        try {
-          final path = LocalManager().path;
-          if (path.isNotEmpty && Directory(path).existsSync()) {
-            sqliteAvailable = true;
-            root = Directory(path);
-            break;
-          }
-        } catch (_) {
-          // `path` is a late field; not assigned yet.
-        }
-      }
-      if (!sqliteAvailable) {
-        // ignore: avoid_print
-        print('SKIPPED (local.db could not be opened in this environment)');
-      }
+      await LocalManager().openLibrary();
+      root = LocalManager().directory;
+    });
+    tearDownAll(() {
+      LocalManager().dispose();
+      temp.deleteSync(recursive: true);
     });
 
     List<String> segments(String relative) =>
         relative.split(RegExp(r'[\\/]')).where((s) => s.isNotEmpty).toList();
 
     test('a download lands in <source>/<author>/<title>', () async {
-      if (!sqliteAvailable) {
-        return;
-      }
       final dir = await LocalManager().findValidDirectory(
         'e2e-1',
         ComicType.local,
@@ -321,9 +300,6 @@ void main() {
     });
 
     test('a comic with no author goes into the placeholder folder', () async {
-      if (!sqliteAvailable) {
-        return;
-      }
       final dir = await LocalManager().findValidDirectory(
         'e2e-2',
         ComicType.local,
@@ -335,9 +311,6 @@ void main() {
     });
 
     test('the author folder is reused across comics', () async {
-      if (!sqliteAvailable) {
-        return;
-      }
       final a = await LocalManager().findValidDirectory(
         'e2e-3',
         ComicType.local,

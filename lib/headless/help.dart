@@ -42,6 +42,9 @@ const commandSummaries = <String, String>{
   'nas list': 'NAS connections without credentials.',
   'nas test': 'Test a NAS connection.',
   'nas library': 'NAS library index.',
+  'nas lock': 'Show who holds the NAS write lock, if anyone.',
+  'nas unlock':
+      'Remove a NAS write lock left by an interrupted device. Requires --yes.',
   'nas upload': 'Upload the local library to a NAS.',
   'nas download': 'Download one comic from a NAS.',
   'libraries list':
@@ -91,6 +94,8 @@ const commandArguments = <String, List<String>>{
   'downloads remove': ['sourceKey', 'comicId'],
   'nas test': ['connectionId'],
   'nas library': ['connectionId'],
+  'nas lock': ['connectionId'],
+  'nas unlock': ['connectionId'],
   'nas upload': ['connectionId'],
   'nas download': ['connectionId', 'sourceKey', 'comicId'],
   'libraries test': ['libraryId'],
@@ -118,14 +123,21 @@ const optionHelp = <String, (String, String)>{
   ),
   'scan-pages': (
     'integer',
-    'With --filter: read up to N source pages (1-100). Continue from filter.nextPage.',
+    'With --filter: read up to N source pages (1-100). Resume with filter.nextPage and filter.nextOffset, or just filter.nextCursor.',
   ),
   'start': (
     'string',
     'auto|input (multi-search) or auto|input|current (with --filter): which tag to search online first.',
   ),
   'limit': ('integer', 'Maximum items to return or collect (1-1000).'),
-  'offset': ('integer', 'Items to skip.'),
+  'yes': (
+    'flag',
+    'Confirm a destructive step after checking that no other device is writing.',
+  ),
+  'offset': (
+    'integer',
+    'Items to skip. With a paged --filter scan, use filter.nextOffset within the returned nextPage.',
+  ),
   'query': ('string', 'Text filter on titles and tags.'),
   'with-description': ('flag', 'Include the description field.'),
   'sources': ('json-array', 'Source keys to search.'),

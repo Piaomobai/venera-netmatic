@@ -51,16 +51,26 @@ Linux 无桌面部署和 AI HTTP 接入：[Docker 与 Headless 服务](doc/docke
 - 创建定时扫描、排行监控和增量下载任务；
 - AI 接入 Headless：MCP（stdio 与 HTTP）、等待结果、安全重试、按漫画源节流与限流冷却、长扫描续跑，以及默认关闭的可选输出规则和只读 token；Linux、macOS、Windows 与 Docker 均可运行，详见 [AI 接入 Headless](doc/headless_ai.md)。
 
+## 多设备使用入门
+
+1. **同步漫画到 NAS**。在设置中添加连接并测试，先上传一本书。在另一台设备打开 NAS 书库、刷新并下载，检查章节及首尾页。两台设备独立导入的本地书可以使用相同的数字编号，应用会按书的 UUID 区分。
+2. **同步收藏和阅读进度**。在「设置 → 应用 → 数据同步」填写独立的 WebDAV 目录。选择「保存」只记录连接，选择「上传」或「下载」执行一次操作。首次迁移建议先关闭自动同步，从主设备上传，再由另一台设备下载核对。
+3. **设置排行监控**。创建定时任务，选择漫画源、榜单和每轮上限。先只开自动收藏，运行两轮检查结果。以后打开自动下载仍能处理这些书。遇到失败可在任务记录查看详情失败数和操作失败数。
+
+升级前保留漫画文件及应用数据的独立副本，并暂停旧客户端的定时写入。NAS 书库中的 `_venera/app-data.venera` 仍可能包含明文漫画源账号和会话，请限制目录访问。遇到写锁、旧版备份、缺页或同步冲突，参阅[多设备同步与故障恢复](doc/webdav_sync.md)。
+
 ## 从源码构建
 
 安装 [Flutter](https://docs.flutter.dev/get-started/install) 和 [Rust](https://rustup.rs/)，并准备目标平台的工具链。CI 使用 Flutter 3.47.3，Rust 版本由 [rust-toolchain.toml](rust-toolchain.toml) 固定为 1.85.1。Android 构建还需要 JDK 17 和 NDK `28.2.13676358`。
 
 ```bash
-flutter pub get
-flutter build apk
+flutter pub get --enforce-lockfile
+flutter analyze --no-pub
+flutter test --no-pub
+flutter build apk --no-pub
 ```
 
-其他平台可使用对应的 Flutter 构建命令，例如 `flutter build macos`、`flutter build ios`、`flutter build windows` 或 `flutter build linux`。本地可运行 `flutter analyze --no-fatal-infos --no-fatal-warnings` 和 `flutter test`。
+其他平台可使用对应的 Flutter 构建命令，例如 `flutter build macos`、`flutter build ios`、`flutter build windows` 或 `flutter build linux`。Linux 测试机需提供 SQLite 动态库，Ubuntu 可安装 `libsqlite3-dev`。
 
 ### 应用标识与升级说明
 
@@ -76,6 +86,8 @@ flutter build apk
 
 - [漫画源开发文档](doc/comic_source.md)
 - [漫画源 JavaScript API](doc/js_api.md)
+- [多设备同步与故障恢复](doc/webdav_sync.md)
+- [2.7.2 修复验收清单](doc/review_2.7.2.md)
 - [定时任务文档](doc/scheduled_tasks.md)
 - [Headless 模式文档](doc/headless_doc.md)
 - [OPDS 服务与远程书库](doc/opds_and_remote_library.md)
@@ -83,7 +95,7 @@ flutter build apk
 - [AI 接入 Headless](doc/headless_ai.md)
 - [导入漫画文档](doc/import_comic.md)
 
-手动运行 [多平台发布工作流](.github/workflows/test-release.yml) 时，选择要构建的提交并填入与 `pubspec.yaml` 一致的 `v<主版本>.<次版本>.<修订号>` 标签。`CHANGELOG.md` 必须有对应版本条目。已有标签须指向本次构建的提交；若同名 Release 已存在，工作流会直接失败中止，不会修改或覆盖既有 Release 及附件。发布新代码时请使用新版本和标签。
+各平台构建和发布都依赖同一提交的静态分析、Flutter 回归测试及 Python 网关与客户端测试。为节省 Actions 额度，推送和 PR 不会自动触发任何工作流；`Analyze` 和 `Headless Docker` 需要时在 Actions 页面手动运行，发布工作流运行时会自动先跑 `Analyze`。手动运行 [多平台发布工作流](.github/workflows/test-release.yml) 时，选择要构建的提交并填入与 `pubspec.yaml` 一致的 `v<主版本>.<次版本>.<修订号>` 标签。`CHANGELOG.md` 必须有对应版本条目。已有标签须指向本次构建的提交；若同名 Release 已存在，工作流会直接失败中止，不会修改或覆盖既有 Release 及附件。发布新代码时请使用新版本和标签。
 
 ## AI 辅助开发声明
 

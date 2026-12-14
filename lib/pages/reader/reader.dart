@@ -132,7 +132,7 @@ class Reader extends StatefulWidget {
 }
 
 class _ReaderState extends State<Reader>
-    with _ReaderLocation, _ReaderWindow, _VolumeListener, _ImagePerPageHandler {
+    with WidgetsBindingObserver, _ReaderLocation, _ReaderWindow, _VolumeListener, _ImagePerPageHandler {
   @override
   void update() {
     setState(() {});
@@ -235,6 +235,7 @@ class _ReaderState extends State<Reader>
       appdata.settings.getReaderSetting(cid, type.sourceKey, 'readerMode'),
     );
     history = widget.history;
+    WidgetsBinding.instance.addObserver(this);
     if (!appdata.settings.getReaderSetting(
       cid,
       type.sourceKey,
@@ -291,8 +292,23 @@ class _ReaderState extends State<Reader>
     PaintingBinding.instance.imageCache.maximumSizeBytes = maxImageCacheSize;
   }
 
+  Future<void> _flushProgress() async {
+    try {
+      await HistoryManager().flushProgress();
+      DataSync().onDataChanged();
+    } catch (e, stack) {
+      Log.error('Reader', e, stack);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) unawaited(_flushProgress());
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     if (isFullscreen) {
       fullscreen();
     }
@@ -300,9 +316,7 @@ class _ReaderState extends State<Reader>
     focusNode.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     stopVolumeEvent();
-    Future.microtask(() {
-      DataSync().onDataChanged();
-    });
+    unawaited(_flushProgress());
     PaintingBinding.instance.imageCache.maximumSizeBytes = 100 << 20;
     disposeReaderWindow();
     widget.onExternalReaderDispose?.call();
@@ -347,10 +361,6 @@ class _ReaderState extends State<Reader>
     updateHistory();
   }
 
-  /// Prevent multiple history updates in a short time.
-  /// `HistoryManager().addHistoryAsync` is a high-cost operation because it creates a new isolate.
-  Timer? _updateHistoryTimer;
-
   void updateHistory() {
     if (history != null) {
       // page >= maxPage handles both last image page and chapter comments page
@@ -385,11 +395,7 @@ class _ReaderState extends State<Reader>
         history!.ep = chapter;
       }
       history!.time = DateTime.now();
-      _updateHistoryTimer?.cancel();
-      _updateHistoryTimer = Timer(const Duration(seconds: 1), () {
-        HistoryManager().addHistoryAsync(history!);
-        _updateHistoryTimer = null;
-      });
+      HistoryManager().scheduleProgress(history!);
     }
   }
 

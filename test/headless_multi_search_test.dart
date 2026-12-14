@@ -380,6 +380,111 @@ void main() {
     expect(ids, contains('s1'));
   });
 
+  test(
+    'strict filtered limits resume inside page and cursor results',
+    () async {
+      List<Comic> books(String source, String page) => [
+        _comic('${page}a', source, ['全彩']),
+        _comic('${page}a', source, ['全彩']),
+        _comic('${page}x', source, ['其他']),
+        _comic('${page}b', source, ['全彩']),
+      ];
+      for (final cursorMode in [false, true]) {
+        final key = 'scan-$cursorMode';
+        ComicSourceManager().add(
+          _MultiSource(
+            key,
+            cursorMode
+                ? SearchPageData(null, null, (query, cursor, options) async {
+                    expect(cursor, anyOf(isNull, 'next'));
+                    return Res(
+                      books(key, cursor == null ? '1' : '2'),
+                      subData: cursor == null ? 'next' : null,
+                    );
+                  })
+                : SearchPageData(null, (query, page, options) async {
+                    expect(page, inInclusiveRange(1, 2));
+                    return Res(books(key, '$page'), subData: 2);
+                  }, null),
+          ),
+        );
+        addTearDown(() => ComicSourceManager().remove(key));
+        final args = ['search', key, 'test', '--filter', '["全彩"]'];
+        final all = await run([...args, '--scan-pages', '2']);
+        final allIds = ((all.data as Map)['items'] as List).map((e) => e['id']);
+        expect(allIds, ['1a', '1b', '2a', '2b']);
+        expect((all.data as Map)['filter']['exhausted'], true);
+
+        var continuation = <String>[];
+        final ids = <String>[];
+        for (var i = 0; i < 4; i++) {
+          final result = await run([...args, '--limit', '1', ...continuation]);
+          expect(result.status, 'success', reason: result.message);
+          final data = result.data as Map;
+          final f = data['filter'] as Map;
+          expect(f['matched'], 1);
+          ids.add((data['items'] as List).single['id'] as String);
+          expect(f['exhausted'], i == 3);
+          if (i == 3) {
+            expect(f['stopReason'], 'exhausted');
+            expect(f['nextCursor'], isNull);
+            expect(f['nextPage'], isNull);
+          } else if (cursorMode) {
+            expect(f['nextCursor'], isNotEmpty);
+            continuation = ['--cursor', f['nextCursor'] as String];
+          } else {
+            expect(f['nextPage'], i == 0 ? 1 : 2);
+            expect(f['nextOffset'], i == 1 ? 0 : 2);
+            continuation = [
+              '--page',
+              f['nextPage'].toString(),
+              '--offset',
+              f['nextOffset'].toString(),
+            ];
+          }
+        }
+        expect(ids, allIds);
+      }
+    },
+  );
+
+  test('cursor scans follow valid cursors even across empty pages', () async {
+    final seen = <String?>[];
+    ComicSourceManager().add(
+      _MultiSource(
+        'cursor-end',
+        SearchPageData(null, null, (query, cursor, options) async {
+          seen.add(cursor);
+          if (cursor == null) return const Res([], subData: 'end');
+          return Res([
+            _comic('a', 'cursor-end', ['全彩']),
+          ], subData: '');
+        }),
+      ),
+    );
+    addTearDown(() => ComicSourceManager().remove('cursor-end'));
+    final args = [
+      'search',
+      'cursor-end',
+      'test',
+      '--filter',
+      '["全彩"]',
+      '--scan-pages',
+      '2',
+    ];
+    final result = await run(args);
+    final data = result.data as Map;
+    expect(seen, [null, 'end']);
+    expect(data['filter']['exhausted'], true);
+    expect(data['filter']['nextCursor'], isNull);
+    expect(data['filter']['matched'], 1);
+    expect((await run([...args, '--offset', '1'])).code, 'invalid_arguments');
+    expect(
+      (await run([...args, '--cursor', 'vn-scan-1.bad'])).code,
+      'invalid_arguments',
+    );
+  });
+
   test('filters scan several pages and report where to continue', () async {
     final pages = <int>[];
     ComicSourceManager().add(

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:venera_netmatic/foundation/async_control.dart';
 import 'package:venera_netmatic/utils/request_throttle.dart';
 import 'credentials.dart';
+import 'policy.dart';
 
 class CliException implements Exception {
   const CliException(
@@ -33,6 +34,7 @@ const retryableErrorCodes = {
   'stopping',
   'busy',
   'worker_unavailable',
+  'nas_locked',
 };
 
 /// Whether a failed result can be retried unchanged. Source errors are
@@ -88,6 +90,7 @@ class CliRequest {
   };
   static const _flags = {
     'json',
+    'yes',
     'ignore-disheadless-log',
     'disabled',
     'run-on-start',
@@ -99,13 +102,7 @@ class CliRequest {
     'with-description',
   };
   // Options that collect several source pages through the local tag filter.
-  static const _scanOptions = {
-    'filter',
-    'scan-pages',
-    'start',
-    'limit',
-    'scan-budget',
-  };
+  static const _scanOptions = {'filter', ...filterScanOptions};
   // command -> (minimum positional arguments, maximum, accepted options).
   static const specs = <String, (int, int, Set<String>)>{
     'help': (0, 2, {}),
@@ -191,6 +188,8 @@ class CliRequest {
     'nas list': (0, 0, {}),
     'nas test': (1, 1, {}),
     'nas library': (1, 1, {'query', 'offset', 'limit'}),
+    'nas lock': (1, 1, {}),
+    'nas unlock': (1, 1, {'yes'}),
     'nas upload': (1, 1, {}),
     'nas download': (3, 3, {}),
     'libraries list': (0, 0, {}),
@@ -350,15 +349,12 @@ class CliRequest {
         );
       }
     }
-    if (['search', 'categories get', 'tags search'].contains(command) &&
-        (options.containsKey('scan-pages') ||
-            options.containsKey('start') ||
-            options.containsKey('limit') ||
-            options.containsKey('scan-budget')) &&
+    if (filterCommands.contains(command) &&
+        filterScanOptions.any(options.containsKey) &&
         !options.containsKey('filter')) {
       throw const CliException(
         'invalid_arguments',
-        '--scan-pages, --start, --limit and --scan-budget require --filter.',
+        '--scan-pages, --start, --limit, --offset and --scan-budget require --filter.',
         exitCode: 2,
       );
     }

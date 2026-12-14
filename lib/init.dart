@@ -19,6 +19,7 @@ import 'package:venera_netmatic/pages/settings/settings_page.dart';
 import 'package:venera_netmatic/utils/app_links.dart';
 import 'package:venera_netmatic/utils/handle_text_share.dart';
 import 'package:venera_netmatic/utils/opencc.dart';
+import 'package:venera_netmatic/utils/restore_journal.dart';
 import 'package:venera_netmatic/utils/tags_translation.dart';
 import 'package:venera_netmatic/utils/translations.dart';
 import 'foundation/appdata.dart';
@@ -39,6 +40,7 @@ extension _FutureInit<T> on Future<T> {
 Future<void> init() async {
   // Lock errors must stop startup before another process opens the databases.
   await App.init();
+  RestoreJournal(App.dataPath).recover();
   await SingleInstanceCookieJar.createInstance();
   if (App.isHeadless) {
     await Rhttp.init();

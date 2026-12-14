@@ -15,6 +15,8 @@ import 'package:venera_netmatic/foundation/local.dart';
 import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/foundation/nas/nas_connection.dart';
 import 'package:venera_netmatic/foundation/nas/nas_manager.dart';
+import 'package:venera_netmatic/foundation/nas/nas_remote_client.dart'
+    show NasLockInfo;
 import 'package:venera_netmatic/foundation/opds_server/opds_server.dart';
 import 'package:venera_netmatic/foundation/remote_library/remote_library.dart';
 import 'package:venera_netmatic/pages/multi_tag_search_page.dart';
@@ -26,6 +28,7 @@ import 'package:venera_netmatic/utils/io.dart';
 import 'package:venera_netmatic/utils/translations.dart';
 import 'package:yaml/yaml.dart';
 import 'package:uuid/uuid.dart';
+import 'package:venera_netmatic/foundation/nas/nas_error_text.dart';
 
 part 'reader.dart';
 part 'explore_settings.dart';

@@ -1,21 +1,7 @@
 name: Headless Docker
 
+# Runs only on demand, to save Actions minutes.
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/headless-docker.yml'
-      - '.dockerignore'
-      - 'compose.yaml'
-      - 'docker/**'
-      - 'lib/**'
-      - 'linux/**'
-      - 'pubspec.*'
-      - 'rust-toolchain.toml'
-      - 'assets/**'
-      - 'tool/headless*'
-      - 'test/fixtures/headless_auth_source.js'
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
