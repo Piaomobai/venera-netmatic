@@ -26,6 +26,7 @@ import 'package:venera_netmatic/utils/io.dart';
 import 'package:venera_netmatic/utils/translations.dart';
 import 'package:yaml/yaml.dart';
 import 'package:uuid/uuid.dart';
+import 'package:venera_netmatic/foundation/nas/nas_error_text.dart';
 
 part 'reader.dart';
 part 'explore_settings.dart';

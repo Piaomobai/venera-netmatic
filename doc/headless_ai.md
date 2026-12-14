@@ -158,7 +158,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 | `retryable` | 等待后原样重试是否可能成功 |
 | `retryAfterMs` | 建议等待的毫秒数（漫画源限流、繁忙等情况） |
 
-可以重试的错误码：`network_error`、`timeout`、`queue_timeout`、`queue_full`、`rate_limited`、`auth_rate_limited`、`interrupted`、`stopping`、`busy`、`worker_unavailable`，以及消息显示为超时、连接错误、HTTP 429/5xx 的 `source_error`。资源不存在（404/410）、参数错误、需要登录或 Cloudflare 验证时 `retryable` 为 false，应先修正参数或请用户处理。
+可以重试的错误码：`network_error`、`timeout`、`queue_timeout`、`queue_full`、`rate_limited`、`auth_rate_limited`、`interrupted`、`stopping`、`busy`、`worker_unavailable`、`nas_locked`（另一台设备正在写入 NAS，`retryAfterMs` 为 60000），以及消息显示为超时、连接错误、HTTP 429/5xx 的 `source_error`。资源不存在（404/410）、参数错误、需要登录或 Cloudflare 验证时 `retryable` 为 false，应先修正参数或请用户处理。
 
 HTTP 状态码与 `Retry-After` 响应头：
 

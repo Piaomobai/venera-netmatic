@@ -13,6 +13,7 @@ import 'package:venera_netmatic/pages/reader/reader.dart';
 import 'package:venera_netmatic/pages/nas_sync_progress.dart';
 import 'package:venera_netmatic/pages/settings/settings_page.dart';
 import 'package:venera_netmatic/utils/translations.dart';
+import 'package:venera_netmatic/foundation/nas/nas_error_text.dart';
 
 /// A browser for comics previously synchronized to a NAS, with optional local
 /// import for offline reading.
@@ -128,7 +129,11 @@ class _NasLibraryPageState extends State<NasLibraryPage> {
       }
     } catch (e, s) {
       Log.error('NAS', 'NAS full sync failed: $e', s);
-      if (mounted) context.showMessage(message: 'NAS sync failed: $e');
+      if (mounted) {
+        context.showMessage(
+          message: 'NAS sync failed: @a'.tlParams({'a': nasErrorText(e)}),
+        );
+      }
     }
   }
 

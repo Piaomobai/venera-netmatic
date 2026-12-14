@@ -10,6 +10,7 @@ import 'package:venera_netmatic/pages/local_comics_page.dart'
 import 'package:venera_netmatic/pages/nas_sync_progress.dart';
 import 'package:venera_netmatic/utils/io.dart';
 import 'package:venera_netmatic/utils/translations.dart';
+import 'package:venera_netmatic/foundation/nas/nas_error_text.dart';
 
 /// Local library file management.
 ///
@@ -114,7 +115,11 @@ class _StorageManagerPageState extends State<StorageManagerPage> {
       }
     } catch (e, s) {
       Log.error('NAS', 'NAS sync failed: $e', s);
-      if (mounted) context.showMessage(message: 'NAS sync failed: $e');
+      if (mounted) {
+        context.showMessage(
+          message: 'NAS sync failed: @a'.tlParams({'a': nasErrorText(e)}),
+        );
+      }
     }
   }
 

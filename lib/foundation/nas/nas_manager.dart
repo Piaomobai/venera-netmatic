@@ -605,7 +605,7 @@ class NasManager with ChangeNotifier {
       await client.connect();
       final metadataRoot = joinRemotePath([connection.remotePath, '_venera']);
       final revision = DateTime.now().toUtc().toIso8601String();
-      final result = await withNasWriter(client, metadataRoot, () async {
+      final result = await withNasWriter(client, metadataRoot, (lease) async {
         checkCancelled?.call();
         final previous = await _readRemoteLibraryIndex(client, metadataRoot);
         final legacy = <String, Map>{};
@@ -771,6 +771,7 @@ class NasManager with ChangeNotifier {
         try {
           for (final file in files) {
             checkCancelled?.call();
+            lease.check();
             final key =
                 remotePaths[file] ??
                 normalizeRemotePath(_relativeLocalPath(file.path));
@@ -817,7 +818,8 @@ class NasManager with ChangeNotifier {
           }
         } catch (_) {
           // On cancellation try to checkpoint, but keep the original cause.
-          if (dirty) {
+          // A writer that lost its lock must not touch the shared manifest.
+          if (dirty && !lease.lost) {
             try {
               await writeNasManifest(client, connection, manifest);
             } catch (_) {}
@@ -826,8 +828,12 @@ class NasManager with ChangeNotifier {
         }
         // Normal completion requires a successful manifest commit. The lock
         // lets us merge once per transfer rather than every 25 images.
+        // Confirm the lock is still ours first: a device that slept past the
+        // takeover time would otherwise overwrite the new writer's index.
+        await lease.verify();
         if (dirty) await writeNasManifest(client, connection, manifest);
         checkCancelled?.call();
+        lease.check();
         progress('_venera', 0, 0);
         if (updates.isNotEmpty) {
           await client.uploadBytes(

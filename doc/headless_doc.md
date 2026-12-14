@@ -281,6 +281,7 @@ python3 ./headless_client.py --token-file /private/api-token downloads resume
 - `nas upload` 将本地书库增量上传到现有 NAS 连接，复用 SHA-256 清单和已有文件替换逻辑，不删除其他设备的漫画。
 - `nas download` 按连接、源和漫画 ID 下载指定漫画，校验可用的清单内容，成功后加入本地书库。
 - `nas lock` 返回 `locked` 和 `holder`（锁编号 `lockId`、持锁设备 `device`、平台 `platform`、开始时间 `startedAt`、最近心跳 `heartbeatAt`），以及 `stale`（心跳超过 10 分钟未更新，下次写入会自动接管）和 `autoExpires`（旧版或缺少信息的锁为 `false`，只能手动解除），只读。
+- `nas upload` 遇到其他设备持有写锁时，返回 `nas_locked`（`retryable: true`，`retryAfterMs` 为 60000，等对方写完或锁过期后原样重试即可）；锁来自 2.7.2 及更早版本、不会自动过期时返回 `nas_unlock_required`（`retryable: false`，按下一条确认后解除）。
 - `nas unlock` 移除中断设备残留的写锁，必须加 `--yes`，否则返回 `confirmation_required`。执行前先停掉所有写入该 NAS 的设备和定时任务。本进程正在进行的 NAS 写入结束后才会执行。详见[多设备同步与故障恢复](webdav_sync.md#写入冲突或断线)。
 - `webdav up/down` 同步应用配置备份，和 NAS 漫画文件传输是两套操作。未配置或业务层返回错误时返回非零退出码。
 - 应用数据备份（设置中的导出、`webdav up` 和 NAS 同步附带的 `app-data.venera`）包含定时任务（`scheduler.db`）。手动导入会用备份中的任务替换现有任务；`webdav down` 和自动同步只在本机还没有任何任务时恢复，避免多台设备互相覆盖。

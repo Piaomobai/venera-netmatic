@@ -11,6 +11,7 @@ import 'package:venera_netmatic/foundation/local.dart';
 import 'package:venera_netmatic/foundation/nas/nas_connection.dart';
 import 'package:venera_netmatic/foundation/nas/nas_library.dart';
 import 'package:venera_netmatic/foundation/nas/nas_manager.dart';
+import 'package:venera_netmatic/foundation/nas/nas_remote_client.dart';
 import 'package:venera_netmatic/foundation/res.dart';
 import 'package:venera_netmatic/foundation/scheduler/engine.dart';
 import 'package:venera_netmatic/foundation/scheduler/schedule.dart';
@@ -734,6 +735,17 @@ class HeadlessCommands {
               'skippedFiles': r.skippedFiles,
               'uploadedBytes': r.totalBytes,
             };
+          } on NasLockBusyError catch (error) {
+            // Another device is writing: wait for it, or for its lock to
+            // expire. Locks from older clients never expire on their own.
+            if (error.autoExpires) {
+              throw CliException(
+                'nas_locked',
+                error.message,
+                retryAfter: nasLockHeartbeat,
+              );
+            }
+            throw CliException('nas_unlock_required', error.message);
           } finally {
             manager.removeListener(onProgress);
           }

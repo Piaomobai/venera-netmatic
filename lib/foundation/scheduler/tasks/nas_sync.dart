@@ -1,6 +1,7 @@
 import 'package:venera_netmatic/foundation/nas/nas_manager.dart';
 import 'package:venera_netmatic/foundation/scheduler/task.dart';
 import 'package:venera_netmatic/utils/translations.dart';
+import 'package:venera_netmatic/foundation/nas/nas_error_text.dart';
 
 /// Periodically mirrors the complete local comic library to one configured NAS.
 ///
@@ -94,7 +95,7 @@ class NasSyncRunner extends SchedulableRunner {
     } on TaskCancelledException {
       rethrow;
     } catch (e) {
-      context.log('NAS sync failed: @a'.tlParams({'a': e}));
+      context.log('NAS sync failed: @a'.tlParams({'a': nasErrorText(e)}));
       return TaskRunOutcome(
         success: false,
         error: e.toString(),

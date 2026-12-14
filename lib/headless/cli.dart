@@ -34,6 +34,7 @@ const retryableErrorCodes = {
   'stopping',
   'busy',
   'worker_unavailable',
+  'nas_locked',
 };
 
 /// Whether a failed result can be retried unchanged. Source errors are

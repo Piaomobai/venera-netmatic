@@ -34,6 +34,7 @@ class _MemoryNas implements NasRemoteClient, NasExclusiveDirectories {
   int writes = 0;
   bool rejectManifest = false;
   bool unreadableManifest = false;
+  void Function(String path)? onUploadFile;
   @override
   Future<void> connect() async {}
   @override
@@ -106,6 +107,7 @@ class _MemoryNas implements NasRemoteClient, NasExclusiveDirectories {
     bool preservePrevious = false,
   }) async {
     files[path] = await file.readAsBytes();
+    onUploadFile?.call(path);
   }
 
   void put(String path, Object content) {
@@ -179,7 +181,7 @@ void main() {
         isTrue,
       );
       var ran = false;
-      await withNasWriter(remote, 'meta', () async {
+      await withNasWriter(remote, 'meta', (_) async {
         ran = true;
         final mine = await readNasLock(remote, 'meta');
         expect(mine?.lockId, isNot('old'));
@@ -202,7 +204,7 @@ void main() {
       ).toJson(),
     );
     await expectLater(
-      withNasWriter(remote, 'meta', () async => fail('entered while busy')),
+      withNasWriter(remote, 'meta', (_) async => fail('entered while busy')),
       throwsA(
         isA<StateError>().having(
           (e) => e.message,
@@ -227,7 +229,7 @@ void main() {
       'meta',
       holder: holder,
       heartbeat: const Duration(milliseconds: 10),
-      () async {
+      (_) async {
         await Future<void>.delayed(const Duration(milliseconds: 80));
         final lock = await readNasLock(remote, 'meta');
         expect(lock?.lockId, 'mine');
@@ -246,7 +248,7 @@ void main() {
           remote,
           'meta',
           heartbeat: const Duration(milliseconds: 10),
-          () async {
+          (_) async {
             remote.put(
               'meta/write.lock.json',
               NasLockInfo(
@@ -373,21 +375,21 @@ void main() {
     'two writers cannot read the same snapshot and stale writer can retry',
     () async {
       final start = Completer<void>(), finish = Completer<void>();
-      final first = withNasWriter(remote, 'meta', () async {
+      final first = withNasWriter(remote, 'meta', (_) async {
         start.complete();
         await finish.future;
         remote.put('meta/first', 'one');
       });
       await start.future;
       await expectLater(
-        withNasWriter(remote, 'meta', () async {
+        withNasWriter(remote, 'meta', (_) async {
           fail('entered while busy');
         }),
         throwsStateError,
       );
       finish.complete();
       await first;
-      await withNasWriter(remote, 'meta', () async {
+      await withNasWriter(remote, 'meta', (_) async {
         expect(remote.files.containsKey('meta/first'), isTrue);
         remote.put('meta/second', 'two');
       });
@@ -410,7 +412,7 @@ void main() {
     expect(lock?.device, 'phone');
     expect(lock?.platform, 'android');
     await expectLater(
-      withNasWriter(remote, 'meta', () async {}),
+      withNasWriter(remote, 'meta', (_) async {}),
       throwsA(
         isA<StateError>().having(
           (e) => e.message,
@@ -423,7 +425,7 @@ void main() {
     expect(await readNasLock(remote, 'meta'), isNull);
     expect(remote.files.containsKey('meta/write.lock.json'), isFalse);
     expect(await forceRemoveNasLock(remote, 'meta'), isFalse);
-    await withNasWriter(remote, 'meta', () async {});
+    await withNasWriter(remote, 'meta', (_) async {});
     expect(remote.locked, isEmpty);
   });
 
@@ -434,7 +436,7 @@ void main() {
         withNasWriter(
           remote,
           'meta',
-          () async => throw const FormatException('x'),
+          (_) async => throw const FormatException('x'),
         ),
         throwsFormatException,
       );
@@ -444,7 +446,7 @@ void main() {
         withNasWriter(
           remote,
           'meta',
-          () async => throw const FormatException('y'),
+          (_) async => throw const FormatException('y'),
         ),
         throwsFormatException,
       );
@@ -551,6 +553,91 @@ void main() {
       expect(remote.writes, 2);
     },
   );
+
+  test(
+    'a writer taken over while suspended stops before committing metadata',
+    () async {
+      final comic = book('slept', id: '12');
+      await Directory(comic.baseDir).create();
+      for (var n = 0; n < 5; n++) {
+        await File('${comic.baseDir}/$n.jpg').writeAsString('page $n');
+      }
+      var uploads = 0;
+      remote.onUploadFile = (path) {
+        // Another device takes over after this one stopped refreshing. The
+        // heartbeat (once a minute) has not noticed yet.
+        if (++uploads == 2) {
+          remote.put(
+            'Venera/_venera/write.lock.json',
+            NasLockInfo(lockId: 'other', heartbeatAt: DateTime.now()).toJson(),
+          );
+        }
+      };
+      await expectLater(
+        manager.uploadComicDirectory('nas', comic),
+        throwsA(isA<NasLockLostError>()),
+      );
+      expect(remote.writes, 0);
+      expect(remote.files.containsKey(_index), isFalse);
+      expect(
+        remote.files.containsKey('Venera/_venera/app-data.venera'),
+        isFalse,
+      );
+      expect(remote.locked, contains('Venera/_venera/write.lock'));
+      expect((await readNasLock(remote, 'Venera/_venera'))?.lockId, 'other');
+      expect(manager.isComicSynced('nas', comic), isFalse);
+    },
+  );
+
+  test(
+    'a writer stops uploading files once a heartbeat sees a takeover',
+    () async {
+      var checked = 0;
+      await expectLater(
+        withNasWriter(
+          remote,
+          'meta',
+          heartbeat: const Duration(milliseconds: 10),
+          (lease) async {
+            remote.put(
+              'meta/write.lock.json',
+              NasLockInfo(
+                lockId: 'other',
+                heartbeatAt: DateTime.now(),
+              ).toJson(),
+            );
+            await Future<void>.delayed(const Duration(milliseconds: 60));
+            checked++;
+            lease.check();
+            fail('kept writing after losing the lock');
+          },
+        ),
+        throwsA(isA<NasLockLostError>()),
+      );
+      expect(checked, 1);
+      expect(remote.locked, contains('meta/write.lock'));
+    },
+  );
+
+  test('a busy lock reports whether it expires on its own', () async {
+    remote.locked.add('meta/write.lock');
+    await expectLater(
+      withNasWriter(remote, 'meta', (_) async {}),
+      throwsA(
+        isA<NasLockBusyError>().having((e) => e.autoExpires, 'auto', isFalse),
+      ),
+    );
+    remote.put(
+      'meta/write.lock.json',
+      NasLockInfo(lockId: 'busy', heartbeatAt: DateTime.now()).toJson(),
+    );
+    await expectLater(
+      withNasWriter(remote, 'meta', (_) async {}),
+      throwsA(
+        isA<NasLockBusyError>().having((e) => e.autoExpires, 'auto', isTrue),
+      ),
+    );
+  });
 
   test('owner lookups choose the longest complete directory prefix', () {
     final first = book('parent'), second = book('parent/nested');

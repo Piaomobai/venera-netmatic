@@ -4,6 +4,7 @@ No real source, account or NAS is used. Run with --executable and --profile-root
 """
 import argparse
 import base64
+import datetime
 import hashlib
 import http.server
 import json
@@ -111,6 +112,9 @@ class Dav(http.server.BaseHTTPRequestHandler):
         with self.lock:
             if key not in self.files:
                 return self.reply(404)
+            # Like Apache mod_dav: no overwrite unless asked.
+            if target in self.files and self.headers.get('Overwrite', 'T').upper() == 'F':
+                return self.reply(412)
             self.files[target] = self.files.pop(key)
         self.reply(201)
 
@@ -119,6 +123,9 @@ class Dav(http.server.BaseHTTPRequestHandler):
         key = self.path_key()
         with self.lock:
             if key not in self.dirs and key not in self.files:
+                return self.reply(404)
+            # Like Apache mod_dav, a file addressed as a folder does not exist.
+            if key in self.files and urllib.parse.urlsplit(self.path).path.endswith('/'):
                 return self.reply(404)
             paths = [key]
             if self.headers.get('Depth') != '0':
@@ -225,12 +232,26 @@ def main():
             run(first, 'nas', 'test', 'nas')
             run(first, 'nas', 'upload', 'nas')
             assert run(second, 'nas', 'library', 'nas')['data']['total'] == 1
+            # A changed remote page is replaced in place, keeping a backup.
+            page = next(path for path in Dav.files if '/library/' in path and path.endswith('/0.png'))
+            original = Dav.files[page]
+            Dav.files[page] = b'damaged'
+            assert run(first, 'nas', 'upload', 'nas')['data']['result']['uploadedFiles'] >= 1
+            assert Dav.files[page] == original
             lock = '/Venera/_venera/write.lock'
             assert lock not in Dav.dirs
             Dav.dirs.add(lock)
             previous = dict(Dav.files)
-            assert run(first, 'nas', 'upload', 'nas', code=1)['status'] == 'error'
+            busy = run(first, 'nas', 'upload', 'nas', code=1)
+            assert busy['code'] == 'nas_unlock_required' and not busy['retryable'], busy
             assert Dav.files == previous and lock in Dav.dirs
+            # A live writer's lock is worth retrying after the suggested wait.
+            Dav.files[lock + '.json'] = json.dumps({'lockId': 'live', 'device': 'busy',
+                'heartbeatAt': datetime.datetime.now(datetime.timezone.utc).isoformat()}).encode()
+            busy = run(first, 'nas', 'upload', 'nas', code=1)
+            assert busy['code'] == 'nas_locked' and busy['retryable'], busy
+            assert busy['retryAfterMs'] == 60000, busy
+            del Dav.files[lock + '.json']
             # A lock without holder details never expires and needs confirmation.
             info = run(first, 'nas', 'lock', 'nas')['data']
             assert info['locked'] and not info['autoExpires'], info

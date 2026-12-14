@@ -48,7 +48,13 @@ class _NasSettingsViewState extends State<NasSettingsView> {
       }
     } catch (e, s) {
       Log.error('NAS', 'NAS sync failed: $e', s);
-      if (mounted) setState(() => _message = 'NAS sync failed: $e');
+      if (mounted) {
+        setState(
+          () => _message = 'NAS sync failed: @a'.tlParams({
+            'a': nasErrorText(e),
+          }),
+        );
+      }
     }
   }
 
@@ -72,7 +78,7 @@ class _NasSettingsViewState extends State<NasSettingsView> {
       title: 'Unlock NAS library'.tl,
       content:
           'Held by: @a\n\nOnly unlock after a device was interrupted. Stop every other device and scheduled task that writes to this NAS first, or uploads may overwrite each other.'
-              .tlParams({'a': lock.describe()}) +
+              .tlParams({'a': nasLockHolderText(lock)}) +
           (lock.lockId != null
               ? '\n\n${'This lock expires automatically 10 minutes after its device stops writing.'.tl}'
               : ''),

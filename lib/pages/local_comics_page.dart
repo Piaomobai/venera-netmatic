@@ -6,6 +6,7 @@ import 'package:venera_netmatic/foundation/comic_type.dart';
 import 'package:venera_netmatic/foundation/local.dart';
 import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/foundation/nas/nas_manager.dart';
+import 'package:venera_netmatic/foundation/nas/nas_error_text.dart';
 import 'package:venera_netmatic/pages/comic_details_page/comic_page.dart';
 import 'package:venera_netmatic/pages/downloading_page.dart';
 import 'package:venera_netmatic/pages/favorites/favorites_page.dart';
@@ -100,7 +101,11 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
       }
     } catch (e, s) {
       Log.error('NAS', 'NAS sync failed: $e', s);
-      if (mounted) context.showMessage(message: 'NAS sync failed: $e');
+      if (mounted) {
+        context.showMessage(
+          message: 'NAS sync failed: @a'.tlParams({'a': nasErrorText(e)}),
+        );
+      }
     }
   }
 
@@ -112,7 +117,11 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
       if (mounted) context.showMessage(message: 'Comic synced to NAS'.tl);
     } catch (e, s) {
       Log.error('NAS', 'Comic NAS sync failed: $e', s);
-      if (mounted) context.showMessage(message: 'NAS sync failed: $e');
+      if (mounted) {
+        context.showMessage(
+          message: 'NAS sync failed: @a'.tlParams({'a': nasErrorText(e)}),
+        );
+      }
     }
   }
 
