@@ -452,7 +452,10 @@ class ComicSourceParser {
                     (data['comics'] as List).map((e) {
                       return Comic.fromJson(e, _key!);
                     }).toList(),
-                    data['viewMore'],
+                    // Documented as a string or object, like multiPartPage.
+                    data['viewMore'] == null
+                        ? null
+                        : PageJumpTarget.parse(_key!, data['viewMore']),
                   ),
                 );
               }
@@ -557,7 +560,7 @@ class ComicSourceParser {
             target = PageJumpTarget(_key!, 'search', {"keyword": tags[i]});
           } else if (itemType == 'search_with_namespace') {
             target = PageJumpTarget(_key!, 'search', {
-              "keyword": "$name:$tags[i]",
+              "keyword": "$name:${tags[i]}",
             });
           } else {
             target = PageJumpTarget(_key!, itemType, null);
@@ -1215,15 +1218,17 @@ class ComicSourceParser {
     if (!_checkExists("comic.onThumbnailLoad")) {
       return null;
     }
-    return (imageKey) {
+    // The documentation allows a Promise as well as a plain object.
+    return (imageKey) async {
       var res = JsEngine().runCode("""
           ComicSource.sources.$_key.comic.onThumbnailLoad(${jsonEncode(imageKey)})
         """);
+      if (res is Future) res = await res;
       if (res is! Map) {
         Log.error("Network", "function onThumbnailLoad return invalid data");
         throw "function onThumbnailLoad return invalid data";
       }
-      return res as Map<String, dynamic>;
+      return Map<String, dynamic>.from(res);
     };
   }
 

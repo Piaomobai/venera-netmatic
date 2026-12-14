@@ -18,10 +18,13 @@ class JSPool {
 
   Future<void> init() => _initFuture ??= _doInit();
 
+  Uint8List? _jsInit;
+
   Future<void> _doInit() async {
     try {
       var jsInitBuffer = await rootBundle.load("assets/init.js");
       var jsInit = jsInitBuffer.buffer.asUint8List();
+      _jsInit = jsInit;
       for (int i = 0; i < _maxInstances; i++) {
         _instances.add(IsolateJsEngine(jsInit));
       }
@@ -33,6 +36,11 @@ class JSPool {
 
   Future<dynamic> execute(String jsFunction, List<dynamic> args) async {
     await init();
+    // A crashed or stuck isolate closes itself. It would otherwise look
+    // idle and receive most new tasks, so replace it.
+    for (var i = 0; i < _instances.length; i++) {
+      if (_instances[i].isClosed) _instances[i] = IsolateJsEngine(_jsInit!);
+    }
     var selectedInstance = _instances[0];
     for (var instance in _instances) {
       if (instance.pendingTasks < selectedInstance.pendingTasks) {
@@ -67,6 +75,12 @@ class IsolateJsEngine {
 
   int get pendingTasks => _tasks.length;
 
+  bool get isClosed => _isClosed;
+
+  /// Tasks run one at a time, so a promise that never settles would block
+  /// the isolate for good. Such an isolate is closed and replaced.
+  static const taskTimeout = Duration(minutes: 2);
+
   IsolateJsEngine(Uint8List jsInit) {
     _receivePort = ReceivePort();
     _errorPort = ReceivePort();
@@ -82,23 +96,27 @@ class IsolateJsEngine {
       final err = StateError('IsolateJsEngine exited unexpectedly.');
       if (!_ready.isCompleted) _ready.completeError(err);
       _failPendingTasks(err);
+      close();
     });
     Isolate.spawn(
       _run,
       _IsolateJsEngineInitParam(_receivePort!.sendPort, jsInit),
       onError: _errorPort!.sendPort,
       onExit: _exitPort!.sendPort,
-    ).then((isolate) {
-      if (_isClosed) {
-        isolate.kill(priority: Isolate.immediate);
-      } else {
-        _isolate = isolate;
-      }
-    }, onError: (Object e, StackTrace s) {
-      if (!_ready.isCompleted) _ready.completeError(e, s);
-      _failPendingTasks(e);
-      close();
-    });
+    ).then(
+      (isolate) {
+        if (_isClosed) {
+          isolate.kill(priority: Isolate.immediate);
+        } else {
+          _isolate = isolate;
+        }
+      },
+      onError: (Object e, StackTrace s) {
+        if (!_ready.isCompleted) _ready.completeError(e, s);
+        _failPendingTasks(e);
+        close();
+      },
+    );
   }
 
   void _failPendingTasks(Object error) {
@@ -153,7 +171,9 @@ class IsolateJsEngine {
         try {
           final evaluated = engine.runCode(message.jsFunction);
           if (evaluated is! JSInvokable) {
-            throw Exception("The provided code does not evaluate to a function.");
+            throw Exception(
+              "The provided code does not evaluate to a function.",
+            );
           }
           jsFunc = evaluated;
           var result = jsFunc.invoke(message.args);
@@ -183,7 +203,18 @@ class IsolateJsEngine {
     _tasks[taskId] = completer;
     final task = Task(taskId, jsFunction, args);
     port.send(task);
-    return completer.future;
+    return completer.future.timeout(
+      taskTimeout,
+      onTimeout: () {
+        final error = TimeoutException(
+          'JS compute task did not finish',
+          taskTimeout,
+        );
+        _failPendingTasks(error);
+        close();
+        throw error;
+      },
+    );
   }
 
   void close() async {

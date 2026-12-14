@@ -31,7 +31,6 @@ class ComicSourcePage extends StatelessWidget {
         throw Exception("Invalid url config");
       }
     }
-    ComicSourceManager().remove(source.key);
     bool cancel = false;
     LoadingDialogController? controller;
     if (showLoading) {
@@ -41,6 +40,9 @@ class ComicSourcePage extends StatelessWidget {
         barrierDismissible: false,
       );
     }
+    // Keep the source registered while downloading: a failed or cancelled
+    // update must leave the installed version usable.
+    String script;
     try {
       var res = await AppDio().get<String>(
         source.url,
@@ -49,24 +51,42 @@ class ComicSourcePage extends StatelessWidget {
           headers: {"cache-time": "no"},
         ),
       );
-      if (cancel) return;
-      controller?.close();
-      await ComicSourceParser().parse(res.data!, source.filePath);
-      await io.File(source.filePath).writeAsString(res.data!);
-      if (ComicSourceManager().availableUpdates.containsKey(source.key)) {
-        ComicSourceManager().availableUpdates.remove(source.key);
+      if (res.data == null || (res.statusCode ?? 0) >= 400) {
+        throw Exception("Failed to download ${source.url}: ${res.statusCode}");
       }
+      script = res.data!;
     } catch (e) {
       if (cancel) return;
+      controller?.close();
       if (showLoading) {
         App.rootContext.showMessage(message: e.toString());
-      } else {
-        rethrow;
+        return;
       }
+      rethrow;
     }
+    if (cancel) return;
+    controller?.close();
+    Object? error;
+    try {
+      // The parser rejects a key that is still registered.
+      ComicSourceManager().remove(source.key);
+      await ComicSourceParser().parse(script, source.filePath);
+      await io.File(source.filePath).writeAsString(script);
+      ComicSourceManager().removeAvailableUpdate(source.key);
+    } catch (e) {
+      error = e;
+    }
+    // Reload from disk: the new script on success, the old one otherwise.
     await ComicSourceManager().reload();
     if (showLoading) {
       App.forceRebuild();
+    }
+    if (error != null) {
+      if (showLoading) {
+        App.rootContext.showMessage(message: error.toString());
+      } else {
+        throw error;
+      }
     }
   }
 
@@ -696,18 +716,23 @@ class _CheckUpdatesButtonState extends State<_CheckUpdatesButton> {
       );
       int current = 0;
       int total = ComicSourceManager().availableUpdates.length;
-      try {
-        var shouldUpdate = ComicSourceManager().availableUpdates.keys.toList();
-        for (var key in shouldUpdate) {
-          var source = ComicSource.find(key)!;
+      final failed = <String>[];
+      var shouldUpdate = ComicSourceManager().availableUpdates.keys.toList();
+      for (var key in shouldUpdate) {
+        var source = ComicSource.find(key);
+        try {
+          if (source == null) throw StateError("Source $key not found");
           await ComicSourcePage.update(source, false);
-          current++;
-          loadingController.setProgress(current / total);
+        } catch (e) {
+          failed.add("${source?.name ?? key}: $e");
         }
-      } catch (e) {
-        context.showMessage(message: e.toString());
+        current++;
+        loadingController.setProgress(current / total);
       }
       loadingController.close();
+      if (failed.isNotEmpty && context.mounted) {
+        context.showMessage(message: failed.join("\n"));
+      }
     }
   }
 
@@ -1245,25 +1270,34 @@ class _LoginPageState extends State<_LoginPage> {
     var url = widget.config.loginWebsite!;
     var title = '';
     bool success = false;
+    // Navigation and title changes both validate; only the first may finish
+    // the login, or the extra pops leave the settings page.
+    bool validating = false;
 
     void validate(InAppWebViewController c) async {
+      if (validating || success) return;
       if (widget.config.checkLoginStatus != null &&
           widget.config.checkLoginStatus!(url, title)) {
-        var cookies = (await c.getCookies(url)) ?? [];
-        var localStorageItems = await c.webStorage.localStorage.getItems();
-        var mappedLocalStorage = <String, dynamic>{};
-        for (var item in localStorageItems) {
-          if (item.key != null) {
-            mappedLocalStorage[item.key!] = item.value;
+        validating = true;
+        try {
+          var cookies = (await c.getCookies(url)) ?? [];
+          var localStorageItems = await c.webStorage.localStorage.getItems();
+          var mappedLocalStorage = <String, dynamic>{};
+          for (var item in localStorageItems) {
+            if (item.key != null) {
+              mappedLocalStorage[item.key!] = item.value;
+            }
           }
+          widget.source.data['_localStorage'] = mappedLocalStorage;
+          await widget.source.saveData();
+          SingleInstanceCookieJar.instance?.saveFromResponse(
+            Uri.parse(url),
+            cookies,
+          );
+          success = true;
+        } finally {
+          validating = false;
         }
-        widget.source.data['_localStorage'] = mappedLocalStorage;
-        await widget.source.saveData();
-        SingleInstanceCookieJar.instance?.saveFromResponse(
-          Uri.parse(url),
-          cookies,
-        );
-        success = true;
         widget.config.onLoginWithWebviewSuccess?.call();
         App.mainNavigatorKey?.currentContext?.pop();
       }
@@ -1283,7 +1317,7 @@ class _LoginPageState extends State<_LoginPage> {
         },
       ),
     );
-    if (success) {
+    if (success && mounted) {
       widget.source.data['account'] = 'ok';
       widget.source.saveData();
       context.pop();

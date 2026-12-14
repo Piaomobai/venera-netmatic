@@ -222,7 +222,12 @@ class JsEngine with _JSEngineApi, JsUiApi, Init {
       }
       return null;
     } catch (e, s) {
-      Log.error("Failed to handle message: $message\n$e\n$s", "JsEngine");
+      // Never log the message itself: cookie and save_data messages carry
+      // session cookies and account data, and logs can be exported.
+      final method = message is Map ? message['method'] : null;
+      // FormatException text can quote the rejected value on later lines.
+      final reason = e.toString().split('\n').first;
+      Log.error("JsEngine", "Failed to handle message ($method): $reason", s);
       rethrow;
     }
   }

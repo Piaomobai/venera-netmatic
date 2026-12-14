@@ -22,7 +22,14 @@ class FileDownloader {
   final int maxConcurrent;
   final int minPartBytes;
 
-  final Dio _dio = Dio();
+  // Connect and idle limits; the default Dio waits forever on a stalled
+  // connection. The receive timeout is per chunk, not for the whole file.
+  final Dio _dio = Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 30),
+      receiveTimeout: const Duration(seconds: 60),
+    ),
+  );
   final CancelToken _cancelToken = CancelToken();
   CancelToken? _parallelCancelToken;
   Completer<void>? _finished;

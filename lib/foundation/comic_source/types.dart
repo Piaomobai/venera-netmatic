@@ -53,7 +53,7 @@ typedef GetImageLoadingConfigFunc =
       String epId,
     )?;
 typedef GetThumbnailLoadingConfigFunc =
-    Map<String, dynamic> Function(String imageKey)?;
+    Future<Map<String, dynamic>> Function(String imageKey)?;
 
 typedef ComicThumbnailLoader =
     Future<Res<List<String>>> Function(String comicId, String? next);

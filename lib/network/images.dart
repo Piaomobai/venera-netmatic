@@ -11,8 +11,11 @@ import 'app_dio.dart';
 
 abstract class ImageDownloader {
   static Stream<ImageDownloadProgress> loadThumbnail(
-      String url, String? sourceKey,
-      [String? cid, CancelToken? cancelToken]) async* {
+    String url,
+    String? sourceKey, [
+    String? cid,
+    CancelToken? cancelToken,
+  ]) async* {
     final cacheKey = "$url@$sourceKey${cid != null ? '@$cid' : ''}";
     final cache = await CacheManager().findCache(cacheKey);
 
@@ -29,7 +32,7 @@ abstract class ImageDownloader {
     var configs = <String, dynamic>{};
     if (sourceKey != null) {
       var comicSource = ComicSource.find(sourceKey);
-      configs = comicSource?.getThumbnailLoadingConfig?.call(url) ?? {};
+      configs = (await comicSource?.getThumbnailLoadingConfig?.call(url)) ?? {};
     }
     configs['headers'] ??= {};
     if (configs['headers']['user-agent'] == null &&
@@ -40,56 +43,100 @@ abstract class ImageDownloader {
     if (((configs['url'] as String?) ?? url).startsWith('cover.') &&
         sourceKey != null) {
       var comicSource = ComicSource.find(sourceKey);
-      if(comicSource != null) {
+      if (comicSource != null) {
         var comicInfo = await comicSource.loadComicInfo!(cid!);
-        yield* loadThumbnail(comicInfo.data.cover, sourceKey, null, cancelToken);
+        yield* loadThumbnail(
+          comicInfo.data.cover,
+          sourceKey,
+          null,
+          cancelToken,
+        );
         return;
       }
     }
 
-    var dio = AppDio(BaseOptions(
-      headers: Map<String, dynamic>.from(configs['headers']),
-      method: configs['method'] ?? 'GET',
-      responseType: ResponseType.stream,
-    ));
+    var dio = AppDio(
+      BaseOptions(
+        headers: Map<String, dynamic>.from(configs['headers']),
+        method: configs['method'] ?? 'GET',
+        responseType: ResponseType.stream,
+      ),
+    );
 
     String requestUrl = configs['url'] ?? url;
     if (requestUrl.startsWith('//')) {
       requestUrl = 'https:$requestUrl';
     }
-    var req = await dio.request<ResponseBody>(requestUrl,
-        data: configs['data'], cancelToken: cancelToken);
+    var req = await dio.request<ResponseBody>(
+      requestUrl,
+      data: configs['data'],
+      cancelToken: cancelToken,
+    );
     var stream = req.data?.stream ?? (throw "Error: Empty response body.");
     int? expectedBytes = req.data!.contentLength;
     if (expectedBytes == -1) {
       expectedBytes = null;
     }
-    var buffer = <int>[];
+    // A growable List<int> costs several bytes per byte; large webtoon strips
+    // would briefly need many times their size.
+    final builder = BytesBuilder(copy: false);
     await for (var data in stream) {
-      buffer.addAll(data);
+      builder.add(data);
       if (expectedBytes != null) {
         yield ImageDownloadProgress(
-          currentBytes: buffer.length,
+          currentBytes: builder.length,
           totalBytes: expectedBytes,
         );
       }
     }
+    var buffer = builder.takeBytes();
 
-    if (configs['onResponse'] is JSInvokable) {
-      final uint8List = Uint8List.fromList(buffer);
-      buffer = (configs['onResponse'] as JSInvokable)([uint8List]);
-      (configs['onResponse'] as JSInvokable).free();
+    final onResponse = configs['onResponse'];
+    if (onResponse is JSInvokable) {
+      try {
+        dynamic result = onResponse([buffer]);
+        if (result is Future) result = await result;
+        if (result is! List<int>) {
+          throw "Error: Invalid onResponse result.";
+        }
+        buffer = result is Uint8List ? result : Uint8List.fromList(result);
+      } finally {
+        onResponse.free();
+      }
     }
 
+    _checkNotWebPage(buffer);
     await CacheManager().writeCache(cacheKey, buffer);
     yield ImageDownloadProgress(
       currentBytes: buffer.length,
       totalBytes: buffer.length,
-      imageBytes: Uint8List.fromList(buffer),
+      imageBytes: buffer,
     );
   }
 
-  static final _loadingImages = <String, _StreamWrapper<ImageDownloadProgress>>{};
+  /// A server that answers with an error page and status 200 must not get
+  /// that page cached as the image, or saved into a download.
+  static void _checkNotWebPage(Uint8List data) {
+    final head = data.length > 512 ? data.sublist(0, 512) : data;
+    var i = 0;
+    while (i < head.length &&
+        const [9, 10, 13, 32, 0xEF, 0xBB, 0xBF].contains(head[i])) {
+      i++;
+    }
+    if (i >= head.length || (head[i] != 0x3C && head[i] != 0x7B)) return;
+    if (head.contains(0)) return;
+    final text = String.fromCharCodes(head.sublist(i)).toLowerCase();
+    if (text.startsWith('<!doctype html') ||
+        text.startsWith('<html') ||
+        text.startsWith('<head') ||
+        text.startsWith('<body') ||
+        text.startsWith('{')) {
+      throw "Error: The server returned a web page instead of an image.";
+    }
+  }
+
+  static final _loadingImages =
+      <String, _StreamWrapper<ImageDownloadProgress>>{};
 
   /// Cancel all loading images.
   static void cancelAllLoadingImages() {
@@ -102,7 +149,11 @@ abstract class ImageDownloader {
   /// Load a comic image from the network or cache.
   /// The function will prevent multiple requests for the same image.
   static Stream<ImageDownloadProgress> loadComicImage(
-      String imageKey, String? sourceKey, String cid, String eid) {
+    String imageKey,
+    String? sourceKey,
+    String cid,
+    String eid,
+  ) {
     final cacheKey = "$imageKey@$sourceKey@$cid@$eid";
     if (_loadingImages.containsKey(cacheKey)) {
       return _loadingImages[cacheKey]!.stream;
@@ -118,14 +169,28 @@ abstract class ImageDownloader {
   }
 
   static Stream<ImageDownloadProgress> loadComicImageUnwrapped(
-      String imageKey, String? sourceKey, String cid, String eid,
-      {CancelToken? cancelToken}) {
-    return _loadComicImage(imageKey, sourceKey, cid, eid, cancelToken: cancelToken);
+    String imageKey,
+    String? sourceKey,
+    String cid,
+    String eid, {
+    CancelToken? cancelToken,
+  }) {
+    return _loadComicImage(
+      imageKey,
+      sourceKey,
+      cid,
+      eid,
+      cancelToken: cancelToken,
+    );
   }
 
   static Stream<ImageDownloadProgress> _loadComicImage(
-      String imageKey, String? sourceKey, String cid, String eid,
-      {CancelToken? cancelToken}) async* {
+    String imageKey,
+    String? sourceKey,
+    String cid,
+    String eid, {
+    CancelToken? cancelToken,
+  }) async* {
     final cacheKey = "$imageKey@$sourceKey@$cid@$eid";
     final cache = await CacheManager().findCache(cacheKey);
 
@@ -144,16 +209,18 @@ abstract class ImageDownloader {
     var configs = <String, dynamic>{};
     if (sourceKey != null) {
       var comicSource = ComicSource.find(sourceKey);
-      configs = (await comicSource!.getImageLoadingConfig
-              ?.call(imageKey, cid, eid)) ??
+      configs =
+          (await comicSource!.getImageLoadingConfig?.call(
+            imageKey,
+            cid,
+            eid,
+          )) ??
           {};
     }
     var retryLimit = 5;
     while (true) {
       try {
-        configs['headers'] ??= {
-          'user-agent': webUA,
-        };
+        configs['headers'] ??= {'user-agent': webUA};
 
         if (configs['onLoadFailed'] is JSInvokable) {
           onLoadFailed = () async {
@@ -166,47 +233,49 @@ abstract class ImageDownloader {
           };
         }
 
-        var dio = AppDio(BaseOptions(
-          headers: configs['headers'],
-          method: configs['method'] ?? 'GET',
-          responseType: ResponseType.stream,
-        ));
+        var dio = AppDio(
+          BaseOptions(
+            headers: configs['headers'],
+            method: configs['method'] ?? 'GET',
+            responseType: ResponseType.stream,
+          ),
+        );
 
-        var req = await dio.request<ResponseBody>(configs['url'] ?? imageKey,
-            data: configs['data'], cancelToken: cancelToken);
+        var req = await dio.request<ResponseBody>(
+          configs['url'] ?? imageKey,
+          data: configs['data'],
+          cancelToken: cancelToken,
+        );
         var stream = req.data?.stream ?? (throw "Error: Empty response body.");
         int? expectedBytes = req.data!.contentLength;
         if (expectedBytes == -1) {
           expectedBytes = null;
         }
-        var buffer = <int>[];
+        final builder = BytesBuilder(copy: false);
         await for (var data in stream) {
-          buffer.addAll(data);
+          builder.add(data);
           yield ImageDownloadProgress(
-            currentBytes: buffer.length,
+            currentBytes: builder.length,
             totalBytes: expectedBytes,
           );
         }
+        Uint8List data = builder.takeBytes();
 
-        if (configs['onResponse'] is JSInvokable) {
-          dynamic result = (configs['onResponse'] as JSInvokable)([Uint8List.fromList(buffer)]);
-          if (result is Future) {
-            result = await result;
+        final onResponse = configs['onResponse'];
+        if (onResponse is JSInvokable) {
+          try {
+            dynamic result = onResponse([data]);
+            if (result is Future) {
+              result = await result;
+            }
+            if (result is List<int>) {
+              data = result is Uint8List ? result : Uint8List.fromList(result);
+            } else {
+              throw "Error: Invalid onResponse result.";
+            }
+          } finally {
+            onResponse.free();
           }
-          if (result is List<int>) {
-            buffer = result;
-          } else {
-            throw "Error: Invalid onResponse result.";
-          }
-          (configs['onResponse'] as JSInvokable).free();
-        }
-
-        Uint8List data;
-        if (buffer is Uint8List) {
-          data = buffer;
-        } else {
-          data = Uint8List.fromList(buffer);
-          buffer.clear();
         }
 
         if (configs['modifyImage'] != null) {
@@ -217,6 +286,7 @@ abstract class ImageDownloader {
           data = newData;
         }
 
+        _checkNotWebPage(data);
         await CacheManager().writeCache(cacheKey, data);
         yield ImageDownloadProgress(
           currentBytes: data.length,
@@ -273,15 +343,13 @@ class _StreamWrapper<T> {
           }
         }
       }
-    }
-    catch (e) {
+    } catch (e) {
       for (var controller in controllers) {
         if (!controller.isClosed) {
           controller.addError(e);
         }
       }
-    }
-    finally {
+    } finally {
       for (var controller in controllers) {
         if (!controller.isClosed) {
           controller.close();

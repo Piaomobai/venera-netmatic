@@ -120,6 +120,10 @@ class ComicSourceManager with ChangeNotifier, Init {
 
   Map<String, String> get availableUpdates => Map.from(_availableUpdates);
 
+  void removeAvailableUpdate(String key) {
+    if (_availableUpdates.remove(key) != null) notifyListeners();
+  }
+
   void notifyStateChange() {
     notifyListeners();
   }
@@ -173,8 +177,7 @@ class ComicSource {
 
   final GetImageLoadingConfigFunc? getImageLoadingConfig;
 
-  final Map<String, dynamic> Function(String imageKey)?
-  getThumbnailLoadingConfig;
+  final GetThumbnailLoadingConfigFunc? getThumbnailLoadingConfig;
 
   var data = <String, dynamic>{};
 
@@ -238,12 +241,19 @@ class ComicSource {
         ),
       );
     }
-    return _initialization ??= _hasInitHook
-        ? Future<void>.sync(
-            () async =>
-                await JsEngine().runCode('ComicSource.sources.$key.init()'),
-          )
-        : Future<void>.value();
+    final existing = _initialization;
+    if (existing != null) return existing;
+    if (!_hasInitHook) return _initialization = Future<void>.value();
+    final attempt = Future<void>.sync(
+      () async => await JsEngine().runCode('ComicSource.sources.$key.init()'),
+    );
+    _initialization = attempt;
+    // A failed hook (offline at start-up, a timeout, Cloudflare) must not
+    // disable the source until restart: the next caller runs it again.
+    attempt.catchError((Object _) {
+      if (identical(_initialization, attempt)) _initialization = null;
+    });
+    return attempt;
   }
 
   Future<void> loadData() async {
@@ -271,7 +281,9 @@ class ComicSource {
   Future<void> saveData() {
     if (accountMutationInProgress) return Future<void>.value();
     final contents = jsonEncode(data);
-    final automatic = !App.isHeadless && !appdata.restoring &&
+    final automatic =
+        !App.isHeadless &&
+        !appdata.restoring &&
         appdata.implicitData['webdavAutoSync'] == true;
     final write = _pendingSave.then((_) async {
       var file = File("${App.dataPath}/comic_source/$key.data");

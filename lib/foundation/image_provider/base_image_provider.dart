@@ -27,7 +27,10 @@ abstract class BaseImageProvider<T extends BaseImageProvider<T>>
     // resize if too large
     if (width * height > maxImagePixel) {
       final ratio = sqrt(maxImagePixel / (width * height));
-      return TargetImageSize(width: (width * ratio).round(), height: (height * ratio).round());
+      return TargetImageSize(
+        width: (width * ratio).round(),
+        height: (height * ratio).round(),
+      );
     }
     return TargetImageSize(width: width, height: height);
   }
@@ -109,12 +112,16 @@ abstract class BaseImageProvider<T extends BaseImageProvider<T>>
           getTargetSize: enableResize ? _getTargetSize : null,
         );
       } catch (e) {
-        await CacheManager().delete(this.key);
+        // Remove the bytes that failed to decode, so a retry downloads the
+        // image again instead of reading the same broken cache entry.
+        final cacheKey = this.cacheKey;
+        if (cacheKey != null) await CacheManager().delete(cacheKey);
         if (data.length < 2 * 1024) {
           // data is too short, it's likely that the data is text, not image
           try {
-            var text =
-                const Utf8Codec(allowMalformed: false).decoder.convert(data);
+            var text = const Utf8Codec(
+              allowMalformed: false,
+            ).decoder.convert(data);
             throw Exception("Expected image data, but got text: $text");
           } catch (e) {
             // ignore
@@ -141,6 +148,11 @@ abstract class BaseImageProvider<T extends BaseImageProvider<T>>
   );
 
   String get key;
+
+  /// The disk cache key of the downloaded bytes, when this provider loads
+  /// through the image cache. It differs from [key], which also identifies
+  /// decode options such as resizing.
+  String? get cacheKey => null;
 
   @override
   bool operator ==(Object other) {

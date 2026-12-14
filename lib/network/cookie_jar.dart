@@ -143,6 +143,10 @@ class CookieJarSql {
     _db.execute('DELETE FROM source_cookies WHERE source_key = ?', [sourceKey]);
   }
 
+  /// Whether cookies may not be scoped to [domain] (an IP address or a
+  /// public suffix such as `co.uk`).
+  bool isPublicSuffix(String domain) => _isPublicSuffix(domain);
+
   bool _isPublicSuffix(String domain) {
     if (InternetAddress.tryParse(domain) != null) return true;
     if (_multiTenantSuffixes.contains(domain)) return true;

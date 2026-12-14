@@ -93,5 +93,8 @@ class CachedImageProvider
   }
 
   @override
+  String? get cacheKey => "$url@$sourceKey${cid != null ? '@$cid' : ''}";
+
+  @override
   String get key => url + (sourceKey ?? "") + (cid ?? "");
 }

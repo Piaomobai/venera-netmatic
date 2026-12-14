@@ -124,11 +124,11 @@ class SourceRequestThrottle {
         final last = _lastStart[sourceKey];
         if (last != null && gap > Duration.zero) {
           final wait = gap - DateTime.now().difference(last);
-          if (wait > Duration.zero) await Future<void>.delayed(wait);
+          if (wait > Duration.zero) await _sleep(wait, isCancelled);
           check();
         }
         final cooldown = cooldownRemaining(sourceKey);
-        if (cooldown > Duration.zero) await Future<void>.delayed(cooldown);
+        if (cooldown > Duration.zero) await _sleep(cooldown, isCancelled);
         check();
         _lastStart[sourceKey] = DateTime.now();
         started = true;
@@ -167,7 +167,7 @@ class SourceRequestThrottle {
     for (var attempt = 0; attempt <= retries; attempt++) {
       if (isCancelled?.call() ?? false) return const Res.error('Cancelled');
       if (attempt > 0) {
-        await Future<void>.delayed(delay);
+        await _sleep(delay, isCancelled);
         delay *= 2;
         if (isCancelled?.call() ?? false) return const Res.error('Cancelled');
       }
@@ -236,11 +236,33 @@ class SourceRequestThrottle {
     return res;
   }
 
+  /// Waits up to [duration], returning early once [isCancelled] is true, so
+  /// a cancelled request does not sit out a long cooldown.
+  static Future<void> _sleep(
+    Duration duration,
+    bool Function()? isCancelled,
+  ) async {
+    if (isCancelled == null) return Future<void>.delayed(duration);
+    final end = DateTime.now().add(duration);
+    const slice = Duration(milliseconds: 250);
+    while (!isCancelled()) {
+      final left = end.difference(DateTime.now());
+      if (left <= Duration.zero) return;
+      await Future<void>.delayed(left < slice ? left : slice);
+    }
+  }
+
+  /// A source's `Retry-After` is honoured up to this long.
+  static const maxRetryAfter = Duration(minutes: 10);
+
   void _enterCooldown(String sourceKey, Duration? retryAfter) {
     var step = _cooldownStep[sourceKey];
     step = step == null ? rateLimitCooldown : step * 2;
     if (step > maxCooldown) step = maxCooldown;
     _cooldownStep[sourceKey] = step;
+    if (retryAfter != null && retryAfter > maxRetryAfter) {
+      retryAfter = maxRetryAfter;
+    }
     final wait = retryAfter != null && retryAfter > step ? retryAfter : step;
     final until = DateTime.now().add(wait);
     final current = _cooldownUntil[sourceKey];

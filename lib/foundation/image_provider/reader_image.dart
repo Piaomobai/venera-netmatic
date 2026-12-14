@@ -144,6 +144,10 @@ class ReaderImageProvider
   }
 
   @override
+  String? get cacheKey =>
+      externalBytesLoader == null ? "$imageKey@$sourceKey@$cid@$eid" : null;
+
+  @override
   String get key => externalBytesLoader == null
       ? "$imageKey@$sourceKey@$cid@$eid@$enableResize"
       : "external@$externalCacheKey@$imageKey@$sourceKey@$cid@$eid@$enableResize";

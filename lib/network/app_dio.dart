@@ -232,22 +232,29 @@ class RHttpAdapter implements HttpClientAdapter {
         settings: clientSettings,
         expectBody: rhttp.HttpExpectBody.stream,
         body: hasStreamBody ? rhttp.HttpBody.stream(requestStream!) : null,
-        headers: rhttp.HttpHeaders.rawMap(Map<String, String>.from(currentHeaders)),
+        headers: rhttp.HttpHeaders.rawMap(
+          Map<String, String>.from(currentHeaders),
+        ),
       );
-      // A header deadline on requests with a body would also time the upload.
-      // Receive-stream idle limits remain Dio's responsibility.
-      final res = await (!hasStreamBody
-          ? response.timeout(
-              options.receiveTimeout ?? const Duration(seconds: 15),
-              onTimeout: () {
-                unawaited(token.cancel());
-                throw DioException.receiveTimeout(
-                  timeout: options.receiveTimeout ?? const Duration(seconds: 15),
-                  requestOptions: options,
-                );
-              },
+      // Requests with a body get a longer header deadline that also covers
+      // the upload, instead of none at all.
+      final headerDeadline = hasStreamBody
+          ? _atLeast(
+              (options.sendTimeout ?? const Duration(seconds: 60)) +
+                  (options.receiveTimeout ?? const Duration(seconds: 15)),
+              const Duration(seconds: 60),
             )
-          : response);
+          : options.receiveTimeout ?? const Duration(seconds: 15);
+      final res = await response.timeout(
+        headerDeadline,
+        onTimeout: () {
+          unawaited(token.cancel());
+          throw DioException.receiveTimeout(
+            timeout: headerDeadline,
+            requestOptions: options,
+          );
+        },
+      );
       if (res is! rhttp.HttpStreamResponse) {
         throw Exception("Invalid response type: ${res.runtimeType}");
       }
@@ -259,8 +266,16 @@ class RHttpAdapter implements HttpClientAdapter {
       }
 
       final location = headers['location']?.firstOrNull;
-      final isRedirectStatus = const {301, 302, 303, 307, 308}.contains(res.statusCode);
-      if (isRedirectStatus && location != null && redirects.length < maxRedirects) {
+      final isRedirectStatus = const {
+        301,
+        302,
+        303,
+        307,
+        308,
+      }.contains(res.statusCode);
+      if (isRedirectStatus &&
+          location != null &&
+          redirects.length < maxRedirects) {
         final setCookies = headers['set-cookie'];
         if (setCookies != null && setCookies.isNotEmpty) {
           SingleInstanceCookieJar.instance?.saveFromResponseCookieHeader(
@@ -278,7 +293,7 @@ class RHttpAdapter implements HttpClientAdapter {
             : currentMethod;
         if (nextMethod != 'GET' && hasStreamBody) {
           return ResponseBody(
-            res.body,
+            _idleLimited(res.body, options, token),
             res.statusCode,
             statusMessage: _getStatusMessage(res.statusCode),
             isRedirect: redirects.isNotEmpty,
@@ -291,24 +306,40 @@ class RHttpAdapter implements HttpClientAdapter {
         } catch (_) {}
         if (nextMethod == 'GET') {
           hasStreamBody = false;
+          if (currentMethod.toUpperCase() != 'GET') {
+            // The body is dropped, so its headers must go too; a kept
+            // Content-Length makes the server wait for bytes never sent.
+            currentHeaders.removeWhere((k, _) {
+              final lower = k.toLowerCase();
+              return lower == 'content-length' ||
+                  lower == 'content-type' ||
+                  lower == 'transfer-encoding';
+            });
+          }
         }
         final crossOrigin =
             nextUri.scheme != currentUri.scheme ||
             nextUri.host.toLowerCase() != currentUri.host.toLowerCase() ||
             nextUri.port != currentUri.port;
-        if (crossOrigin) {
-          currentHeaders.removeWhere((k, _) {
-            final lower = k.toLowerCase();
-            return lower == 'authorization' || lower == 'cookie';
-          });
-        } else {
-          currentHeaders.removeWhere((k, _) => k.toLowerCase() == 'cookie');
-        }
+        // Cookies the script set by hand stay on same-origin redirects, as
+        // reqwest's own redirect handling does; jar cookies win on conflicts
+        // because the redirect may just have updated them.
+        String? sentCookies;
+        currentHeaders.removeWhere((k, v) {
+          final lower = k.toLowerCase();
+          if (lower == 'cookie') {
+            sentCookies = v;
+            return true;
+          }
+          return crossOrigin && lower == 'authorization';
+        });
         final jarCookies = SingleInstanceCookieJar.instance
             ?.loadForRequestCookieHeader(nextUri, sourceKey: sourceKey);
-        if (jarCookies != null && jarCookies.isNotEmpty) {
-          currentHeaders['cookie'] = jarCookies;
-        }
+        final merged = _mergeCookieHeaders(
+          crossOrigin ? null : sentCookies,
+          jarCookies,
+        );
+        if (merged.isNotEmpty) currentHeaders['cookie'] = merged;
         redirects.add(RedirectRecord(res.statusCode, currentMethod, nextUri));
         currentMethod = nextMethod;
         currentUri = nextUri;
@@ -316,7 +347,7 @@ class RHttpAdapter implements HttpClientAdapter {
       }
 
       return ResponseBody(
-        res.body,
+        _idleLimited(res.body, options, token),
         res.statusCode,
         statusMessage: _getStatusMessage(res.statusCode),
         isRedirect: redirects.isNotEmpty,
@@ -324,6 +355,48 @@ class RHttpAdapter implements HttpClientAdapter {
         headers: headers,
       );
     }
+  }
+
+  static Duration _atLeast(Duration value, Duration minimum) =>
+      value > minimum ? value : minimum;
+
+  /// Dio leaves receive-idle limits to the adapter, so a stalled body would
+  /// otherwise hang a reader image or a download slot forever.
+  static Stream<Uint8List> _idleLimited(
+    Stream<Uint8List> body,
+    RequestOptions options,
+    rhttp.CancelToken token,
+  ) {
+    final idle = _atLeast(
+      options.receiveTimeout ?? Duration.zero,
+      const Duration(seconds: 30),
+    );
+    return body.timeout(
+      idle,
+      onTimeout: (sink) {
+        unawaited(token.cancel());
+        sink.addError(
+          DioException.receiveTimeout(timeout: idle, requestOptions: options),
+        );
+        sink.close();
+      },
+    );
+  }
+
+  /// Joins two Cookie headers. Names in [override] replace those in [base].
+  static String _mergeCookieHeaders(String? base, String? override) {
+    final cookies = <String, String>{};
+    for (final header in [base, override]) {
+      if (header == null) continue;
+      for (final part in header.split(';')) {
+        final pair = part.trim();
+        if (pair.isEmpty) continue;
+        final eq = pair.indexOf('=');
+        final name = eq < 0 ? pair : pair.substring(0, eq).trim();
+        cookies[name] = pair;
+      }
+    }
+    return cookies.values.join('; ');
   }
 
   static String _getStatusMessage(int statusCode) {

@@ -103,10 +103,16 @@ void passCloudflare(CloudflareException e, void Function() onFinished) async {
   var uri = Uri.parse(url);
 
   void saveCookies(Map<String, String> cookies) {
+    // Share the clearance with sibling subdomains, but never scope it to a
+    // public suffix such as `co.uk` or `com.tw`: the jar drops such cookies.
     var domain = uri.host;
     var splits = domain.split('.');
-    if (splits.length > 1) {
-      domain = ".${splits[splits.length - 2]}.${splits[splits.length - 1]}";
+    for (var labels = 2; labels <= splits.length; labels++) {
+      final candidate = splits.sublist(splits.length - labels).join('.');
+      if (SingleInstanceCookieJar.instance?.isPublicSuffix(candidate) != true) {
+        domain = ".$candidate";
+        break;
+      }
     }
     SingleInstanceCookieJar.instance!.saveFromResponse(
       uri,
@@ -122,9 +128,22 @@ void passCloudflare(CloudflareException e, void Function() onFinished) async {
   // windows version of package `flutter_inappwebview` cannot get some cookies
   // Using DesktopWebview instead
   if (App.isLinux) {
+    // Success closes the window, which reports onClose as well; the retry
+    // must run once. Title changes can also overlap while checking.
+    var finished = false;
+    var checking = false;
+    void finish() {
+      if (finished) return;
+      finished = true;
+      onFinished();
+    }
+
     var webview = DesktopWebview(
       initialUrl: url,
       onTitleChange: (title, controller) async {
+        if (checking || finished) return;
+        checking = true;
+        try {
         var head =
             await controller.evaluateJavascript("document.head.innerHTML") ??
                 "";
@@ -153,10 +172,13 @@ void passCloudflare(CloudflareException e, void Function() onFinished) async {
           }
           saveCookies(cookiesMap);
           controller.close();
-          onFinished();
+          finish();
+        }
+        } finally {
+          checking = false;
         }
       },
-      onClose: onFinished,
+      onClose: finish,
     );
     webview.open();
   } else {
