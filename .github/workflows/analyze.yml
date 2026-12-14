@@ -1,11 +1,9 @@
 name: Analyze
 
+# Runs only on demand or from the release workflow, to save Actions minutes.
 on:
   workflow_call:
-  pull_request:
-  push:
-    branches:
-      - main
+  workflow_dispatch:
 
 permissions:
   contents: read

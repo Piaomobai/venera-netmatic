@@ -93,7 +93,7 @@ flutter build apk --no-pub
 - [AI 接入 Headless](doc/headless_ai.md)
 - [导入漫画文档](doc/import_comic.md)
 
-各平台构建和发布都依赖同一提交的静态分析、Flutter 回归测试及 Python 网关与客户端测试。手动运行 [多平台发布工作流](.github/workflows/test-release.yml) 时，选择要构建的提交并填入与 `pubspec.yaml` 一致的 `v<主版本>.<次版本>.<修订号>` 标签。`CHANGELOG.md` 必须有对应版本条目。已有标签须指向本次构建的提交；若同名 Release 已存在，工作流会直接失败中止，不会修改或覆盖既有 Release 及附件。发布新代码时请使用新版本和标签。
+各平台构建和发布都依赖同一提交的静态分析、Flutter 回归测试及 Python 网关与客户端测试。为节省 Actions 额度，推送和 PR 不会自动触发任何工作流；`Analyze` 和 `Headless Docker` 需要时在 Actions 页面手动运行，发布工作流运行时会自动先跑 `Analyze`。手动运行 [多平台发布工作流](.github/workflows/test-release.yml) 时，选择要构建的提交并填入与 `pubspec.yaml` 一致的 `v<主版本>.<次版本>.<修订号>` 标签。`CHANGELOG.md` 必须有对应版本条目。已有标签须指向本次构建的提交；若同名 Release 已存在，工作流会直接失败中止，不会修改或覆盖既有 Release 及附件。发布新代码时请使用新版本和标签。
 
 ## AI 辅助开发声明
 
