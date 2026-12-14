@@ -92,6 +92,42 @@ void main() {
     },
   );
 
+  test('a damaged journal record does not stop the worker loading', () async {
+    final queue = ServiceQueue(
+      directory: directory.path,
+      execute: (_, _, _) async => const CliResult(null),
+    );
+    final done = await queue.submit(['downloads', 'list']);
+    await waitDone(done);
+    await queue.shutdown();
+    final file = File('${directory.path}/service_requests.json');
+    final records = jsonDecode(await file.readAsString()) as List;
+    records.add({'id': 'broken', 'args': 'not-a-list'});
+    await file.writeAsString(jsonEncode(records));
+    final restored = ServiceQueue(
+      directory: directory.path,
+      execute: (_, _, _) async => const CliResult(null),
+    );
+    await restored.load();
+    expect(restored.records.keys, [done.id]);
+    await restored.shutdown();
+
+    await file.writeAsString('{not json');
+    final empty = ServiceQueue(
+      directory: directory.path,
+      execute: (_, _, _) async => const CliResult(null),
+    );
+    await empty.load();
+    expect(empty.records, isEmpty);
+    expect(
+      directory.listSync().map((e) => e.path).any(
+        (p) => p.contains('service_requests.json.corrupt-'),
+      ),
+      isTrue,
+    );
+    await empty.shutdown();
+  });
+
   test('generic command submission cannot read credential files or stdin', () {
     for (final args in [
       ['sources', 'login', 'picacg'],

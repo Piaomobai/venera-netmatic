@@ -24,7 +24,8 @@ MAX_CONCURRENT_REQUESTS = 32
 MAX_KEEPALIVE_REQUESTS = 16
 MAX_WAIT_SECONDS = 60
 TERMINAL = {'completed', 'failed', 'cancelled', 'interrupted'}
-RETRY_AFTER = {'queue_full': 5, 'worker_unavailable': 5, 'busy': 2, 'overloaded': 1}
+RETRY_AFTER = {'queue_full': 5, 'worker_unavailable': 5, 'busy': 2, 'overloaded': 1,
+               'stopping': 5}
 
 
 class Settings:
@@ -70,13 +71,26 @@ class Settings:
                     profiles['default'] = loaded['default']
                 profiles.update({k: v for k, v in loaded.items() if k != 'default'})
             tokens = {}
-            main = Path(self.token_file).read_text().strip()
-            _check_token(main)
-            tokens[main] = profiles['default']
-            for path, name in extra:
-                value = Path(path).read_text().strip()
+
+            def read(path):
+                # A deleted token file revokes its token; other read or
+                # format errors keep the last valid configuration.
+                try:
+                    value = Path(path).read_text().strip()
+                except FileNotFoundError:
+                    if self.stamp is None:
+                        raise  # the gateway cannot start without its tokens
+                    return None
                 _check_token(value)
-                tokens[value] = profiles[name]
+                return value
+
+            main = read(self.token_file)
+            if main is not None:
+                tokens[main] = profiles['default']
+            for path, name in extra:
+                value = read(path)
+                if value is not None:
+                    tokens[value] = profiles[name]
             self.extra_tokens = extra
             self.tokens = tokens
             self.stamp = self._stamp()
@@ -130,7 +144,9 @@ class Gateway(http.server.BaseHTTPRequestHandler):
     def failure(self, result):
         code = result.get('code')
         status = (404 if code == 'not_found' else 429 if code == 'queue_full'
-                  else 409 if code == 'idempotency_conflict' else 400)
+                  else 409 if code == 'idempotency_conflict'
+                  # The worker is shutting down or has no free IPC slot.
+                  else 503 if code in ('stopping', 'busy') else 400)
         headers = {}
         if code in RETRY_AFTER:
             headers['Retry-After'] = str(RETRY_AFTER[code])
@@ -220,12 +236,18 @@ class Gateway(http.server.BaseHTTPRequestHandler):
             message['idempotencyKey'] = idempotency_key
         try:
             result = self.worker(message, timeout=30)
-            if result.get('ok') and wait:
+        except (OSError, ValueError):
+            return 503, {'ok': False, 'code': 'worker_unavailable'}, {'Retry-After': '5'}
+        if result.get('ok') and wait:
+            # The worker accepted the command. A failure while waiting must not
+            # turn into a retryable 503, or a client would submit it twice;
+            # answer 202 with the request id so it can be polled instead.
+            try:
                 followed = self.follow(result['data']['id'], wait)
                 if followed.get('ok'):
                     result = followed
-        except (OSError, ValueError):
-            return 503, {'ok': False, 'code': 'worker_unavailable'}, {'Retry-After': '5'}
+            except (OSError, ValueError):
+                pass
         if not result.get('ok'):
             status, headers = self.failure(result)
             return status, result, headers
@@ -356,7 +378,10 @@ class Gateway(http.server.BaseHTTPRequestHandler):
                     return _error_record('read_only', 'This token is read-only.')
             result = self.worker(op)
             if not cancel and result.get('ok') and result['data'].get('state') not in TERMINAL:
-                result = self.follow(request_id, 20)
+                try:
+                    result = self.follow(request_id, 20)
+                except (OSError, ValueError):
+                    pass  # report the record read above; it can be polled again
         else:
             status, result, _ = self.submit(args, 25)
             if status == 503:
@@ -386,26 +411,35 @@ class Gateway(http.server.BaseHTTPRequestHandler):
 
 
 def _command_name(args):
+    """The command the worker will run, parsed exactly like CliRequest.parse.
+
+    Read-only tokens are checked against this name, so any difference from the
+    Dart parser would let a write command through.
+    """
+    if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+        return None
+    if '--help' in args:
+        return 'help'
     positional = []
     literal = False
-    skip = False
-    for arg in args:
-        if skip:
-            skip = False
-            continue
-        if not isinstance(arg, str):
-            return None
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        i += 1
         if not literal and arg == '--':
             literal = True
+            continue
+        if not literal and arg == '--update-comic-by-id-type':
+            # Takes the next two words as positional arguments.
+            positional.extend(args[i:i + 2])
+            i += 2
             continue
         if not literal and arg.startswith('--'):
             name = arg[2:].split('=', 1)[0]
             if '=' not in arg and name not in _FLAGS:
-                skip = True
+                i += 1  # the option's value
             continue
         positional.append(arg)
-        if len(positional) == 2:
-            break
     if not positional:
         return None
     if positional[0] in _SINGLE_COMMANDS:
@@ -414,7 +448,7 @@ def _command_name(args):
 
 
 # Mirrors CliRequest: these flags take no value, these commands are one word.
-_FLAGS = {'json', 'ignore-disheadless-log', 'disabled', 'run-on-start', 'enqueue-only',
+_FLAGS = {'json', 'yes', 'ignore-disheadless-log', 'disabled', 'run-on-start', 'enqueue-only',
           'credentials-stdin', 'replace', 'no-fuzzy', 'partial', 'with-description'}
 _SINGLE_COMMANDS = {'help', 'search', 'multi-search', 'updatesubscribe'}
 

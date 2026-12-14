@@ -33,12 +33,19 @@ Linux / macOS 使用 Unix socket：
 
 ```bash
 # Linux：发布包 bundle/ 目录
-./venera_netmatic --headless --json service serve --socket /tmp/venera/worker.sock
+mkdir -p -m 700 "$XDG_RUNTIME_DIR/venera"   # 或 ~/.venera-ipc 等只有自己可写的目录
+./venera_netmatic --headless --json service serve --socket "$XDG_RUNTIME_DIR/venera/worker.sock"
 
 # 另一个终端，在 bundle/headless/ 目录
-python3 ./api_server.py --socket /tmp/venera/worker.sock \
+python3 ./api_server.py --socket "$XDG_RUNTIME_DIR/venera/worker.sock" \
   --token-file /private/api-token --host 127.0.0.1 --port 8080
 ```
+
+socket 不经过 API token，能连上它的本机用户就能直接向 worker 下命令，因此：
+
+- socket 所在目录不存在时，worker 以 `0700` 权限创建；socket 文件权限为 `0600`，只有启动 worker 的用户（及 root）可以连接。
+- 目录已存在但同组或其他用户可写（例如别人先建好的 `/tmp/venera`）时，worker 拒绝启动并返回 `invalid_arguments`，以免被替换 socket、截获登录信息。`/tmp` 本身这类带粘滞位的系统临时目录允许使用，但仍建议用私有目录。
+- 网关必须以同一用户运行（Docker 中两个容器都是 UID 10001）。
 
 macOS 版运行在 App 沙盒中，不能在 `/tmp` 下创建 socket（报 `Operation not permitted`）。请把 socket 放在 App 的容器目录内，路径总长不超过 104 个字符：
 
@@ -111,11 +118,11 @@ Windows 将 `python3` 换成 `python`，路径改用 `C:\\...` 写法。加 `--r
 | `venera_comic` | `comic get/chapters` | 漫画详情；`chapters: true` 返回章节目录 |
 | `venera_library` | `library/favorites/history list` | 本地书库、收藏、阅读历史 |
 | `venera_download` | `downloads add --enqueue-only` | 加入下载队列（写入） |
-| `venera_downloads` | `downloads list/status/start/stop/resume` | 下载队列与托管下载会话（`list`、`status` 为只读） |
+| `venera_downloads` | `downloads list/status/start/stop/resume` | 下载队列与托管下载会话（写入工具；只读 token 看不到它，可改用 `venera_command` 提交 `["downloads","list"]` 或 `["downloads","status"]`） |
 | `venera_request` | 请求查询 / 取消 | 查询或取消之前未完成的请求 |
 | `venera_command` | 任意命令 | 以 `args` 数组提交 CLI 命令，适合未单独封装的功能 |
 
-每个工具最多等待约 25 秒。到期仍未完成时返回 `state: running` 和 `id`，之后用 `venera_request` 继续查询，不需要重新提交。结果中的错误按下文“错误与重试”的格式返回，`isError` 为 true。
+每个工具最多等待约 25 秒。到期仍未完成时返回 `state: running` 和 `requestId`，之后用 `venera_request` 继续查询，不需要重新提交。结果中的错误按下文“错误与重试”的格式返回，`isError` 为 true。
 
 ## 等待结果
 
@@ -169,7 +176,9 @@ HTTP 状态码与 `Retry-After` 响应头：
 | 403 | 只读 token 提交写入命令（`read_only`） |
 | 409 | `idempotency_conflict` |
 | 429 | 队列已满（`queue_full`），附 `Retry-After: 5` |
-| 503 | worker 不可用（`Retry-After: 5`）；网关同时处理的连接超过 32 个时为 `overloaded`（`Retry-After: 1`） |
+| 503 | worker 不可用（`Retry-After: 5`）；worker 正在停止（`stopping`，`Retry-After: 5`）或 IPC 连接已满（`busy`，`Retry-After: 2`）；网关同时处理的连接超过 32 个时为 `overloaded`（`Retry-After: 1`） |
+
+命令已被 worker 受理、但网关在等待结果时与 worker 断开，仍返回 202 和请求 `id`，此时请用 `GET /v1/requests/<id>`（MCP 为 `venera_request`）查询，不要重新提交。
 
 ## 漫画源请求节流
 
@@ -178,7 +187,7 @@ HTTP 状态码与 `Retry-After` 响应头：
 - 同一漫画源的请求逐个发送，间隔不少于“请求间隔”设置（默认 0.3 秒，在“设置 → 发现 → 多标签搜索与标签筛选”中调整，Headless 读取同一设置）；不同漫画源互不影响。
 - 请求在排队或冷却期间被取消就不会启动。底层请求超时且仍未结束时，该源暂时返回忙碌，等原请求结束再重试；原请求 3 分钟内仍未结束时也会自动解除忙碌。其他源可继续运行。
 - 收到 HTTP 429 或“请求过多”提示时，该漫画源进入冷却：5 秒起，连续限流时加倍，最长 2 分钟；来源给出 `Retry-After` 时按其等待。冷却期间的请求自动等待，超过单次读取期限则返回 `rate_limited`，附 `retryAfterMs`。
-- 超时、连接错误和 5xx 退避重试 2 次；404、参数错误、登录失效和 Cloudflare 验证不重试。
+- 连接错误和 5xx 退避重试 2 次；超时不重试（原请求可能仍在进行，重试会重复请求），直接返回可重试的错误；404、参数错误、登录失效和 Cloudflare 验证不重试。
 - `GET /v1/status` 的 `data.sources` 列出各漫画源的排队数、请求数、错误数、限流次数、最近的错误和剩余冷却时间，便于判断是否需要放慢。
 
 图形界面的批量扫描（多标签搜索、标签页和分类页筛选）使用同一套节流与冷却，各平台一致。

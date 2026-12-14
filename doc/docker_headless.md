@@ -106,7 +106,7 @@ services:
       - ./.secrets/strict-token:/run/venera-ai/strict-token:ro
 ```
 
-在 `.env` 中设置 `VENERA_AI_CONFIG_FILE=/run/venera-ai/profiles.json`，规则组文件里的 `tokenFile` 写容器内路径 `/run/venera-ai/strict-token`。额外的 token 文件须对 UID 10001 可读。之后修改规则组文件或 token 文件无需重启，网关在 1 秒内自动重新读取。
+在 `.env` 中设置 `VENERA_AI_CONFIG_FILE=/run/venera-ai/profiles.json`，规则组文件里的 `tokenFile` 写容器内路径 `/run/venera-ai/strict-token`。额外的 token 文件须对 UID 10001 可读。之后修改规则组文件或 token 文件无需重启，网关在 1 秒内自动重新读取。删除 token 文件会立即使该 token 失效。注意：单个文件的 bind mount 绑定的是 inode，用 vim、`sed -i` 等“写新文件再改名”的方式编辑后，容器内仍看到旧文件；需要热更新时请挂载整个目录（如 `./.secrets/ai:/run/venera-ai:ro`），或编辑后重启网关容器。
 
 首次使用时运行 `docker compose up -d --no-deps --build api` 更新已部署的 API。之后修改开关或名单，运行 `docker compose up -d --no-deps api` 让 Compose 应用新配置。独立 Python 网关使用方法见 [CLI 文档](headless_doc.md)。
 

@@ -78,6 +78,19 @@ def _save_record(record, data):
         raise
 
 
+# HTTP statuses worth waiting for; every other error status is permanent.
+_TRANSIENT_STATUS = {408, 429, 502, 503, 504}
+
+
+class GatewayRejected(Exception):
+    """The gateway refused the request for good (401, 403, 400, 404, 409)."""
+
+    def __init__(self, status, code):
+        super().__init__(code)
+        self.status = status
+        self.code = code
+
+
 def call(base, token, path, body=None, idempotency_key=None):
     headers = {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'}
     if idempotency_key:
@@ -85,8 +98,17 @@ def call(base, token, path, body=None, idempotency_key=None):
     request = urllib.request.Request(
         base + path, data=None if body is None else json.dumps(body).encode(),
         headers=headers)
-    with urllib.request.urlopen(request, timeout=10) as response:
-        result = json.load(response)
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            result = json.load(response)
+    except urllib.error.HTTPError as error:
+        if error.code in _TRANSIENT_STATUS:
+            raise
+        try:
+            code = json.load(error).get('code')
+        except (ValueError, AttributeError):
+            code = None
+        raise GatewayRejected(error.code, code or f'http_{error.code}') from None
     if not result.get('ok'):
         raise ValueError('API rejected the request')
     return result['data']
@@ -97,6 +119,8 @@ def follow(base, token, request_id, wait_seconds):
     while True:
         try:
             item = call(base, token, '/v1/requests/' + request_id)
+        except GatewayRejected:
+            raise
         except (OSError, ValueError):
             print(json.dumps({'requestId': request_id, 'terminal': False,
                               'code': 'poll_unavailable'}), flush=True)
@@ -177,6 +201,12 @@ def main(argv=None):
                 _save_record(record, {'requestId': request_id, 'url': base, 'args': command,
                                       'idempotencyKey': idempotency_key})
         return follow(base, token, request_id, options.wait_seconds)
+    except GatewayRejected as error:
+        # Retrying cannot help (bad token, read-only, invalid arguments, a
+        # request id that expired), so do not report a temporary failure.
+        print(json.dumps({'requestId': request_id, 'terminal': True,
+                          'code': error.code, 'httpStatus': error.status}), flush=True)
+        return 2
     except (OSError, ValueError):
         print(json.dumps({'requestId': request_id, 'terminal': False,
                           'code': 'client_error'}), flush=True)

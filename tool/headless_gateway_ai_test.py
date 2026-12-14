@@ -225,6 +225,13 @@ class GatewayAiTest(unittest.TestCase):
             status, body, _ = self.call(base, '/v1/commands',
                                         {'args': ['downloads', 'run']}, self.strict)
             self.assertEqual((status, body['code']), (403, 'read_only'))
+            # The gateway must parse options like the worker does: this
+            # option takes two words, which here hide a write command.
+            status, body, _ = self.call(
+                base, '/v1/commands',
+                {'args': ['--update-comic-by-id-type', 'updatesubscribe', 'search', 'x']},
+                self.strict)
+            self.assertEqual((status, body['code']), (403, 'read_only'))
             # Hot reload: relax the profile without restarting the gateway.
             time.sleep(1.1)
             self.write_config({

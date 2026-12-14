@@ -258,7 +258,7 @@ python3 ./headless_client.py --token-file /private/api-token downloads stop
 python3 ./headless_client.py --token-file /private/api-token downloads resume
 ```
 
-客户端默认等待请求进入终态。可用 `--wait-seconds 180` 限制本地轮询时间；到期返回 `terminal:false`、`requestId` 和退出码 75，不取消或重提。重新运行同一 `--request-file`，或传 `--request-id ID`，会继续查询原请求。请求文件不能复用于不同命令；每个新操作使用新文件，或省略请求文件。提交遇到网络错误不会自动重发 POST，避免接受状态不明时重复执行。
+客户端默认等待请求进入终态。可用 `--wait-seconds 180` 限制本地轮询时间；到期返回 `terminal:false`、`requestId` 和退出码 75，不取消或重提。重新运行同一 `--request-file`，或传 `--request-id ID`，会继续查询原请求。请求文件不能复用于不同命令；每个新操作使用新文件，或省略请求文件。提交遇到网络错误不会自动重发 POST，避免接受状态不明时重复执行。网关明确拒绝请求（401 token 错误、403 只读、400 参数错误、404 请求已过期、409 键冲突）时，客户端输出 `terminal:true`、`code` 和 `httpStatus`，退出码为 2，重试不会成功；408、429、502、503、504 和网络错误仍按暂时失败处理（退出码 75）。
 
 旧的 `downloads run` 调用继续可用；服务端对同时排队或运行的重复 run 返回同一 request ID，包括其实际执行及排队期限。新传入的期限不会覆盖已有请求，检查返回值中的 `timeoutMs` 和 `queueDeadlineAt`。
 

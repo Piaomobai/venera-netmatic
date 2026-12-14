@@ -62,7 +62,8 @@ class Gateway:
             return {'state': 'failed', 'result': {
                 'status': 'error', 'code': code,
                 'message': result.get('message', 'The gateway rejected the request.'),
-                'retryable': code in ('queue_full', 'worker_unavailable', 'overloaded')}}
+                'retryable': code in ('queue_full', 'worker_unavailable', 'overloaded',
+                                      'busy', 'stopping')}}
         return result['data']
 
 

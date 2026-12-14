@@ -27,6 +27,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers['Content-Length']))
         self.server.submissions += 1
+        if self.server.reject:
+            body = json.dumps({'ok': False, 'code': 'read_only'}).encode()
+            self.send_response(403)
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         self.reply({'id': 'request-one'})
 
     def do_GET(self):
@@ -48,6 +55,7 @@ class ClientTest(unittest.TestCase):
         self.server.submissions = 0
         self.server.finish_after = 0
         self.server.finished = False
+        self.server.reject = False
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 
@@ -83,6 +91,16 @@ class ClientTest(unittest.TestCase):
         result = self.run_client('--request-file', record, 'downloads', 'run')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(json.loads(result.stdout)['terminal'])
+        self.assertEqual(self.server.submissions, 1)
+
+    def test_permanent_rejection_is_terminal_exit_2(self):
+        self.server.reject = True
+        result = self.run_client('downloads', 'run')
+        self.assertEqual(result.returncode, 2, result.stderr)
+        output = json.loads(result.stdout)
+        self.assertTrue(output['terminal'])
+        self.assertEqual(output['code'], 'read_only')
+        self.assertEqual(output['httpStatus'], 403)
         self.assertEqual(self.server.submissions, 1)
 
     def test_request_id_never_submits_again(self):

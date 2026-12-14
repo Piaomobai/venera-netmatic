@@ -114,7 +114,37 @@ class HeadlessService {
 
   Future<CliResult> _serve(String path, {(InternetAddress, int)? tcp}) async {
     final socketFile = File(path);
-    if (tcp == null) await socketFile.parent.create(recursive: true);
+    if (tcp == null) {
+      final parent = socketFile.parent;
+      if (!await parent.exists()) {
+        await parent.create(recursive: true);
+        if (!Platform.isWindows) {
+          await Process.run('chmod', ['700', parent.path]);
+        }
+      }
+      // Another local user who can write to this directory could replace the
+      // socket and receive every command, including source logins. Refuse a
+      // directory that group or other users may write to (such as a
+      // /tmp/venera made by someone else) unless it is sticky like /tmp.
+      final mode = (await parent.stat()).mode;
+      // Sticky system temp directories are owned by root, so other users
+      // cannot remove this user's socket there.
+      final systemTemp =
+          mode & 0x200 != 0 &&
+          const {
+            '/tmp',
+            '/private/tmp',
+            '/var/tmp',
+          }.contains(parent.absolute.path.replaceFirst(RegExp(r'/+$'), ''));
+      if (!Platform.isWindows && mode & 0x12 != 0 && !systemTemp) {
+        throw CliException(
+          'invalid_arguments',
+          'The socket directory ${parent.path} is writable by other users. '
+              'Use a directory only this user can write to (chmod 700).',
+          exitCode: 2,
+        );
+      }
+    }
     final type = tcp != null
         ? FileSystemEntityType.notFound
         : await FileSystemEntity.type(path, followLinks: false);
@@ -212,7 +242,10 @@ class HeadlessService {
         InternetAddress(path, type: InternetAddressType.unix),
         0,
       );
-      await Process.run('chmod', ['660', path]);
+      // Only the owner may connect: the Unix socket has no IPC token, so a
+      // group member could otherwise bypass the gateway's API token. The
+      // Docker gateway runs as the same UID as the worker.
+      await Process.run('chmod', ['600', path]);
     }
     final subscription = server.listen((socket) {
       if (closing || _activeClients.length >= _maxConcurrentClients) {

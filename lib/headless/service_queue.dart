@@ -345,69 +345,34 @@ class ServiceQueue {
     _pausedForLoad = true;
     final file = File('$directory/service_requests.json');
     if (!await file.exists()) return;
-    final raw = jsonDecode(await file.readAsString());
-    if (raw is! List) {
-      throw const FormatException('Invalid service request journal');
+    Object? raw;
+    try {
+      raw = jsonDecode(await file.readAsString());
+    } on FormatException {
+      raw = null;
     }
+    if (raw is! List) {
+      // A damaged journal must not stop the worker from starting (Docker
+      // would restart it forever). Keep the file for inspection and start
+      // with an empty queue.
+      final backup =
+          '${file.path}.corrupt-${DateTime.now().millisecondsSinceEpoch}';
+      await file.rename(backup);
+      stderr.writeln('Unreadable service request journal moved to $backup');
+      return;
+    }
+    var skipped = 0;
     for (final item in raw) {
-      final map = Map<String, dynamic>.from(item as Map);
-      final r = ServiceRequest(
-        map['id'] as String,
-        validate(
-          map['args'] as List,
-          allowLogin: true,
-          allowInternal: map['origin'] == 'download-session',
-        ),
-        origin: map['origin'] as String? ?? 'api',
-        idempotencyKey: map['idempotencyKey'] as String?,
-      );
-      r._aliases.addAll(
-        (map['idempotencyAliases'] as List? ?? const []).cast<String>(),
-      );
-      r.state = map['state'] == 'running'
-          ? 'interrupted'
-          : map['state'] as String;
-      r.createdAt = map['createdAt'] as String;
-      r.updatedAt = map['updatedAt'] as String;
-      r.queueDeadline =
-          DateTime.tryParse(map['queueDeadlineAt'] as String? ?? '') ??
-          DateTime.parse(r.createdAt).toUtc().add(_queueLimit(r));
-      r.executionTimeout = map['timeoutMs'] is int
-          ? Duration(milliseconds: map['timeoutMs'] as int)
-          : _executionLimit(r);
-      r.startedAt = DateTime.tryParse(map['startedAt'] as String? ?? '');
-      r.executionDeadline = DateTime.tryParse(
-        map['executionDeadlineAt'] as String? ?? '',
-      );
-      if (map['result'] is Map) {
-        final result = map['result'] as Map;
-        r.result = CliResult(
-          result['data'],
-          status: result['status'] as String,
-          code: result['code'] as String?,
-          message: result['message'] as String,
-          exitCode: map['exitCode'] as int? ?? 1,
-        );
-      } else if (!['queued', 'running', 'interrupted'].contains(r.state)) {
-        r.resultExpired = true;
-        r.exitCodeWithoutResult = map['exitCode'] as int?;
+      try {
+        _loadRecord(item);
+      } catch (_) {
+        // One bad or outdated record (for example a command removed in a
+        // newer version) must not discard the rest of the journal.
+        skipped++;
       }
-      if (r.request.command.startsWith('sources ') &&
-          !['sources list', 'sources status'].contains(r.request.command) &&
-          ['queued', 'interrupted'].contains(r.state)) {
-        r.state = 'interrupted';
-        r.result = const CliResult(
-          null,
-          status: 'error',
-          code: 'interrupted',
-          message:
-              'Account operation interrupted. Check source status and explicitly resubmit; credentials are never journaled.',
-          exitCode: 1,
-        );
-      }
-      r._accepted = true;
-      records[r.id] = r;
-      if (r.state == 'queued') _pending.add(r);
+    }
+    if (skipped > 0) {
+      stderr.writeln('Skipped $skipped unreadable service request records');
     }
     // Expired work must never execute after a long outage, including journals
     // from older versions which did not persist an explicit queue deadline.
@@ -415,6 +380,67 @@ class ServiceQueue {
       if (!r.queueDeadline.isAfter(DateTime.now().toUtc())) await _expire(r);
     }
     await _save();
+  }
+
+  void _loadRecord(Object? item) {
+    final map = Map<String, dynamic>.from(item as Map);
+    final r = ServiceRequest(
+      map['id'] as String,
+      validate(
+        map['args'] as List,
+        allowLogin: true,
+        allowInternal: map['origin'] == 'download-session',
+      ),
+      origin: map['origin'] as String? ?? 'api',
+      idempotencyKey: map['idempotencyKey'] as String?,
+    );
+    r._aliases.addAll(
+      (map['idempotencyAliases'] as List? ?? const []).cast<String>(),
+    );
+    r.state = map['state'] == 'running'
+        ? 'interrupted'
+        : map['state'] as String;
+    r.createdAt = map['createdAt'] as String;
+    r.updatedAt = map['updatedAt'] as String;
+    r.queueDeadline =
+        DateTime.tryParse(map['queueDeadlineAt'] as String? ?? '') ??
+        DateTime.parse(r.createdAt).toUtc().add(_queueLimit(r));
+    r.executionTimeout = map['timeoutMs'] is int
+        ? Duration(milliseconds: map['timeoutMs'] as int)
+        : _executionLimit(r);
+    r.startedAt = DateTime.tryParse(map['startedAt'] as String? ?? '');
+    r.executionDeadline = DateTime.tryParse(
+      map['executionDeadlineAt'] as String? ?? '',
+    );
+    if (map['result'] is Map) {
+      final result = map['result'] as Map;
+      r.result = CliResult(
+        result['data'],
+        status: result['status'] as String,
+        code: result['code'] as String?,
+        message: result['message'] as String,
+        exitCode: map['exitCode'] as int? ?? 1,
+      );
+    } else if (!['queued', 'running', 'interrupted'].contains(r.state)) {
+      r.resultExpired = true;
+      r.exitCodeWithoutResult = map['exitCode'] as int?;
+    }
+    if (r.request.command.startsWith('sources ') &&
+        !['sources list', 'sources status'].contains(r.request.command) &&
+        ['queued', 'interrupted'].contains(r.state)) {
+      r.state = 'interrupted';
+      r.result = const CliResult(
+        null,
+        status: 'error',
+        code: 'interrupted',
+        message:
+            'Account operation interrupted. Check source status and explicitly resubmit; credentials are never journaled.',
+        exitCode: 1,
+      );
+    }
+    r._accepted = true;
+    records[r.id] = r;
+    if (r.state == 'queued') _pending.add(r);
   }
 
   void start() {
