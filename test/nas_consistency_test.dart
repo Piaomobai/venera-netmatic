@@ -45,9 +45,17 @@ class _MemoryNas implements NasRemoteClient, NasExclusiveDirectories {
     if (!locked.add(path)) throw StateError('Busy');
   }
 
+  bool failRelease = false;
+
   @override
   Future<void> removeEmpty(String path) async {
+    if (failRelease) throw StateError('release failed');
     expect(locked.remove(path), isTrue);
+  }
+
+  @override
+  Future<void> deleteFile(String path) async {
+    files.remove(path);
   }
 
   @override
@@ -59,6 +67,10 @@ class _MemoryNas implements NasRemoteClient, NasExclusiveDirectories {
   Future<List<NasRemoteEntry>> listDirectory(String path) async {
     reads.update(path, (n) => n + 1, ifAbsent: () => 1);
     return [
+      for (final dir in locked)
+        if (dir.startsWith('$path/') &&
+            !dir.substring(path.length + 1).contains('/'))
+          NasRemoteEntry(name: dir.split('/').last, isDirectory: true),
       for (final entry in files.entries)
         if (entry.key.startsWith('$path/') &&
             !entry.key.substring(path.length + 1).contains('/'))
@@ -269,6 +281,61 @@ void main() {
       });
       expect(remote.files, hasLength(2));
       expect(remote.locked, isEmpty);
+    },
+  );
+
+  test('a lock left by an interrupted writer reports its holder and can be '
+      'removed', () async {
+    final holder = NasLockInfo(
+      device: 'phone',
+      platform: 'android',
+      startedAt: DateTime.utc(2026, 12, 1),
+    );
+    // An interrupted writer leaves its lock directory and holder details.
+    remote.locked.add('meta/write.lock');
+    remote.put('meta/write.lock.json', holder.toJson());
+    final lock = await readNasLock(remote, 'meta');
+    expect(lock?.device, 'phone');
+    expect(lock?.platform, 'android');
+    await expectLater(
+      withNasWriter(remote, 'meta', () async {}),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          contains('phone'),
+        ),
+      ),
+    );
+    expect(await forceRemoveNasLock(remote, 'meta'), isTrue);
+    expect(await readNasLock(remote, 'meta'), isNull);
+    expect(remote.files.containsKey('meta/write.lock.json'), isFalse);
+    expect(await forceRemoveNasLock(remote, 'meta'), isFalse);
+    await withNasWriter(remote, 'meta', () async {});
+    expect(remote.locked, isEmpty);
+  });
+
+  test(
+    'a failed write releases the lock and keeps the original error',
+    () async {
+      await expectLater(
+        withNasWriter(
+          remote,
+          'meta',
+          () async => throw const FormatException('x'),
+        ),
+        throwsFormatException,
+      );
+      expect(remote.locked, isEmpty);
+      remote.failRelease = true;
+      await expectLater(
+        withNasWriter(
+          remote,
+          'meta',
+          () async => throw const FormatException('y'),
+        ),
+        throwsFormatException,
+      );
     },
   );
 

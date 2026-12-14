@@ -847,7 +847,13 @@
     "Sun": "周日",
     "No matching image favorites": "没有符合的图片收藏",
     "No image favorites yet": "还没有图片收藏",
-    "Tap the heart button in the reader menu to save the current page here.": "在阅读器菜单中点击爱心按钮，即可把当前页收藏到这里。"
+    "Tap the heart button in the reader menu to save the current page here.": "在阅读器菜单中点击爱心按钮，即可把当前页收藏到这里。",
+    "Unlock NAS library": "解除 NAS 书库锁定",
+    "Checking NAS write lock...": "正在检查 NAS 写锁...",
+    "This NAS library is not locked.": "这个 NAS 书库没有被锁定。",
+    "NAS write lock removed.": "已移除 NAS 写锁。",
+    "Unlock": "解除锁定",
+    "Held by: @a\n\nOnly unlock after a device was interrupted. Stop every other device and scheduled task that writes to this NAS first, or uploads may overwrite each other.": "持锁设备：@a\n\n只在设备上传中断后才解除。请先停掉所有写入这个 NAS 的其他设备和定时任务，否则上传可能互相覆盖。"
   },
   "zh_TW": {
     "Home": "首頁",
@@ -1697,6 +1703,12 @@
     "Sun": "週日",
     "No matching image favorites": "沒有符合的圖片收藏",
     "No image favorites yet": "還沒有圖片收藏",
-    "Tap the heart button in the reader menu to save the current page here.": "在閱讀器選單中點擊愛心按鈕，即可把目前頁面收藏到這裡。"
+    "Tap the heart button in the reader menu to save the current page here.": "在閱讀器選單中點擊愛心按鈕，即可把目前頁面收藏到這裡。",
+    "Unlock NAS library": "解除 NAS 書庫鎖定",
+    "Checking NAS write lock...": "正在檢查 NAS 寫入鎖...",
+    "This NAS library is not locked.": "這個 NAS 書庫沒有被鎖定。",
+    "NAS write lock removed.": "已移除 NAS 寫入鎖。",
+    "Unlock": "解除鎖定",
+    "Held by: @a\n\nOnly unlock after a device was interrupted. Stop every other device and scheduled task that writes to this NAS first, or uploads may overwrite each other.": "持鎖裝置：@a\n\n只在裝置上傳中斷後才解除。請先停掉所有寫入這個 NAS 的其他裝置和定時任務，否則上傳可能互相覆蓋。"
   }
 }

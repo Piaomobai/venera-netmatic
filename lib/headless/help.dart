@@ -42,6 +42,9 @@ const commandSummaries = <String, String>{
   'nas list': 'NAS connections without credentials.',
   'nas test': 'Test a NAS connection.',
   'nas library': 'NAS library index.',
+  'nas lock': 'Show who holds the NAS write lock, if anyone.',
+  'nas unlock':
+      'Remove a NAS write lock left by an interrupted device. Requires --yes.',
   'nas upload': 'Upload the local library to a NAS.',
   'nas download': 'Download one comic from a NAS.',
   'webdav up': 'Upload the app configuration backup.',
@@ -84,6 +87,8 @@ const commandArguments = <String, List<String>>{
   'downloads remove': ['sourceKey', 'comicId'],
   'nas test': ['connectionId'],
   'nas library': ['connectionId'],
+  'nas lock': ['connectionId'],
+  'nas unlock': ['connectionId'],
   'nas upload': ['connectionId'],
   'nas download': ['connectionId', 'sourceKey', 'comicId'],
   'updatesubscribe': ['comicId', 'sourceKey'],
@@ -114,6 +119,10 @@ const optionHelp = <String, (String, String)>{
     'auto|input (multi-search) or auto|input|current (with --filter): which tag to search online first.',
   ),
   'limit': ('integer', 'Maximum items to return or collect (1-1000).'),
+  'yes': (
+    'flag',
+    'Confirm a destructive step after checking that no other device is writing.',
+  ),
   'offset': (
     'integer',
     'Items to skip. With a paged --filter scan, use filter.nextOffset within the returned nextPage.',

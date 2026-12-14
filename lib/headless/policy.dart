@@ -53,7 +53,7 @@ Duration? defaultExecutionTimeout(
   if (isScanRequest(command, options)) {
     return const Duration(minutes: 6);
   }
-  if (['nas test', 'nas library'].contains(command)) {
+  if (['nas test', 'nas library', 'nas lock', 'nas unlock'].contains(command)) {
     return const Duration(minutes: 2);
   }
   return const Duration(minutes: 1);

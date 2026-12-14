@@ -483,6 +483,39 @@ class NasManager with ChangeNotifier {
     }
   }
 
+  /// Reports the library's write lock, or null when no writer holds it.
+  Future<NasLockInfo?> lockStatus(NasConnection connection) async {
+    final client = _clientFactory(connection);
+    try {
+      await client.connect();
+      return await readNasLock(
+        client,
+        joinRemotePath([connection.remotePath, '_venera']),
+      );
+    } finally {
+      try {
+        await client.close();
+      } catch (_) {}
+    }
+  }
+
+  /// Removes a lock left by an interrupted writer. Waits for this process's
+  /// own NAS writes, so it can never break a lock that this device holds.
+  Future<bool> forceUnlock(NasConnection connection) => withSyncLock(() async {
+    final client = _clientFactory(connection);
+    try {
+      await client.connect();
+      return await forceRemoveNasLock(
+        client,
+        joinRemotePath([connection.remotePath, '_venera']),
+      );
+    } finally {
+      try {
+        await client.close();
+      } catch (_) {}
+    }
+  });
+
   Future<NasSyncResult> syncAll(
     String connectionId, {
     void Function()? checkCancelled,

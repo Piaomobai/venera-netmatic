@@ -86,7 +86,7 @@ flutter build apk --no-pub
 - [漫画源开发文档](doc/comic_source.md)
 - [漫画源 JavaScript API](doc/js_api.md)
 - [多设备同步与故障恢复](doc/webdav_sync.md)
-- [2.7.2 修复验收清单](doc/review_2.7.1.md)
+- [2.7.2 修复验收清单](doc/review_2.7.2.md)
 - [定时任务文档](doc/scheduled_tasks.md)
 - [Headless 模式文档](doc/headless_doc.md)
 - [Headless 漫画源登录](doc/headless_auth.md)

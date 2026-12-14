@@ -168,6 +168,17 @@ void main() {
     );
   });
 
+  test('nas unlock accepts only the confirmation flag', () {
+    final request = CliRequest.parse(['nas', 'unlock', 'nas-id', '--yes']);
+    expect(request.command, 'nas unlock');
+    expect(request.options.containsKey('yes'), isTrue);
+    expect(CliRequest.parse(['nas', 'lock', 'nas-id']).command, 'nas lock');
+    expect(
+      () => CliRequest.parse(['nas', 'lock', 'nas-id', '--yes']),
+      throwsA(isA<CliException>()),
+    );
+  });
+
   test('every command and option has help text', () {
     for (final entry in CliRequest.specs.entries) {
       if (entry.key == 'downloads step') continue; // internal

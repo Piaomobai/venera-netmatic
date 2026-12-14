@@ -87,10 +87,11 @@ class _WindowFrameState extends State<WindowFrame> {
       }
     }
     try {
+      // A stuck disk or network mount must not keep the window open.
       await Future.wait([
         App.history.flushProgress(),
         App.local.checkpointActiveDownloads(),
-      ]);
+      ]).timeout(const Duration(seconds: 5));
     } catch (error) {
       debugPrint('Progress checkpoint failed on exit: $error');
     }

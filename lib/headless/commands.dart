@@ -677,6 +677,32 @@ class HeadlessCommands {
             ),
           ),
         );
+      case 'nas lock':
+        final lock = await network(
+          NasManager.instance.lockStatus(connection(args[0])),
+        );
+        return CliResult({
+          'locked': lock != null,
+          if (lock != null) 'holder': lock.toJson(),
+        });
+      case 'nas unlock':
+        if (!request.options.containsKey('yes')) {
+          throw const CliException(
+            'confirmation_required',
+            'Stop every device and scheduled task that writes to this NAS, '
+                'then rerun with --yes to remove the write lock.',
+            exitCode: 2,
+          );
+        }
+        final removed = await network(
+          NasManager.instance.forceUnlock(connection(args[0])),
+        );
+        return CliResult(
+          {'removed': removed},
+          message: removed
+              ? 'NAS write lock removed.'
+              : 'This NAS library is not locked.',
+        );
       case 'nas upload':
         connection(args[0]);
         return transferJob('nasUpload', {'connectionId': args[0]}, () async {

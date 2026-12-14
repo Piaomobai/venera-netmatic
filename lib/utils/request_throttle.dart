@@ -41,7 +41,12 @@ class SourceRequestThrottle {
 
   // Future.timeout does not stop JS requests. Keep the source reserved until
   // the original callback settles, even after its caller has stopped waiting.
-  final Set<String> _draining = {};
+  // Each entry is a token, so a late release cannot clear a newer timeout.
+  final Map<String, Object> _draining = {};
+
+  /// 超时请求最多占住该源的时间。原请求一直不结束时，到点后解除忙碌，
+  /// 避免长期运行的 Headless worker 中该源永远不可用。
+  Duration maxDrain = const Duration(minutes: 3);
 
   final Map<String, DateTime> _lastStart = {};
 
@@ -57,6 +62,7 @@ class SourceRequestThrottle {
     _cooldownStep.clear();
     _stats.clear();
     _lastStart.clear();
+    _draining.clear();
   }
 
   /// 各漫画源的排队、限流与错误统计，供 Headless 状态接口使用。
@@ -66,7 +72,7 @@ class SourceRequestThrottle {
       for (final e in _stats.entries)
         e.key: {
           'pending': e.value.pending,
-          'waitingForTimedOutRequest': _draining.contains(e.key),
+          'waitingForTimedOutRequest': _draining.containsKey(e.key),
           'requests': e.value.requests,
           'errors': e.value.errors,
           'rateLimited': e.value.rateLimited,
@@ -105,7 +111,7 @@ class SourceRequestThrottle {
     final stats = _statsFor(sourceKey)..pending += 1;
     void check() {
       if (isCancelled?.call() ?? false) throw _RequestCancelled();
-      if (_draining.contains(sourceKey)) throw _SourceBusy();
+      if (_draining.containsKey(sourceKey)) throw _SourceBusy();
     }
 
     final chain = previous.then((_) async {
@@ -175,10 +181,21 @@ class SourceRequestThrottle {
               requestTimeout ?? timeout,
               onTimeout: () {
                 timedOut = true;
-                _draining.add(sourceKey);
+                final token = Object();
+                _draining[sourceKey] = token;
+                late final Timer cap;
+                void release() {
+                  cap.cancel();
+                  if (identical(_draining[sourceKey], token)) {
+                    _draining.remove(sourceKey);
+                  }
+                }
+
+                // A request that never settles must not block the source for
+                // the rest of the process lifetime.
+                cap = Timer(maxDrain, release);
                 // Discard both late answers and late errors. Neither may affect
                 // a result that has already been returned to a caller.
-                void release() => _draining.remove(sourceKey);
                 unawaited(
                   active.then<void>(
                     (_) => release(),

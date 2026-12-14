@@ -49,6 +49,27 @@ void main() {
     },
   );
 
+  test('a timed-out request that never settles frees its source', () async {
+    final maxDrain = throttle.maxDrain;
+    throttle.maxDrain = const Duration(milliseconds: 50);
+    addTearDown(() => throttle.maxDrain = maxDrain);
+    final never = Completer<Res<int>>();
+    final slow = throttle.run(
+      'stuck',
+      () => never.future,
+      maxRetries: 0,
+      requestTimeout: const Duration(milliseconds: 10),
+    );
+    expect((await slow).errorMessage, contains('timed out'));
+    expect(
+      (await throttle.run('stuck', () async => const Res(1))).errorMessage,
+      contains('busy'),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(throttle.snapshot()['stuck']!['waitingForTimedOutRequest'], false);
+    expect((await throttle.run('stuck', () async => const Res(4))).data, 4);
+  });
+
   test(
     'cancelled work cannot start before or after waiting in the queue',
     () async {

@@ -89,6 +89,7 @@ class CliRequest {
   };
   static const _flags = {
     'json',
+    'yes',
     'ignore-disheadless-log',
     'disabled',
     'run-on-start',
@@ -182,6 +183,8 @@ class CliRequest {
     'nas list': (0, 0, {}),
     'nas test': (1, 1, {}),
     'nas library': (1, 1, {'query', 'offset', 'limit'}),
+    'nas lock': (1, 1, {}),
+    'nas unlock': (1, 1, {'yes'}),
     'nas upload': (1, 1, {}),
     'nas download': (3, 3, {}),
     'webdav up': (0, 0, {}),

@@ -195,6 +195,7 @@ class ServiceQueue {
     'nas list',
     'nas test',
     'nas library',
+    'nas lock',
     'scheduler list',
     'scheduler types',
     'scheduler history',
@@ -217,6 +218,8 @@ class ServiceQueue {
     'nas download',
     'nas test',
     'nas library',
+    'nas lock',
+    'nas unlock',
     'webdav up',
   };
   static const _transferWrites = {
