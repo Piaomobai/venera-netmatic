@@ -683,7 +683,11 @@ class HeadlessCommands {
         );
         return CliResult({
           'locked': lock != null,
-          if (lock != null) 'holder': lock.toJson(),
+          if (lock != null) ...{
+            'holder': lock.toJson(),
+            'stale': lock.isStale(DateTime.now()),
+            'autoExpires': lock.lockId != null,
+          },
         });
       case 'nas unlock':
         if (!request.options.containsKey('yes')) {

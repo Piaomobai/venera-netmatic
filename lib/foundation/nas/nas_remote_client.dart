@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:dart_smb2/dart_smb2.dart';
@@ -51,38 +52,87 @@ abstract interface class NasExclusiveDirectories {
   Future<void> createExclusive(String path);
   Future<void> removeEmpty(String path);
   Future<void> deleteFile(String path);
+
+  /// A separate client for the same connection. Heartbeats use it so they
+  /// never share a control connection with a running upload (FTP).
+  NasRemoteClient spawn();
 }
+
+/// How often a writer refreshes its lock, and when other devices may take
+/// over a lock whose writer stopped refreshing it.
+const nasLockHeartbeat = Duration(minutes: 1);
+const nasLockStaleAfter = Duration(minutes: 10);
 
 /// Who holds a NAS write lock. Written next to the lock directory, because
 /// the lock directory itself must stay empty to be removed atomically.
 class NasLockInfo {
-  const NasLockInfo({this.device, this.platform, this.startedAt});
+  const NasLockInfo({
+    this.lockId,
+    this.device,
+    this.platform,
+    this.startedAt,
+    this.heartbeatAt,
+  });
 
+  final String? lockId;
   final String? device;
   final String? platform;
   final DateTime? startedAt;
+  final DateTime? heartbeatAt;
 
   factory NasLockInfo.fromJson(Object? json) {
     if (json is! Map) return const NasLockInfo();
-    final started = json['startedAt'];
+    DateTime? time(String key) {
+      final value = json[key];
+      return value is String ? DateTime.tryParse(value) : null;
+    }
+
+    String? text(String key) =>
+        json[key] is String ? json[key] as String : null;
     return NasLockInfo(
-      device: json['device'] is String ? json['device'] as String : null,
-      platform: json['platform'] is String ? json['platform'] as String : null,
-      startedAt: started is String ? DateTime.tryParse(started) : null,
+      lockId: text('lockId'),
+      device: text('device'),
+      platform: text('platform'),
+      startedAt: time('startedAt'),
+      heartbeatAt: time('heartbeatAt'),
     );
   }
 
   Map<String, dynamic> toJson() => {
+    'lockId': lockId,
     'device': device,
     'platform': platform,
     'startedAt': startedAt?.toUtc().toIso8601String(),
+    'heartbeatAt': heartbeatAt?.toUtc().toIso8601String(),
   };
+
+  NasLockInfo refreshed(DateTime now) => NasLockInfo(
+    lockId: lockId,
+    device: device,
+    platform: platform,
+    startedAt: startedAt,
+    heartbeatAt: now,
+  );
+
+  /// Last time the writer proved it was alive.
+  DateTime? get lastActive => heartbeatAt ?? startedAt;
+
+  /// Only locks written by a heartbeat-capable writer can expire. A lock
+  /// without an id or time (older clients, or a writer that was cut off
+  /// before writing its details) still needs a confirmed manual unlock.
+  bool isStale(DateTime now, [Duration after = nasLockStaleAfter]) {
+    final last = lastActive;
+    if (lockId == null || last == null) return false;
+    return now.difference(last) > after;
+  }
 
   String describe() {
     final parts = [
       if (device != null) 'device $device',
       if (platform != null) platform!,
       if (startedAt != null) 'since ${startedAt!.toUtc().toIso8601String()}',
+      if (heartbeatAt != null)
+        'last active ${heartbeatAt!.toUtc().toIso8601String()}',
     ];
     return parts.isEmpty ? 'unknown holder' : parts.join(', ');
   }
@@ -100,18 +150,50 @@ NasLockInfo currentNasLockHolder() {
   if (id is String && id.length >= 8) {
     device = '$device (${id.substring(0, 8)})';
   }
+  final now = DateTime.now();
   return NasLockInfo(
+    lockId: _newLockId(),
     device: device,
     platform: Platform.operatingSystem,
-    startedAt: DateTime.now(),
+    startedAt: now,
+    heartbeatAt: now,
   );
 }
+
+final _random = Random.secure();
+
+String _newLockId() => List.generate(
+  16,
+  (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+).join();
 
 String nasLockPath(String metadataRoot) =>
     joinRemotePath([metadataRoot, 'write.lock']);
 
 String _lockInfoPath(String metadataRoot) =>
     joinRemotePath([metadataRoot, 'write.lock.json']);
+
+Future<NasLockInfo> _readHolder(
+  NasRemoteClient client,
+  String metadataRoot,
+) async {
+  final bytes = await client.readBytes(_lockInfoPath(metadataRoot));
+  if (bytes == null) return const NasLockInfo();
+  try {
+    return NasLockInfo.fromJson(jsonDecode(utf8.decode(bytes)));
+  } catch (_) {
+    return const NasLockInfo();
+  }
+}
+
+Future<void> _writeHolder(
+  NasRemoteClient client,
+  String metadataRoot,
+  NasLockInfo info,
+) => client.uploadBytes(
+  Uint8List.fromList(utf8.encode(jsonEncode(info.toJson()))),
+  _lockInfoPath(metadataRoot),
+);
 
 /// Returns null when no lock directory exists. A missing or unreadable holder
 /// file still reports a lock, with unknown holder details.
@@ -130,13 +212,14 @@ Future<NasLockInfo?> readNasLock(
     (entry) => entry.isDirectory && entry.name.split('/').last == 'write.lock',
   );
   if (!locked) return null;
-  final bytes = await client.readBytes(_lockInfoPath(metadataRoot));
-  if (bytes == null) return const NasLockInfo();
-  try {
-    return NasLockInfo.fromJson(jsonDecode(utf8.decode(bytes)));
-  } catch (_) {
-    return const NasLockInfo();
+  return _readHolder(client, metadataRoot);
+}
+
+NasExclusiveDirectories _locking(NasRemoteClient client) {
+  if (client is! NasExclusiveDirectories) {
+    throw UnsupportedError('This NAS client does not support exclusive writes');
   }
+  return client as NasExclusiveDirectories;
 }
 
 /// Removes a lock left by an interrupted writer. Callers must confirm with the
@@ -145,10 +228,7 @@ Future<bool> forceRemoveNasLock(
   NasRemoteClient client,
   String metadataRoot,
 ) async {
-  if (client is! NasExclusiveDirectories) {
-    throw UnsupportedError('This NAS client does not support exclusive writes');
-  }
-  final locking = client as NasExclusiveDirectories;
+  final locking = _locking(client);
   if (await readNasLock(client, metadataRoot) == null) return false;
   await locking.removeEmpty(nasLockPath(metadataRoot));
   try {
@@ -159,44 +239,112 @@ Future<bool> forceRemoveNasLock(
   return true;
 }
 
+/// Takes over a lock whose writer stopped sending heartbeats. The holder is
+/// read twice, so a lock that was refreshed or replaced meanwhile is kept.
+Future<NasLockInfo?> _takeOverStaleLock(
+  NasRemoteClient client,
+  String metadataRoot,
+  Duration staleAfter,
+) async {
+  final locking = _locking(client);
+  final first = await readNasLock(client, metadataRoot);
+  if (first == null || !first.isStale(DateTime.now(), staleAfter)) {
+    return first;
+  }
+  final again = await _readHolder(client, metadataRoot);
+  if (again.lockId != first.lockId ||
+      !again.isStale(DateTime.now(), staleAfter)) {
+    return again;
+  }
+  await locking.removeEmpty(nasLockPath(metadataRoot));
+  return null;
+}
+
 Future<T> withNasWriter<T>(
   NasRemoteClient client,
   String metadataRoot,
   Future<T> Function() write, {
   NasLockInfo? holder,
+  Duration heartbeat = nasLockHeartbeat,
+  Duration staleAfter = nasLockStaleAfter,
 }) async {
-  if (client is! NasExclusiveDirectories) {
-    throw UnsupportedError('This NAS client does not support exclusive writes');
-  }
-  final locking = client as NasExclusiveDirectories;
+  final locking = _locking(client);
   final lock = nasLockPath(metadataRoot);
+  final me = holder ?? currentNasLockHolder();
   await client.ensureDirectory(metadataRoot);
   try {
     await locking.createExclusive(lock);
   } catch (error) {
     NasLockInfo? current;
+    var tookOver = false;
     try {
-      current = await readNasLock(client, metadataRoot);
+      current = await _takeOverStaleLock(client, metadataRoot, staleAfter);
+      if (current == null) {
+        // The stale lock is gone. Another device may race for it as well;
+        // exclusive creation still lets only one of them in.
+        await locking.createExclusive(lock);
+        tookOver = true;
+      }
     } catch (_) {}
-    final detail = current == null ? '' : ' Held by ${current.describe()}.';
-    throw StateError(
-      'Cannot acquire NAS write lock at $lock.$detail Retry after other '
-      'clients finish. If the holder was interrupted, stop every writer and '
-      'use "Unlock NAS library". $error',
-    );
+    if (!tookOver) {
+      final detail = current == null ? '' : ' Held by ${current.describe()}.';
+      throw StateError(
+        'Cannot acquire NAS write lock at $lock.$detail Retry after other '
+        'clients finish. A lock expires ${staleAfter.inMinutes} minutes after '
+        'its writer stops; older or interrupted locks without details need '
+        '"Unlock NAS library". $error',
+      );
+    }
   }
   try {
-    final info = holder ?? currentNasLockHolder();
-    await client.uploadBytes(
-      Uint8List.fromList(utf8.encode(jsonEncode(info.toJson()))),
-      _lockInfoPath(metadataRoot),
-    );
+    await _writeHolder(client, metadataRoot, me);
   } catch (_) {
     // Holder details are diagnostic only. The directory is the lock.
   }
-  // Never expire a lock by wall clock. Uploads can run for hours and a
-  // disconnected writer can reconnect. Interrupted locks are removed by an
-  // explicit, confirmed unlock in the app or Headless.
+
+  // Refresh the lock while writing, from a separate connection. A writer that
+  // finds another lock id has been taken over after losing contact.
+  var lost = false;
+  var beating = false;
+  NasRemoteClient? beatClient;
+  final timer = Timer.periodic(heartbeat, (_) async {
+    if (beating || lost) return;
+    beating = true;
+    try {
+      if (beatClient == null) {
+        final spawned = locking.spawn();
+        await spawned.connect();
+        beatClient = spawned;
+      }
+      final current = await _readHolder(beatClient!, metadataRoot);
+      if (current.lockId != null && current.lockId != me.lockId) {
+        lost = true;
+        return;
+      }
+      await _writeHolder(
+        beatClient!,
+        metadataRoot,
+        me.refreshed(DateTime.now()),
+      );
+    } catch (_) {
+      // A missed beat is retried next time. Ten in a row let others take over.
+    } finally {
+      beating = false;
+    }
+  });
+  Future<void> stopHeartbeat() async {
+    timer.cancel();
+    while (beating) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    final spawned = beatClient;
+    if (spawned != null && !identical(spawned, client)) {
+      try {
+        await spawned.close();
+      } catch (_) {}
+    }
+  }
+
   // Remove the holder file while the lock is still ours, so it can never
   // delete the details of a device that acquires the lock next.
   Future<void> dropHolder() async {
@@ -211,13 +359,24 @@ Future<T> withNasWriter<T>(
   try {
     result = await write();
   } catch (_) {
-    await dropHolder();
-    try {
-      await locking.removeEmpty(lock);
-    } catch (_) {
-      // Report the write failure, not the follow-up release failure.
+    await stopHeartbeat();
+    if (!lost) {
+      await dropHolder();
+      try {
+        await locking.removeEmpty(lock);
+      } catch (_) {
+        // Report the write failure, not the follow-up release failure.
+      }
     }
     rethrow;
+  }
+  await stopHeartbeat();
+  if (lost) {
+    throw StateError(
+      'Another device took over the NAS write lock at $lock after this '
+      'device stopped refreshing it. Upload again to make sure the library '
+      'index includes these files.',
+    );
   }
   await dropHolder();
   try {
@@ -225,8 +384,9 @@ Future<T> withNasWriter<T>(
   } catch (error) {
     throw StateError(
       'Upload finished but the NAS write lock at $lock could not be '
-      'released. Use "Unlock NAS library" after checking no other device is '
-      'writing. $error',
+      'released. It expires ${staleAfter.inMinutes} minutes later, or use '
+      '"Unlock NAS library" after checking no other device is writing. '
+      '$error',
     );
   }
   return result;
@@ -294,6 +454,9 @@ Future<void> replaceRemoteFileKeepingBackup({
 
 class _WebDavNasClient implements NasRemoteClient, NasExclusiveDirectories {
   _WebDavNasClient(this.connection);
+
+  @override
+  NasRemoteClient spawn() => _WebDavNasClient(connection);
 
   final NasConnection connection;
   late final webdav.Client _client;
@@ -440,6 +603,9 @@ class _WebDavNasClient implements NasRemoteClient, NasExclusiveDirectories {
 
 class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
   _FtpNasClient(this.connection);
+
+  @override
+  NasRemoteClient spawn() => _FtpNasClient(connection);
 
   final NasConnection connection;
   late final FTPConnect _client;
@@ -663,6 +829,9 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
 
 class _SmbNasClient implements NasRemoteClient, NasExclusiveDirectories {
   _SmbNasClient(this.connection);
+
+  @override
+  NasRemoteClient spawn() => _SmbNasClient(connection);
 
   final NasConnection connection;
   Smb2Pool? _pool;

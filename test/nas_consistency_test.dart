@@ -59,6 +59,9 @@ class _MemoryNas implements NasRemoteClient, NasExclusiveDirectories {
   }
 
   @override
+  NasRemoteClient spawn() => this;
+
+  @override
   Future<Uint8List?> readBytes(String path) async =>
       path == _manifest && unreadableManifest ? null : files[path];
   @override
@@ -157,6 +160,115 @@ void main() {
     await manager.saveConnection(_target);
     library = NasLibraryService(_target, clientFactory: (_) => remote);
   });
+
+  test(
+    'a lock whose writer stopped refreshing expires and is taken over',
+    () async {
+      remote.locked.add('meta/write.lock');
+      remote.put(
+        'meta/write.lock.json',
+        NasLockInfo(
+          lockId: 'old',
+          device: 'phone',
+          startedAt: DateTime.now().subtract(const Duration(hours: 1)),
+          heartbeatAt: DateTime.now().subtract(const Duration(minutes: 11)),
+        ).toJson(),
+      );
+      expect(
+        (await readNasLock(remote, 'meta'))!.isStale(DateTime.now()),
+        isTrue,
+      );
+      var ran = false;
+      await withNasWriter(remote, 'meta', () async {
+        ran = true;
+        final mine = await readNasLock(remote, 'meta');
+        expect(mine?.lockId, isNot('old'));
+      });
+      expect(ran, isTrue);
+      expect(remote.locked, isEmpty);
+      expect(remote.files.containsKey('meta/write.lock.json'), isFalse);
+    },
+  );
+
+  test('a lock refreshed within ten minutes is not taken over', () async {
+    remote.locked.add('meta/write.lock');
+    remote.put(
+      'meta/write.lock.json',
+      NasLockInfo(
+        lockId: 'busy',
+        device: 'laptop',
+        startedAt: DateTime.now().subtract(const Duration(hours: 2)),
+        heartbeatAt: DateTime.now().subtract(const Duration(minutes: 9)),
+      ).toJson(),
+    );
+    await expectLater(
+      withNasWriter(remote, 'meta', () async => fail('entered while busy')),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          contains('laptop'),
+        ),
+      ),
+    );
+    expect(remote.locked, contains('meta/write.lock'));
+  });
+
+  test('a running writer refreshes its heartbeat', () async {
+    final started = DateTime.now().subtract(const Duration(minutes: 30));
+    final holder = NasLockInfo(
+      lockId: 'mine',
+      device: 'pc',
+      startedAt: started,
+      heartbeatAt: started,
+    );
+    await withNasWriter(
+      remote,
+      'meta',
+      holder: holder,
+      heartbeat: const Duration(milliseconds: 10),
+      () async {
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        final lock = await readNasLock(remote, 'meta');
+        expect(lock?.lockId, 'mine');
+        expect(lock!.heartbeatAt!.isAfter(started), isTrue);
+        expect(lock.isStale(DateTime.now()), isFalse);
+      },
+    );
+    expect(remote.locked, isEmpty);
+  });
+
+  test(
+    'a writer whose lock was taken over reports it and keeps the new lock',
+    () async {
+      await expectLater(
+        withNasWriter(
+          remote,
+          'meta',
+          heartbeat: const Duration(milliseconds: 10),
+          () async {
+            remote.put(
+              'meta/write.lock.json',
+              NasLockInfo(
+                lockId: 'other',
+                heartbeatAt: DateTime.now(),
+              ).toJson(),
+            );
+            await Future<void>.delayed(const Duration(milliseconds: 60));
+          },
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            contains('took over'),
+          ),
+        ),
+      );
+      expect(remote.locked, contains('meta/write.lock'));
+      expect((await readNasLock(remote, 'meta'))?.lockId, 'other');
+    },
+  );
 
   test(
     'same local number keeps A bytes and row, gives B one reusable local ID',

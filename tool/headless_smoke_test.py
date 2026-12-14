@@ -231,7 +231,22 @@ def main():
             previous = dict(Dav.files)
             assert run(first, 'nas', 'upload', 'nas', code=1)['status'] == 'error'
             assert Dav.files == previous and lock in Dav.dirs
-            Dav.dirs.remove(lock)
+            # A lock without holder details never expires and needs confirmation.
+            info = run(first, 'nas', 'lock', 'nas')['data']
+            assert info['locked'] and not info['autoExpires'], info
+            assert run(first, 'nas', 'unlock', 'nas', code=2)['code'] == 'confirmation_required'
+            assert run(first, 'nas', 'unlock', 'nas', '--yes')['data']['removed']
+            assert lock not in Dav.dirs
+            assert not run(first, 'nas', 'lock', 'nas')['data']['locked']
+            # A writer that stopped refreshing for over ten minutes is taken over.
+            Dav.dirs.add(lock)
+            Dav.files[lock + '.json'] = json.dumps({'lockId': 'stale', 'device': 'gone',
+                'startedAt': '2026-01-01T00:00:00Z', 'heartbeatAt': '2026-01-01T00:00:00Z'}).encode()
+            info = run(first, 'nas', 'lock', 'nas')['data']
+            assert info['stale'] and info['holder']['device'] == 'gone', info
+            run(first, 'nas', 'upload', 'nas')
+            assert lock not in Dav.dirs and lock + '.json' not in Dav.files
+            passed.append('NAS lock status, confirmed unlock and stale lock takeover')
             page = next(path for path in Dav.files if '/library/' in path and path.endswith('/0.png'))
             original = Dav.files.pop(page)
             assert run(second, 'nas', 'download', 'nas', 'fixture', 'book', code=1)['status'] == 'error'
