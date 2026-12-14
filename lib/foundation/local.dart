@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:isolate';
 
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter/widgets.dart' show ChangeNotifier;
 import 'package:flutter_saf/flutter_saf.dart';
 import 'package:path/path.dart' as p;
@@ -241,8 +242,24 @@ class LocalManager with ChangeNotifier {
     if (!await newDir.list().isEmpty) {
       return "Directory is not empty";
     }
+    Uint8List? bookmark;
+    if (App.isMacOS || App.isIOS) {
+      // Without a bookmark the sandbox forgets this folder when the app
+      // quits, and the next launch would fall back to an empty library.
+      try {
+        bookmark = await _bookmarkChannel.invokeMethod<Uint8List>(
+          'create',
+          newPath,
+        );
+      } catch (e) {
+        return "Could not keep access to this folder: $e";
+      }
+    }
     try {
       await copyDirectoryIsolate(directory, newDir);
+      if (bookmark != null) {
+        await File(_bookmarkPath).writeAsBytes(bookmark, flush: true);
+      }
       await File(
         FilePath.join(App.dataPath, 'local_path'),
       ).writeAsString(newPath);
@@ -322,6 +339,39 @@ class LocalManager with ChangeNotifier {
     restoreDownloadingTasks();
   }
 
+  static const _bookmarkChannel = MethodChannel('venera/storage_bookmark');
+
+  String get _bookmarkPath =>
+      FilePath.join(App.dataPath, 'local_path.bookmark');
+
+  /// Re-grants sandbox access to a custom storage folder on macOS and iOS.
+  Future<void> _restoreBookmarkedAccess() async {
+    if (!App.isMacOS && !App.isIOS) return;
+    final file = File(_bookmarkPath);
+    if (!file.existsSync()) return;
+    try {
+      final result = await _bookmarkChannel.invokeMapMethod<String, Object?>(
+        'resolve',
+        await file.readAsBytes(),
+      );
+      if (result == null) return;
+      final resolved = result['path'];
+      // The folder may have been renamed or moved; follow it.
+      if (resolved is String && resolved != path) {
+        path = resolved;
+        await File(
+          FilePath.join(App.dataPath, 'local_path'),
+        ).writeAsString(resolved);
+      }
+      final refreshed = result['bookmark'];
+      if (refreshed is Uint8List) {
+        await file.writeAsBytes(refreshed, flush: true);
+      }
+    } catch (e) {
+      Log.error("IO", "Could not restore storage folder access: $e");
+    }
+  }
+
   /// Opens the local catalog independently of JS and the download queue.
   Future<void> openLibrary() async {
     _db = sqlite3.open('${App.dataPath}/local.db');
@@ -350,7 +400,12 @@ class LocalManager with ChangeNotifier {
     }
     if (File(FilePath.join(App.dataPath, 'local_path')).existsSync()) {
       path = File(FilePath.join(App.dataPath, 'local_path')).readAsStringSync();
+      await _restoreBookmarkedAccess();
       if (!directory.existsSync()) {
+        Log.error(
+          "IO",
+          "Storage path $path is not accessible. Using the default path.",
+        );
         path = await findDefaultPath();
       }
     } else {

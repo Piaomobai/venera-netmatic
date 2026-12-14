@@ -39,9 +39,28 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Releases are built from main only (got $GITHUB_REF)."
+            exit 1
+          fi
           app_version="$(sed -n 's/^version: *\([^+]*\).*/\1/p' pubspec.yaml)"
+          build_number="$(sed -n 's/^version: *[^+]*+\([0-9][0-9]*\).*/\1/p' pubspec.yaml)"
           if [[ "v${app_version}" != "$TAG" ]]; then
             echo "::error::Release tag $TAG does not match pubspec version v${app_version}."
+            exit 1
+          fi
+          if [[ -z "$build_number" ]]; then
+            echo "::error::pubspec.yaml version must include a build number (x.y.z+N)."
+            exit 1
+          fi
+          if ! grep -q "final version = \"${app_version}\";" lib/foundation/app.dart; then
+            echo "::error::lib/foundation/app.dart version does not match ${app_version}."
+            exit 1
+          fi
+          rc_number="${app_version//./,},${build_number}"
+          if ! grep -q "#define VERSION_AS_NUMBER ${rc_number}\$" windows/runner/Runner.rc ||
+             ! grep -q "#define VERSION_AS_STRING \"${app_version}\"" windows/runner/Runner.rc; then
+            echo "::error::windows/runner/Runner.rc fallback version does not match ${app_version}+${build_number}."
             exit 1
           fi
           release_notes="$(awk -v prefix="## ${TAG#v}+" 'index($0, prefix) == 1 { found = 1; next } found && /^## / { exit } found { print }' CHANGELOG.md)"

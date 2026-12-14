@@ -35,7 +35,13 @@ class AppDelegate: FlutterAppDelegate {
         switch call.method {
         case "getProxy":
             if let proxySettings = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as NSDictionary? {
-                if (proxySettings[kCFNetworkProxiesHTTPEnable] as? Int ?? 0) != 0,
+                // Most comic sources use HTTPS, so prefer its proxy. SOCKS is
+                // a last resort: it only works with mixed HTTP/SOCKS ports.
+                if (proxySettings[kCFNetworkProxiesHTTPSEnable] as? Int ?? 0) != 0,
+                   let httpsProxy = proxySettings[kCFNetworkProxiesHTTPSProxy] as? String,
+                   let httpsPort = proxySettings[kCFNetworkProxiesHTTPSPort] as? Int {
+                    result("\(httpsProxy):\(httpsPort)")
+                } else if (proxySettings[kCFNetworkProxiesHTTPEnable] as? Int ?? 0) != 0,
                    let httpProxy = proxySettings[kCFNetworkProxiesHTTPProxy] as? String,
                    let httpPort = proxySettings[kCFNetworkProxiesHTTPPort] as? Int {
                     let proxyConfig = "\(httpProxy):\(httpPort)"
@@ -135,6 +141,8 @@ private final class HeadlessApplicationDelegate: FlutterAppDelegate {
     Sqlite3FlutterLibsPlugin.register(with: engine.registrar(forPlugin: "Sqlite3FlutterLibsPlugin"))
     DartSmb2Plugin.register(with: engine.registrar(forPlugin: "DartSmb2Plugin"))
 
+    StorageBookmark.register(with: engine.binaryMessenger)
+
     let channel = FlutterMethodChannel(name: "venera/method_channel", binaryMessenger: engine.binaryMessenger)
     platformChannel = channel
     channel.setMethodCallHandler { call, result in
@@ -146,7 +154,11 @@ private final class HeadlessApplicationDelegate: FlutterAppDelegate {
         result("")
         return
       }
-      if (settings[kCFNetworkProxiesHTTPEnable as String] as? Int ?? 0) != 0,
+      if (settings[kCFNetworkProxiesHTTPSEnable as String] as? Int ?? 0) != 0,
+         let host = settings[kCFNetworkProxiesHTTPSProxy as String] as? String,
+         let port = settings[kCFNetworkProxiesHTTPSPort as String] as? Int {
+        result("\(host):\(port)")
+      } else if (settings[kCFNetworkProxiesHTTPEnable as String] as? Int ?? 0) != 0,
          let host = settings[kCFNetworkProxiesHTTPProxy as String] as? String,
          let port = settings[kCFNetworkProxiesHTTPPort as String] as? Int {
         result("\(host):\(port)")
@@ -168,5 +180,52 @@ private final class HeadlessApplicationDelegate: FlutterAppDelegate {
 
   override func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
     return false
+  }
+}
+
+/// Keeps a user-chosen storage folder readable across launches. The sandbox
+/// grants access to a folder picked in an open panel only until the app
+/// quits; a security-scoped bookmark restores it in later GUI and headless
+/// processes.
+enum StorageBookmark {
+  static func register(with messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "venera/storage_bookmark", binaryMessenger: messenger)
+    channel.setMethodCallHandler { call, result in
+      switch call.method {
+      case "create":
+        guard let path = call.arguments as? String else {
+          result(FlutterError(code: "INVALID_ARGUMENTS", message: "Missing path", details: nil))
+          return
+        }
+        do {
+          let data = try URL(fileURLWithPath: path, isDirectory: true).bookmarkData(
+            options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)
+          result(FlutterStandardTypedData(bytes: data))
+        } catch {
+          result(FlutterError(code: "bookmark_failed", message: error.localizedDescription, details: nil))
+        }
+      case "resolve":
+        guard let bookmark = call.arguments as? FlutterStandardTypedData else {
+          result(FlutterError(code: "INVALID_ARGUMENTS", message: "Missing bookmark", details: nil))
+          return
+        }
+        var stale = false
+        guard let url = try? URL(resolvingBookmarkData: bookmark.data, options: [.withSecurityScope],
+                                 relativeTo: nil, bookmarkDataIsStale: &stale),
+              url.startAccessingSecurityScopedResource() else {
+          result(nil)
+          return
+        }
+        // Access is kept for the life of the process.
+        var refreshed: Any = NSNull()
+        if stale, let data = try? url.bookmarkData(options: [.withSecurityScope],
+                                                   includingResourceValuesForKeys: nil, relativeTo: nil) {
+          refreshed = FlutterStandardTypedData(bytes: data)
+        }
+        result(["path": url.path, "bookmark": refreshed])
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
   }
 }

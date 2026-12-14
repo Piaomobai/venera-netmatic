@@ -248,8 +248,12 @@ class MainActivity : FlutterFragmentActivity() {
         // so we need to copy the directory to cache directory
         val contentResolver = contentResolver
         val dirName = sanitizeSegment(DocumentFile.fromTreeUri(this, uri)?.name, "picked_dir")
-        val tmp = File(cacheDir, dirName)
-        if (!tmp.canonicalPath.startsWith(cacheDir.canonicalPath + File.separator)) {
+        // Keep copies in their own folder: a picked folder named "cache" or
+        // "image_favorites" must not replace the app's own cache folders.
+        val pickedRoot = File(cacheDir, "picked_directories")
+        pickedRoot.mkdirs()
+        val tmp = File(pickedRoot, dirName)
+        if (!tmp.canonicalPath.startsWith(pickedRoot.canonicalPath + File.separator)) {
             result.error("invalid path", "Invalid directory name", null)
             return
         }

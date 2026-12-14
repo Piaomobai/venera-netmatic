@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_file_dialog/flutter_file_dialog.dart';
 import 'package:flutter_saf/flutter_saf.dart';
 import 'package:venera_netmatic/foundation/app.dart';
+import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/utils/ext.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart' as s;
@@ -308,9 +309,10 @@ class IOSDirectoryPicker {
     try {
       final String? path = await _channel.invokeMethod('selectDirectory');
       return path;
-    } catch (e) {
-      // 返回报错信息
-      return e.toString();
+    } catch (e, stack) {
+      // An error message must never be used as a path.
+      Log.error("IO", "Could not select a directory: $e", stack);
+      return null;
     } finally {
       Future.delayed(const Duration(milliseconds: 100), () {
         IO._isSelectingFiles = false;

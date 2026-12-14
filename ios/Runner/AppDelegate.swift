@@ -21,6 +21,8 @@ import Foundation // 添加此行
           fatalError("rootViewController is not of type FlutterViewController")
     }
 
+    StorageBookmark.register(with: controller.binaryMessenger)
+
     let methodChannel = FlutterMethodChannel(name: "venera/method_channel", binaryMessenger: controller.binaryMessenger)
     methodChannel.setMethodCallHandler { (call, result) in
       if call.method == "getProxy" {

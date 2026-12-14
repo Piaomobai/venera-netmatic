@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -57,10 +58,39 @@ class WindowFrame extends StatefulWidget {
 
 typedef WindowCloseListener = bool Function();
 
-class _WindowFrameState extends State<WindowFrame> {
+class _WindowFrameState extends State<WindowFrame> with WindowListener {
   bool isWindowFrameHidden = false;
   bool useDarkTheme = false;
   var closeListeners = <WindowCloseListener>[];
+  AppLifecycleListener? _exitListener;
+  bool _closing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // The system close paths (macOS red button, Alt+F4, taskbar close, the
+    // window manager's close) must save progress like the custom button.
+    // main.dart enables setPreventClose so they arrive here.
+    windowManager.addListener(this);
+    // macOS Cmd+Q and platform exit requests go through the framework.
+    _exitListener = AppLifecycleListener(onExitRequested: _onExitRequested);
+  }
+
+  @override
+  void dispose() {
+    windowManager.removeListener(this);
+    _exitListener?.dispose();
+    super.dispose();
+  }
+
+  @override
+  void onWindowClose() => _onClose();
+
+  Future<AppExitResponse> _onExitRequested() async {
+    if (!_allowClose()) return AppExitResponse.cancel;
+    await _flushBeforeExit();
+    return AppExitResponse.exit;
+  }
 
   /// Sets the visibility of the window frame.
   void setWindowFrame(bool show) {
@@ -80,12 +110,23 @@ class _WindowFrameState extends State<WindowFrame> {
     closeListeners.remove(listener);
   }
 
-  void _onClose() async {
+  bool _allowClose() {
     for (var listener in closeListeners) {
       if (!listener()) {
-        return;
+        return false;
       }
     }
+    return true;
+  }
+
+  void _onClose() async {
+    if (_closing || !_allowClose()) return;
+    _closing = true;
+    await _flushBeforeExit();
+    exit(0);
+  }
+
+  Future<void> _flushBeforeExit() async {
     try {
       // A stuck disk or network mount must not keep the window open.
       await Future.wait([
@@ -95,7 +136,6 @@ class _WindowFrameState extends State<WindowFrame> {
     } catch (error) {
       debugPrint('Progress checkpoint failed on exit: $error');
     }
-    exit(0);
   }
 
   Widget _buildTitleBar(BuildContext context) {

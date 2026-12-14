@@ -41,6 +41,9 @@ void main(List<String> args) {
               windowButtonVisibility: App.isMacOS,
             );
             await windowManager.setMinimumSize(const Size(500, 600));
+            // Route system close requests through WindowFrame so reading
+            // and download progress are saved before the process exits.
+            await windowManager.setPreventClose(true);
             var placement = await WindowPlacement.loadFromFile();
             if (App.isLinux) {
               await windowManager.show();

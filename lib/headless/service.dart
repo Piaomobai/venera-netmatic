@@ -230,11 +230,20 @@ class HeadlessService {
     if (tcp != null) {
       try {
         server = await ServerSocket.bind(tcp.$1, tcp.$2);
-      } on SocketException {
-        throw const CliException(
-          'app_busy',
-          'The service port is already in use.',
-          exitCode: 3,
+      } on SocketException catch (e) {
+        // EADDRINUSE on Linux, macOS and Windows.
+        if (const {98, 48, 10048}.contains(e.osError?.errorCode)) {
+          throw const CliException(
+            'app_busy',
+            'The service port is already in use.',
+            exitCode: 3,
+          );
+        }
+        throw CliException(
+          'invalid_arguments',
+          'Could not listen on ${tcp.$1.address}:${tcp.$2}: '
+              '${e.osError?.message ?? e.message}',
+          exitCode: 2,
         );
       }
     } else {
