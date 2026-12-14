@@ -362,6 +362,9 @@ class _ReaderState extends State<Reader>
   }
 
   void updateHistory() {
+    // Before the chapter loads maxPage is 1, so any page would be saved as
+    // the last one and the reading position would be lost.
+    if (images == null) return;
     if (history != null) {
       // page >= maxPage handles both last image page and chapter comments page
       if (page >= maxPage) {

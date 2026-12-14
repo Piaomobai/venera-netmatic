@@ -672,9 +672,12 @@ class _GalleryModeState extends State<_GalleryMode>
     } else if (imageKey.startsWith("file://")) {
       return await File(imageKey.substring(7)).readAsBytes();
     } else {
-      return (await CacheManager().findCache(
-        "$imageKey@${context.reader.type.sourceKey}@${context.reader.cid}@${context.reader.eid}",
-      ))!.readAsBytes();
+      return ImageDownloader.comicImageBytes(
+        imageKey,
+        context.reader.type.sourceKey,
+        context.reader.cid,
+        context.reader.eid,
+      );
     }
   }
 
@@ -1258,9 +1261,12 @@ class _ContinuousModeState extends State<_ContinuousMode>
     } else if (imageKey.startsWith("file://")) {
       return await File(imageKey.substring(7)).readAsBytes();
     } else {
-      return (await CacheManager().findCache(
-        "$imageKey@${context.reader.type.sourceKey}@${context.reader.cid}@${context.reader.eid}",
-      ))!.readAsBytes();
+      return ImageDownloader.comicImageBytes(
+        imageKey,
+        context.reader.type.sourceKey,
+        context.reader.cid,
+        context.reader.eid,
+      );
     }
   }
 

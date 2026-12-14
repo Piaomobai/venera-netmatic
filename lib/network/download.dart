@@ -590,7 +590,13 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
       tasks.clear();
       while (_index < images.length) {
         _scheduleTasks();
-        var task = tasks[_index]!;
+        var task = tasks[_index];
+        if (task == null) {
+          // A pause during a checkpoint cleared the scheduled tasks.
+          if (isPaused || !_isRunning) return;
+          _setError("Error: page ${_index + 1} was not scheduled");
+          return;
+        }
         await task.wait();
         if (isPaused) {
           return;

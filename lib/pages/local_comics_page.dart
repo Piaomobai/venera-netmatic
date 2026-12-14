@@ -692,12 +692,16 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
     );
     try {
       var fileName = "";
+      final usedNames = <String>{};
       // For each comic, export it to a file
       for (var comic in comics) {
-        fileName = FilePath.join(
-          cacheDir,
-          sanitizeFileName(comic.title, maxLength: 100) + ext,
-        );
+        // Two comics with the same title must not overwrite each other.
+        final base = sanitizeFileName(comic.title, maxLength: 100);
+        var name = base;
+        for (var n = 2; !usedNames.add(name.toLowerCase()); n++) {
+          name = '$base ($n)';
+        }
+        fileName = FilePath.join(cacheDir, name + ext);
         await export(comic, fileName);
         current++;
         if (comics.length > 1) {

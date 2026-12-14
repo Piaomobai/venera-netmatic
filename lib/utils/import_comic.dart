@@ -226,22 +226,30 @@ class ImportComic {
         controller.close();
         return false;
       }
-      await for (var entry in localDir.list()) {
-        if (cancelled) {
-          break;
-        }
-        if (entry is Directory) {
+      // Downloads are stored as `<source>/<author>/<title>`; older libraries
+      // keep titles at the top level. A folder with images at its root is a
+      // comic (downloads always write the cover there); any other folder is
+      // searched one level deeper.
+      Future<void> scan(Directory dir, int depth) async {
+        await for (var entry in dir.list()) {
+          if (cancelled) return;
+          if (entry is! Directory) continue;
           var stat = await entry.stat();
           var result = await _checkSingleComic(
             entry,
             createTime: stat.modified,
             useRelativePath: true,
+            requireRootImage: true,
           );
           if (result != null) {
             imported[null]!.add(result);
+          } else if (depth < 2 && !await _hasRootImage(entry)) {
+            await scan(entry, depth + 1);
           }
         }
       }
+
+      await scan(localDir, 0);
       if (!cancelled && imported[null]!.isEmpty) {
         App.rootContext.showMessage(message: "No valid comics found".tl);
       }
@@ -254,6 +262,17 @@ class ImportComic {
     return registerComics(imported, false);
   }
 
+  static const _imageExtensions = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'jpe'];
+
+  static Future<bool> _hasRootImage(Directory directory) async {
+    await for (var entry in directory.list()) {
+      if (entry is File && _imageExtensions.contains(entry.extension)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   //Automatically search for cover image and chapters
   Future<LocalComic?> _checkSingleComic(
     Directory directory, {
@@ -263,10 +282,17 @@ class ImportComic {
     List<String>? tags,
     DateTime? createTime,
     bool useRelativePath = false,
+    bool requireRootImage = false,
   }) async {
     if (!(await directory.exists())) return null;
     var name = title ?? directory.name;
-    if (LocalManager().findByName(name) != null) {
+    // Restored downloads are stored relative to the library root, which may
+    // be nested (`<source>/<author>/<title>`).
+    var directoryPath = useRelativePath
+        ? LocalManager().relativeDirectoryOf(directory.path)
+        : directory.path;
+    if (LocalManager().findByName(name) != null ||
+        (useRelativePath && LocalManager().findByName(directoryPath) != null)) {
       Log.info("Import Comic", "Comic already exists: $name");
       return null;
     }
@@ -288,29 +314,36 @@ class ImportComic {
           }
         }
       } else if (entry is File) {
-        const imageExtensions = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'jpe'];
-        if (imageExtensions.contains(entry.extension)) {
+        if (_imageExtensions.contains(entry.extension)) {
           fileList.add(entry.name);
         }
       }
     }
 
-    if (fileList.isEmpty) {
+    if (fileList.isEmpty && (!hasChapters || requireRootImage)) {
       return null;
     }
 
-    fileList.sort();
-    coverPath =
-        fileList.firstWhereOrNull((l) => l.startsWith('cover')) ??
-        fileList.first;
-
     chapters.sort();
-    if (hasChapters && coverPath == '') {
-      // use the first image in the first chapter as the cover
-      var firstChapter = Directory('${directory.path}/${chapters.first}');
-      await for (var entry in firstChapter.list()) {
-        if (entry is File) {
-          coverPath = entry.name;
+    if (fileList.isNotEmpty) {
+      fileList.sort();
+      coverPath =
+          fileList.firstWhereOrNull((l) => l.startsWith('cover')) ??
+          fileList.first;
+    } else {
+      // The cover is optional: use the first image of the first chapter.
+      for (var chapter in chapters) {
+        var images = <String>[];
+        await for (var entry in Directory(
+          FilePath.join(directory.path, chapter),
+        ).list()) {
+          if (entry is File && _imageExtensions.contains(entry.extension)) {
+            images.add(entry.name);
+          }
+        }
+        if (images.isNotEmpty) {
+          images.sort();
+          coverPath = '$chapter/${images.first}';
           break;
         }
       }
@@ -319,7 +352,6 @@ class ImportComic {
       Log.info("Import Comic", "Invalid Comic: $name\nNo cover image found.");
       return null;
     }
-    var directoryPath = useRelativePath ? directory.name : directory.path;
     return LocalComic(
       id: id ?? '0',
       title: name,
@@ -403,7 +435,11 @@ class ImportComic {
               title: c.title,
               subtitle: c.subtitle,
               tags: c.tags,
-              directory: pathMap[c.directory]!,
+              // Relative to the library root, so moving the library (or a
+              // changed iOS container path) keeps these comics readable.
+              directory: LocalManager().relativeDirectoryOf(
+                pathMap[c.directory]!,
+              ),
               chapters: c.chapters,
               cover: c.cover,
               comicType: c.comicType,

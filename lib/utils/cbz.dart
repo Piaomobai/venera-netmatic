@@ -1,3 +1,4 @@
+import 'dart:isolate';
 import 'dart:convert';
 import 'package:flutter_7zip/flutter_7zip.dart';
 import 'package:path/path.dart' as path_util;
@@ -78,6 +79,9 @@ abstract class CBZ {
     if (fileType.mime == 'application/zip') {
       await extractComicArchive(file.path, out.path);
     } else if (fileType.mime == "application/x-7z-compressed") {
+      // flutter_7zip writes each entry to `out/<name>` without checking the
+      // name, so reject unsafe names before anything is written.
+      await Isolate.run(() => _check7zEntries(file.path));
       await SZArchive.extractIsolates(file.path, out.path, 4);
       final root = path_util.canonicalize(out.path);
       for (final entity in out.listSync(recursive: true, followLinks: false)) {
@@ -91,6 +95,23 @@ abstract class CBZ {
       }
     } else {
       throw Exception('Unsupported archive type');
+    }
+  }
+
+  static void _check7zEntries(String archivePath) {
+    final archive = SZArchive.open(archivePath);
+    try {
+      for (var i = 0; i < archive.numFiles; i++) {
+        final name = archive.getFile(i).name.replaceAll('\\', '/');
+        final parts = name.split('/');
+        if (name.startsWith('/') ||
+            RegExp(r'^[A-Za-z]:').hasMatch(name) ||
+            parts.any((part) => part == '..')) {
+          throw FormatException('Unsafe archive entry: $name');
+        }
+      }
+    } finally {
+      archive.dispose();
     }
   }
 
@@ -163,70 +184,80 @@ abstract class CBZ {
       );
       var dest = Directory(FilePath.join(LocalManager().path, dirName));
       dest.createSync(recursive: true);
-      await coverFile.copyMem(
-        FilePath.join(dest.path, 'cover.${coverFile.extension}'),
-      );
-      if (metaData.chapters == null) {
-        for (var i = 0; i < files.length; i++) {
-          var src = files[i];
-          var dst = File(
-            FilePath.join(dest.path, '${i + 1}.${src.path.split('.').last}'),
-          );
-          await src.copyMem(dst.path);
-        }
-      } else {
-        var chapters = <String, List<File>>{};
-        for (var chapter in metaData.chapters!) {
-          if (chapter.start < 1 ||
-              chapter.end < chapter.start ||
-              chapter.end > files.length) {
-            throw RangeError(
-              'Invalid chapter range ${chapter.start}-${chapter.end}',
-            );
-          }
-          chapters[chapter.title] = files.sublist(
-            chapter.start - 1,
-            chapter.end,
-          );
-        }
-        var chapterIndex = 1;
-        cpMap = <String, String>{};
-        for (var chapter in chapters.entries) {
-          cpMap[chapterIndex.toString()] = chapter.key;
-          var chapterDir = Directory(
-            FilePath.join(dest.path, chapterIndex.toString()),
-          );
-          chapterDir.createSync();
-          for (
-            var pageIndex = 0;
-            pageIndex < chapter.value.length;
-            pageIndex++
-          ) {
-            var src = chapter.value[pageIndex];
+      try {
+        await coverFile.copyMem(
+          FilePath.join(dest.path, 'cover.${coverFile.extension}'),
+        );
+        if (metaData.chapters == null) {
+          for (var i = 0; i < files.length; i++) {
+            var src = files[i];
             var dst = File(
-              FilePath.join(
-                chapterDir.path,
-                '${pageIndex + 1}.${src.path.split('.').last}',
-              ),
+              FilePath.join(dest.path, '${i + 1}.${src.path.split('.').last}'),
             );
             await src.copyMem(dst.path);
           }
-          chapterIndex++;
+        } else {
+          // A list, not a map: grouped comics often repeat chapter titles.
+          var chapters = <MapEntry<String, List<File>>>[];
+          for (var chapter in metaData.chapters!) {
+            if (chapter.start < 1 ||
+                chapter.end < chapter.start ||
+                chapter.end > files.length) {
+              throw RangeError(
+                'Invalid chapter range ${chapter.start}-${chapter.end}',
+              );
+            }
+            chapters.add(
+              MapEntry(
+                chapter.title,
+                files.sublist(chapter.start - 1, chapter.end),
+              ),
+            );
+          }
+          var chapterIndex = 1;
+          cpMap = <String, String>{};
+          for (var chapter in chapters) {
+            cpMap[chapterIndex.toString()] = chapter.key;
+            var chapterDir = Directory(
+              FilePath.join(dest.path, chapterIndex.toString()),
+            );
+            chapterDir.createSync();
+            for (
+              var pageIndex = 0;
+              pageIndex < chapter.value.length;
+              pageIndex++
+            ) {
+              var src = chapter.value[pageIndex];
+              var dst = File(
+                FilePath.join(
+                  chapterDir.path,
+                  '${pageIndex + 1}.${src.path.split('.').last}',
+                ),
+              );
+              await src.copyMem(dst.path);
+            }
+            chapterIndex++;
+          }
         }
+        var comic = LocalComic(
+          id: LocalManager().findValidId(ComicType.local),
+          title: metaData.title,
+          subtitle: metaData.author,
+          tags: metaData.tags,
+          comicType: ComicType.local,
+          directory: dest.name,
+          chapters: ComicChapters.fromJsonOrNull(cpMap),
+          downloadedChapters: cpMap?.keys.toList() ?? [],
+          cover: 'cover.${coverFile.extension}',
+          createdAt: DateTime.now(),
+        );
+        return comic;
+      } catch (_) {
+        // Do not leave a half-filled folder that a later restore would
+        // pick up as a comic.
+        await dest.deleteIgnoreError(recursive: true);
+        rethrow;
       }
-      var comic = LocalComic(
-        id: LocalManager().findValidId(ComicType.local),
-        title: metaData.title,
-        subtitle: metaData.author,
-        tags: metaData.tags,
-        comicType: ComicType.local,
-        directory: dest.name,
-        chapters: ComicChapters.fromJsonOrNull(cpMap),
-        downloadedChapters: cpMap?.keys.toList() ?? [],
-        cover: 'cover.${coverFile.extension}',
-        createdAt: DateTime.now(),
-      );
-      return comic;
     } finally {
       await rootCache.deleteIgnoreError(recursive: true);
     }

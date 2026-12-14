@@ -215,7 +215,14 @@ Future<File> createEpubWithLocalComic(
     )).map((e) => File(e)).toList();
   } else {
     for (var chapter in comic.downloadedChapters) {
-      chapters[comic.chapters![chapter]!] = (await LocalManager().getImages(
+      // Grouped comics repeat titles across groups, and a downloaded chapter
+      // may be missing from the chapter list; keep every chapter.
+      final base = comic.chapters![chapter] ?? chapter;
+      var title = base;
+      for (var n = 2; chapters.containsKey(title); n++) {
+        title = '$base ($n)';
+      }
+      chapters[title] = (await LocalManager().getImages(
         comic.id,
         comic.comicType,
         chapter,

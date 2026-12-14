@@ -168,6 +168,25 @@ abstract class ImageDownloader {
     return stream.stream;
   }
 
+  /// The bytes of a comic image, from the cache or downloaded again when the
+  /// cache entry has been evicted (saving or sharing a page from the reader).
+  static Future<Uint8List> comicImageBytes(
+    String imageKey,
+    String? sourceKey,
+    String cid,
+    String eid,
+  ) async {
+    await for (final progress in loadComicImage(
+      imageKey,
+      sourceKey,
+      cid,
+      eid,
+    )) {
+      if (progress.imageBytes != null) return progress.imageBytes!;
+    }
+    throw "Error: Empty response body.";
+  }
+
   static Stream<ImageDownloadProgress> loadComicImageUnwrapped(
     String imageKey,
     String? sourceKey,

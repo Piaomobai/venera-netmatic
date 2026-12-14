@@ -172,9 +172,21 @@ String sanitizeFileName(String fileName, {String? dir, int? maxLength}) {
     }
     length -= dir.length;
   }
-  final invalidChars = RegExp(r'[<>:"/\\|?*]');
+  // Control characters are invalid on Windows and confuse other systems.
+  final invalidChars = RegExp(r'[<>:"/\\|?*\x00-\x1F\x7F]');
   final sanitizedFileName = fileName.replaceAll(invalidChars, ' ');
   var trimmedFileName = sanitizedFileName.trim();
+  // Windows also rejects a trailing dot, which trim() may have exposed.
+  while (trimmedFileName.endsWith('.')) {
+    trimmedFileName = trimmedFileName
+        .substring(0, trimmedFileName.length - 1)
+        .trimRight();
+  }
+  // Reserved device names cannot be files or folders on Windows.
+  final stem = trimmedFileName.split('.').first.trim().toUpperCase();
+  if (RegExp(r'^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$').hasMatch(stem)) {
+    trimmedFileName = '_$trimmedFileName';
+  }
   if (trimmedFileName.isEmpty) {
     throw Exception('Invalid File Name: Empty length.');
   }
@@ -215,11 +227,19 @@ Future<void> copyDirectoryIsolate(
   await Isolate.run(() => overrideIO(() => copyDirectory(source, destination)));
 }
 
-String findValidDirectoryName(String path, String directory) {
+/// A folder name under [path] for [directory] that holds nothing yet. An
+/// existing empty folder is reused unless [isReserved] says another task (a
+/// queued download that has not written its first file) already owns it.
+String findValidDirectoryName(
+  String path,
+  String directory, {
+  bool Function(String path)? isReserved,
+}) {
   var name = sanitizeFileName(directory);
   var dir = Directory("$path/$name");
   var i = 1;
-  while (dir.existsSync() && dir.listSync().isNotEmpty) {
+  while (dir.existsSync() &&
+      (dir.listSync().isNotEmpty || (isReserved?.call(dir.path) ?? false))) {
     name = sanitizeFileName("$directory($i)");
     dir = Directory("$path/$name");
     i++;

@@ -139,7 +139,11 @@ class LocalComic with HistoryMixin implements Comic {
     if (downloadedChapters.isNotEmpty && chapters != null) {
       final chapters = this.chapters!;
       if (chapters.isGrouped) {
-        for (int i = 0; i < chapters.groupCount; i++) {
+        for (
+          int i = 0;
+          i < chapters.groupCount && firstDownloadedChapter == null;
+          i++
+        ) {
           var group = chapters.getGroupByIndex(i);
           var keys = group.keys.toList();
           for (int j = 0; j < keys.length; j++) {
@@ -246,10 +250,34 @@ class LocalManager with ChangeNotifier {
       Log.error("IO", e, s);
       return e.toString();
     }
+    final oldPath = path;
+    _rebaseStoredPaths(oldPath, newPath);
     await directory.deleteContents(recursive: true);
     path = newPath;
     _checkNoMedia();
+    await saveCurrentDownloadingTasks();
     return null;
+  }
+
+  /// Comics imported with "copy to local" by older versions, and queued
+  /// download tasks, store absolute paths inside the library. Rewrite them
+  /// before the old copy is deleted, so they keep working after a move.
+  void _rebaseStoredPaths(String oldRoot, String newRoot) {
+    final rows = _db.select('SELECT id, comic_type, directory FROM comics;');
+    for (final row in rows) {
+      final dir = row['directory'] as String;
+      if (!FilePath.isAbsolute(dir) || !p.isWithin(oldRoot, dir)) continue;
+      _db.execute(
+        'UPDATE comics SET directory = ? WHERE id = ? AND comic_type = ?;',
+        [FilePath.relativeTo(oldRoot, dir), row['id'], row['comic_type']],
+      );
+    }
+    for (final task in downloadingTasks) {
+      final taskPath = task.path;
+      if (taskPath != null && p.isWithin(oldRoot, taskPath)) {
+        task.path = p.join(newRoot, p.relative(taskPath, from: oldRoot));
+      }
+    }
   }
 
   Future<String> findDefaultPath() async {
@@ -600,7 +628,15 @@ class LocalManager with ChangeNotifier {
     if (!parent.existsSync()) {
       await parent.create(recursive: true);
     }
-    var dir = findValidDirectoryName(parent.path, name);
+    var dir = findValidDirectoryName(
+      parent.path,
+      name,
+      isReserved: (candidate) => downloadingTasks.any(
+        (task) =>
+            task.path != null &&
+            p.equals(p.normalize(task.path!), p.normalize(candidate)),
+      ),
+    );
     return Directory(FilePath.join(parent.path, dir)).create();
   }
 
@@ -917,7 +953,10 @@ class LocalManager with ChangeNotifier {
         builder.write(char);
       }
     }
-    return builder.toString();
+    final result = builder.toString();
+    // `.` and `..` would address the comic folder or its parent.
+    if (result == '.' || result == '..') return result.replaceAll('.', '_');
+    return result;
   }
 }
 
