@@ -92,7 +92,7 @@ class FileDownloader {
   Future<void> _download(StreamController<DownloadingStatus> stream) async {
     var completed = false;
     try {
-      final proxy = await getProxy();
+      final proxy = await getHttpProxy();
       if (_canceled) return;
       _dio.httpClientAdapter = IOHttpClientAdapter(
         createHttpClient: () =>

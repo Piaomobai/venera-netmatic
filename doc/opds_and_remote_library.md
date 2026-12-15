@@ -12,7 +12,7 @@ Venera 与常见的漫画阅读器、书库服务器互通，分两个方向：
 ## 已下载内容的兼容性
 
 - **不需要转换**：OPDS 服务直接读取现有的下载目录结构（每话一个文件夹、每页一个图片文件），任何旧版本下载的漫画、导入的本地漫画、从 NAS 同步回来的漫画都能直接提供给阅读器。
-- **CBZ 即时打包**：阅读器选择下载时，服务端在传输过程中把该话的图片打包成 CBZ（ZIP 存储模式，不重新压缩、不占额外磁盘），并附带 `ComicInfo.xml`（标题、系列、话数、作者、标签、页数），Komga/Kavita/Panels/Chunky 都能识别。原文件保持不变。
+- **CBZ 即时打包**：阅读器选择下载时，服务端在传输过程中把该话的图片打包成 CBZ（ZIP 存储模式，不重新压缩、不占额外磁盘），并附带 `ComicInfo.xml`（标题、系列、话数、作者、标签、页数），Komga/Kavita/Panels/Chunky 都能识别。每个文件的本地头都写明 CRC 和大小（不使用数据描述符），所以只按顺序读取 ZIP 的阅读器（例如基于 Java `ZipInputStream` 的 Android 应用）也能打开。为此服务端会先读一遍图片计算 CRC 再发送，大章节开始下载前会稍有停顿。原文件保持不变。
 - **逐页串流**：支持 OPDS-PSE（Page Streaming Extension），KOReader、Chunky 等可以不下载整话，按页读取。
 - **远程书库下载的漫画就是普通本地漫画**：从 Komga/Kavita/OPDS 下载的漫画保存为常规本地书库格式，可离线阅读、上传到 NAS、再通过 OPDS 服务提供给其他阅读器。
 - 删除远程书库只会删除连接和对应漫画源，**已下载的漫画会保留**。重新添加同一个服务器（地址和账号相同）时，漫画源 key 保持不变，历史记录、收藏和已下载漫画会自动重新关联。
@@ -35,7 +35,7 @@ Venera 与常见的漫画阅读器、书库服务器互通，分两个方向：
 - NAS 书库读取 NAS 同步写入的 `_venera/library-index.json`，索引缓存 5 分钟；只列出已同步的章节。逐页阅读时复用同一个 NAS 连接，2 分钟无请求后断开。
 - 每页 50 部漫画、每个章节列表 20 章，通过 `next`/`previous` 链接翻页。
 - 服务只读：不接受上传、删除或修改，只响应 GET/HEAD。
-- 同一来源地址连续 10 次用户名或密码错误后，该地址暂停 5 分钟（返回 429）；未带凭据的首次请求不计入。经反向代理访问时所有客户端共用代理的地址，可能因他人输错而一起被暂停。
+- 同一客户端 10 分钟内 10 次用户名或密码错误后，该客户端暂停 5 分钟（返回 429）；未带凭据的首次请求不计入。经反向代理访问时，客户端按代理转发的地址区分（`X-Forwarded-For` 最后一项，或 `X-Real-IP`、`Forwarded`），某个读者输错不会连累同一代理后的其他读者；请让代理设置这些请求头（nginx 示例：`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`）。转发地址可以伪造，因此每个直接连接的地址（例如代理本身）另有共用上限：10 分钟内累计 50 次错误后整体暂停 5 分钟。
 - 服务器内部错误只返回“Internal server error”，详细原因写入日志；某本漫画的文件夹缺失时，该条目显示为 0 页，不影响整个目录。
 
 ### 在 GUI 中启用（Android / iOS / macOS / Windows / Linux）
@@ -132,7 +132,7 @@ GUI：**设置 → 网络 → 远程书库**，或 **漫画源** 页面的“远
 | Komga | `/api/v1/books/{id}/pages/{n}`，Komga 负责解压 CBZ/CBR/PDF |
 | Kavita | `/api/Reader/image`（含 PDF 页面提取） |
 | OPDS（有 PSE） | 按 PSE 链接逐页读取 |
-| OPDS（无 PSE） | 下载该书的 CBZ/ZIP/7Z 到缓存，解压后读取；缓存只保留最近 4 本。EPUB、PDF、CBR 不支持 |
+| OPDS（无 PSE） | 下载该书的 CBZ/ZIP/7Z 到缓存，解压后读取；缓存只保留最近 4 本。EPUB、PDF、CBR 不支持：只提供这些格式的书不会下载，打开时直接提示；下载链接类型不明确时按服务器返回的 `Content-Type` 判断，不支持就在下载正文前停止 |
 
 Komga 使用 1.19 起的 `POST /api/v1/series/list`、`/api/v1/books/list` 接口，旧版本自动回退到已弃用的 GET 接口。Kavita 先用 Auth Key 换取 JWT（`/api/Plugin/authenticate`，兼容 0.7/0.8），同时发送 `x-api-key`（0.9+）。
 
@@ -141,7 +141,9 @@ Komga 使用 1.19 起的 `POST /api/v1/series/list`、`/api/v1/books/list` 接�
 - 阅读进度只保存在 Venera 中，不回写到 Komga/Kavita 的“已读”状态。
 - 连接配置（地址、用户名、密码、API 密钥）只保存在本机设置中，按项目约定以明文保存，便于 Headless 给 AI 使用；不随 WebDAV 配置同步。
 - 漫画源 key 由“类型 + 地址 + 用户名”计算（如 `komga_1a2b3c4d5e`），与连接名称无关。修改地址或用户名会变成新的漫画源，旧源的历史记录仍保留但无法再打开远程详情。
-- 连接名称同时作为发现页标题，不能与其他远程书库重名。
+- 连接名称同时作为发现页标题，不能与其他远程书库或已安装漫画源的发现页标题重名。
+- OPDS 目录的“下一页”链接指回已经读过的页面时（有些服务器在最后一页指回自身或第一页），视为列表结束，不会无限重复。
+- 没有封面的书（OPDS 条目没有图片链接）下载到本地书库时，以第一页作为封面。
 - 远程书库的 OPDS 书籍 ID 自带书籍链接（Kavita 的 OPDS 链接中含 API Key），会出现在阅读历史数据中；如需避免，请使用 Kavita 类型而非 OPDS 类型连接 Kavita：Kavita 类型保存的封面和页面地址不含 API Key，只在请求图片时临时附加；连接错误信息中的地址也只保留主机名。
 - 使用 `http://` 时凭据以明文传输，只建议在可信局域网中使用。
 
@@ -196,4 +198,5 @@ docker compose start worker
 - **阅读器看不到 NAS 书库**：确认已执行过 NAS 同步（生成了 `_venera/library-index.json`），并开启“包含 NAS 书库”。
 - **远程书库测试失败 “The server did not return JSON”**：地址填成了网页路径或 OPDS 路径。Komga/Kavita 类型只填服务器根地址。
 - **Kavita 封面或图片 401**：确认 Auth Key 未过期（`/api/Plugin/authkey-expires`）。
-- **OPDS 远程书库打开某本书提示“没有可读格式”**：该书只有 EPUB/PDF/CBR，Venera 不支持这些格式；请改用 Komga/Kavita 类型连接，由服务器提取页面。
+- **OPDS 远程书库打开某本书提示“服务器只提供 Venera 无法阅读的格式”**：该书只有 EPUB/PDF/CBR，Venera 不支持这些格式；请改用 Komga/Kavita 类型连接，由服务器提取页面。Headless 下载这类书返回 `unsupported_format`（不可重试）。
+- **经反向代理访问 OPDS 服务时，一个人输错密码导致所有人都被暂停**：代理没有转发客户端地址。请在代理中设置 `X-Forwarded-For`（或 `X-Real-IP`），见上文“同一客户端 10 次错误”的说明。

@@ -25,9 +25,12 @@ class CbzEntry {
 /// downloaded images. Images are already compressed, so storing them costs
 /// nothing in size and keeps the server light on phones.
 ///
-/// Each local header uses a data descriptor (general purpose bit 3), which
-/// lets the CRC be computed while streaming. ZIP64 is not supported; a
-/// chapter larger than 4 GiB is rejected.
+/// Every local header carries the CRC and sizes (no data descriptor): many
+/// readers, including Java's `ZipInputStream` used by several Android
+/// apps, refuse stored entries whose sizes only follow the data. Files are
+/// therefore read twice (once for the CRC, once to send), one at a time, so
+/// memory stays at one read buffer. ZIP64 is not supported; a chapter larger
+/// than 4 GiB is rejected.
 class CbzStream {
   CbzStream(this.entries);
 
@@ -48,7 +51,7 @@ class CbzStream {
         return null;
       }
       final name = utf8.encode(entry.name).length;
-      total += 30 + name + size + 16 + 46 + name;
+      total += 30 + name + size + 46 + name;
     }
     if (total > _maxSize) {
       throw const FileSystemException('The archive is larger than 4 GiB');
@@ -64,42 +67,58 @@ class CbzStream {
     final dosDate = ((now.year - 1980) << 9) | (now.month << 5) | now.day;
     for (final entry in entries) {
       final name = utf8.encode(entry.name);
-      final header = ByteData(30)
-        ..setUint32(0, 0x04034b50, Endian.little)
-        ..setUint16(4, 20, Endian.little)
-        ..setUint16(6, 0x0808, Endian.little) // data descriptor + UTF-8
-        ..setUint16(8, 0, Endian.little) // stored
-        ..setUint16(10, dosTime, Endian.little)
-        ..setUint16(12, dosDate, Endian.little)
-        ..setUint16(26, name.length, Endian.little);
-      yield header.buffer.asUint8List();
-      yield name;
       final crc = Crc32();
       var size = 0;
+      Uint8List? data;
       if (entry.file != null) {
         await for (final chunk in entry.file!.openRead()) {
           crc.add(chunk);
           size += chunk.length;
-          yield chunk;
         }
       } else {
-        final data = entry.bytes ?? await entry.load!();
+        data = entry.bytes ?? await entry.load!();
         crc.add(data);
         size = data.length;
-        yield data;
+      }
+      if (size > _maxSize) {
+        throw const FileSystemException('The archive is larger than 4 GiB');
       }
       final checksum = crc.value;
-      final descriptor = ByteData(16)
-        ..setUint32(0, 0x08074b50, Endian.little)
-        ..setUint32(4, checksum, Endian.little)
-        ..setUint32(8, size, Endian.little)
-        ..setUint32(12, size, Endian.little);
-      yield descriptor.buffer.asUint8List();
+      final header = ByteData(30)
+        ..setUint32(0, 0x04034b50, Endian.little)
+        ..setUint16(4, 20, Endian.little)
+        ..setUint16(6, 0x0800, Endian.little) // UTF-8 names
+        ..setUint16(8, 0, Endian.little) // stored
+        ..setUint16(10, dosTime, Endian.little)
+        ..setUint16(12, dosDate, Endian.little)
+        ..setUint32(14, checksum, Endian.little)
+        ..setUint32(18, size, Endian.little)
+        ..setUint32(22, size, Endian.little)
+        ..setUint16(26, name.length, Endian.little);
+      yield header.buffer.asUint8List();
+      yield name;
+      if (data != null) {
+        yield data;
+      } else {
+        // The file is sent as read the first time; a file that changed size
+        // in between would corrupt the archive, so stop instead.
+        var sent = 0;
+        await for (final chunk in entry.file!.openRead(0, size)) {
+          sent += chunk.length;
+          yield chunk;
+        }
+        if (sent != size) {
+          throw FileSystemException(
+            'The file changed while it was sent',
+            entry.file!.path,
+          );
+        }
+      }
       final record = ByteData(46)
         ..setUint32(0, 0x02014b50, Endian.little)
         ..setUint16(4, 20, Endian.little)
         ..setUint16(6, 20, Endian.little)
-        ..setUint16(8, 0x0808, Endian.little)
+        ..setUint16(8, 0x0800, Endian.little)
         ..setUint16(10, 0, Endian.little)
         ..setUint16(12, dosTime, Endian.little)
         ..setUint16(14, dosDate, Endian.little)
@@ -111,7 +130,7 @@ class CbzStream {
       central
         ..add(record.buffer.asUint8List())
         ..add(name);
-      offset += 30 + name.length + size + 16;
+      offset += 30 + name.length + size;
       if (offset > _maxSize) {
         throw const FileSystemException('The archive is larger than 4 GiB');
       }

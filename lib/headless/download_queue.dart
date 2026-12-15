@@ -43,6 +43,17 @@ Map<String, dynamic> downloadFailure(String message) {
       'pauseSession': true,
     };
   }
+  // Remote library books offered only as PDF/EPUB/CBR (both the English and
+  // the translated messages name the readable formats).
+  if (text.contains('cbz/zip')) {
+    return {
+      'code': 'unsupported_format',
+      'message':
+          'The server offers this book only in formats Venera cannot read '
+          '(CBZ/ZIP/7Z needed).',
+      'retryable': false,
+    };
+  }
   if (status == '429') {
     return {
       'code': 'rate_limited',

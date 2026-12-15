@@ -32,6 +32,44 @@ class OpdsLink {
   bool get isAcquisition => rel.startsWith(opdsAcquisitionRel);
 
   bool get isPseStream => rel == opdsPseStreamRel;
+
+  /// Whether this download can be read as a comic: a ZIP/CBZ or 7Z/CB7
+  /// archive, judged by the MIME type and, for generic types, by the file
+  /// extension. PDF, EPUB, RAR/CBR and similar books are skipped so they are
+  /// not downloaded only to fail.
+  bool get isComicArchive => isReadableArchive(type, href);
+}
+
+const _archiveTypes = ['cbz', 'zip', '7z', 'cb7'];
+const _otherBookTypes = [
+  'pdf',
+  'epub',
+  'rar',
+  'cbr',
+  'mobi',
+  'kindle',
+  'azw',
+  'fb2',
+  'djvu',
+  'cbt',
+  'tar',
+  'text/',
+  'html',
+];
+
+/// See [OpdsLink.isComicArchive]. [contentType] may be empty.
+bool isReadableArchive(String contentType, String url) {
+  final type = contentType.toLowerCase();
+  // Other formats first: EPUB is `application/epub+zip`.
+  if (_otherBookTypes.any(type.contains)) return false;
+  if (_archiveTypes.any(type.contains)) return true;
+  final path = (Uri.tryParse(url)?.path ?? url).toLowerCase();
+  final dot = path.lastIndexOf('.');
+  final slash = path.lastIndexOf('/');
+  if (dot <= slash) return true; // No extension: try it.
+  final ext = path.substring(dot + 1);
+  if (_archiveTypes.contains(ext)) return true;
+  return !_otherBookTypes.any((t) => t == ext || ext.startsWith(t));
 }
 
 class OpdsEntry {

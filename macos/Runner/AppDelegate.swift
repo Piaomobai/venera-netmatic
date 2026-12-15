@@ -35,8 +35,8 @@ class AppDelegate: FlutterAppDelegate {
         switch call.method {
         case "getProxy":
             if let proxySettings = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as NSDictionary? {
-                // Most comic sources use HTTPS, so prefer its proxy. SOCKS is
-                // a last resort: it only works with mixed HTTP/SOCKS ports.
+                // Most comic sources use HTTPS, so prefer its proxy. A SOCKS
+                // proxy is marked as such so it is not used as an HTTP proxy.
                 if (proxySettings[kCFNetworkProxiesHTTPSEnable] as? Int ?? 0) != 0,
                    let httpsProxy = proxySettings[kCFNetworkProxiesHTTPSProxy] as? String,
                    let httpsPort = proxySettings[kCFNetworkProxiesHTTPSPort] as? Int {
@@ -49,7 +49,7 @@ class AppDelegate: FlutterAppDelegate {
                 } else if (proxySettings[kCFNetworkProxiesSOCKSEnable] as? Int ?? 0) != 0,
                           let socksProxy = proxySettings[kCFNetworkProxiesSOCKSProxy] as? String,
                           let socksPort = proxySettings[kCFNetworkProxiesSOCKSPort] as? Int {
-                    let proxyConfig = "\(socksProxy):\(socksPort)"
+                    let proxyConfig = "socks5h://\(socksProxy):\(socksPort)"
                     result(proxyConfig)
                 } else {
                     result("")
@@ -165,7 +165,7 @@ private final class HeadlessApplicationDelegate: FlutterAppDelegate {
       } else if (settings[kCFNetworkProxiesSOCKSEnable as String] as? Int ?? 0) != 0,
                 let host = settings[kCFNetworkProxiesSOCKSProxy as String] as? String,
                 let port = settings[kCFNetworkProxiesSOCKSPort as String] as? Int {
-        result("\(host):\(port)")
+        result("socks5h://\(host):\(port)")
       } else {
         result("")
       }

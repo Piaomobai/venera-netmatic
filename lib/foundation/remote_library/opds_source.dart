@@ -37,8 +37,11 @@ class OpdsBookRef {
 
   static OpdsBookRef? fromEntry(OpdsEntry entry) {
     final pse = entry.pseLink;
-    final acquisition = entry.acquisitionLinks.firstOrNull;
-    if (pse == null && acquisition == null) return null;
+    final links = entry.acquisitionLinks;
+    if (pse == null && links.isEmpty) return null;
+    // A book only offered as PDF/EPUB stays listed but has no download, so
+    // opening it explains the format instead of downloading it first.
+    final acquisition = links.where((l) => l.isComicArchive).firstOrNull;
     return OpdsBookRef(
       title: entry.title,
       pseTemplate: pse?.href,
@@ -129,14 +132,26 @@ class OpdsLibraryClient extends RemoteLibraryClient {
       while (!pages.containsKey(known)) {
         known--;
       }
+      // A `next` link back to a page already seen (some servers point the
+      // last page at itself or at the first page) ends the list instead of
+      // repeating it forever.
+      String? nextOf(OpdsFeed feed, int current) {
+        final next = feed.nextUrl;
+        if (next == null) return null;
+        for (var i = 1; i <= current; i++) {
+          if (pages[i] == next) return null;
+        }
+        return next;
+      }
+
       while (known < page) {
         final feed = await fetchFeed(pages[known]!);
-        final next = feed.nextUrl;
+        final next = nextOf(feed, known);
         if (next == null) return const Res([], subData: null);
         pages[++known] = next;
       }
       final feed = await fetchFeed(pages[page]!);
-      final next = feed.nextUrl;
+      final next = nextOf(feed, page);
       if (next != null) pages[page + 1] = next;
       return Res(comicsOf(feed), subData: next == null ? page : null);
     } catch (e) {
@@ -187,12 +202,15 @@ class OpdsLibraryClient extends RemoteLibraryClient {
       final authors = <String>{};
       final categories = <String>{};
       OpdsFeed? first;
+      final visited = <String>{};
       for (var i = 0; i < _maxFeedPages; i++) {
+        if (!visited.add(url)) break;
         final feed = await fetchFeed(url);
         first ??= feed;
         for (final entry in feed.entries) {
           final ref = OpdsBookRef.fromEntry(entry);
           if (ref != null) {
+            if (chapters.containsKey(ref.encode())) continue;
             var title = entry.title;
             while (chapters.containsValue(title)) {
               title = '$title ';
@@ -251,7 +269,10 @@ class OpdsLibraryClient extends RemoteLibraryClient {
       }
       final acquisition = book.acquisition;
       if (acquisition == null) {
-        return const Res.error('The server offers no readable format');
+        return Res.error(
+          'The server offers this book only in formats Venera cannot read (CBZ/ZIP/7Z needed)'
+              .tl,
+        );
       }
       return Res(await _archives.pageKeys(acquisition));
     } catch (e) {
@@ -347,11 +368,20 @@ class OpdsLibraryClient extends RemoteLibraryClient {
         'headers': http.headersFor(imageKey),
       },
     );
-    source.imageBytesLoader = (imageKey, comicId, epId) async {
+    source.imageBytesLoader = (imageKey, comicId, epId, {cancelToken}) async {
       if (RemoteArchiveCache.isArchiveKey(imageKey)) {
-        return _archives.readPage(imageKey);
+        // The archive download is shared by every page of the book, so a
+        // cancelled page only stops waiting for it.
+        final page = _archives.readPage(imageKey);
+        if (cancelToken == null) return page;
+        return await Future.any([
+          page,
+          cancelToken.whenCancel.then<Uint8List>((e) => throw e),
+        ]);
       }
-      return Uint8List.fromList(await http.getBytes(imageKey));
+      return Uint8List.fromList(
+        await http.getBytes(imageKey, cancelToken: cancelToken),
+      );
     };
     return source;
   }
@@ -397,7 +427,11 @@ class RemoteArchiveCache {
         if (await dir.exists()) await dir.delete(recursive: true);
         await dir.create(recursive: true);
         final archive = File('${dir.path}.download');
-        await http.downloadToFile(url, archive);
+        await http.downloadToFile(
+          url,
+          archive,
+          accept: (type) => isReadableArchive(type ?? '', url),
+        );
         try {
           await CBZ.extractArchive(archive, dir);
         } finally {

@@ -349,6 +349,7 @@ class RemoteLibraryHttp {
     Map<String, String>? headers,
     ResponseType responseType = ResponseType.plain,
     Duration timeout = const Duration(seconds: 30),
+    CancelToken? cancelToken,
   }) async {
     var current = resolve(url);
     for (var redirects = 0; redirects < 5; redirects++) {
@@ -367,6 +368,7 @@ class RemoteLibraryHttp {
         response = await dio.request<T>(
           current,
           data: data,
+          cancelToken: cancelToken,
           options: Options(
             method: method,
             headers: {
@@ -381,6 +383,7 @@ class RemoteLibraryHttp {
           ),
         );
       } on DioException catch (e) {
+        if (e.type == DioExceptionType.cancel) rethrow;
         throw RemoteLibraryException(
           'Cannot reach ${Uri.parse(current).host}: '
           '${redactUrls('${e.message ?? e.error}')}',
@@ -438,11 +441,13 @@ class RemoteLibraryHttp {
   Future<List<int>> getBytes(
     String url, {
     Duration timeout = const Duration(minutes: 10),
+    CancelToken? cancelToken,
   }) async {
     final response = await request<List<int>>(
       url,
       responseType: ResponseType.bytes,
       timeout: timeout,
+      cancelToken: cancelToken,
     );
     return response.data ?? const [];
   }
@@ -453,6 +458,7 @@ class RemoteLibraryHttp {
     String url,
     File file, {
     Duration timeout = const Duration(minutes: 10),
+    bool Function(String? contentType)? accept,
   }) async {
     final response = await request<ResponseBody>(
       url,
@@ -462,6 +468,15 @@ class RemoteLibraryHttp {
     final body = response.data;
     if (body == null) {
       throw const RemoteLibraryException('Empty response from the server');
+    }
+    final type = response.headers.value(Headers.contentTypeHeader);
+    if (accept != null && !accept(type)) {
+      // Stop before the body is read: the format cannot be opened anyway.
+      body.stream.listen(null).cancel().ignore();
+      throw RemoteLibraryException(
+        'Unsupported book format (${type ?? 'unknown'}). '
+        'Venera reads CBZ/ZIP and CB7/7Z archives.',
+      );
     }
     final sink = file.openWrite();
     try {
@@ -573,6 +588,18 @@ class RemoteLibraryManager with ChangeNotifier {
     final updated = connections;
     final index = updated.indexWhere((c) => c.id == stored.id);
     final previousKey = index < 0 ? null : updated[index].sourceKey;
+    // Explore pages are stored and looked up by title, so the name must not
+    // be the title of another source's page either (a comic source script
+    // or a remote library added on another device and restored).
+    final taken = ComicSourceManager().all().where(
+      (s) =>
+          s.key != stored.sourceKey &&
+          s.key != previousKey &&
+          s.explorePages.any((p) => p.title == stored.name),
+    );
+    if (taken.isNotEmpty) {
+      throw const RemoteLibraryException('Name is already in use');
+    }
     if (index < 0) {
       updated.add(stored);
     } else {

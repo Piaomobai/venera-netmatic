@@ -251,7 +251,7 @@ class JsEngine with _JSEngineApi, JsUiApi, Init {
             validateStatus: (status) => true,
           ),
         );
-        var proxy = await getProxy();
+        var proxy = await getHttpProxy();
         dio.httpClientAdapter = IOHttpClientAdapter(
           createHttpClient: () {
             return HttpClient()

@@ -123,8 +123,39 @@ void main() {
         '页面.png',
       ]);
       expect(archive.files[1].content, List.filled(1000, 7));
+      // Streaming readers (Java ZipInputStream) need the CRC and sizes in
+      // each local header; stored entries must not use a data descriptor.
+      final view = ByteData.sublistView(bytes);
+      var offset = 0;
+      for (final expected in [12, 1000, 1000]) {
+        expect(view.getUint32(offset, Endian.little), 0x04034b50);
+        expect(view.getUint16(offset + 6, Endian.little) & 0x08, 0);
+        expect(view.getUint32(offset + 14, Endian.little), isNot(0));
+        expect(view.getUint32(offset + 18, Endian.little), expected);
+        expect(view.getUint32(offset + 22, Endian.little), expected);
+        offset += 30 + view.getUint16(offset + 26, Endian.little) + expected;
+      }
+      expect(view.getUint32(offset, Endian.little), 0x02014b50);
     },
   );
+
+  test('only CBZ/ZIP/7Z downloads are treated as readable', () {
+    expect(isReadableArchive('application/vnd.comicbook+zip', 'x'), isTrue);
+    expect(isReadableArchive('application/x-cbz', 'x'), isTrue);
+    expect(isReadableArchive('application/x-7z-compressed', 'x'), isTrue);
+    expect(isReadableArchive('application/pdf', 'x.cbz'), isFalse);
+    expect(isReadableArchive('application/epub+zip', 'x.zip'), isFalse);
+    expect(isReadableArchive('application/vnd.comicbook-rar', 'x'), isFalse);
+    expect(
+      isReadableArchive('application/octet-stream', '/b/1/file.pdf'),
+      isFalse,
+    );
+    expect(
+      isReadableArchive('application/octet-stream', '/b/1/file.cbz'),
+      isTrue,
+    );
+    expect(isReadableArchive('', '/b/1/download'), isTrue);
+  });
 
   test('Crc32 matches the zip reference value', () {
     final crc = Crc32()..add(utf8.encode('123456789'));
@@ -315,22 +346,72 @@ void main() {
       expect(chapterFeed.entries.first.pseLink!.pseCount, 1);
     });
 
-    test('blocks a client after repeated wrong passwords', () async {
-      Future<int> attempt(String password) async {
+    Future<int> attempt(String password, {String? forwardedFor}) async {
+      final client = HttpClient();
+      final request = await client.getUrl(
+        Uri.parse('http://127.0.0.1:$port/opds'),
+      );
+      request.headers.set(
+        HttpHeaders.authorizationHeader,
+        'Basic ${base64Encode(utf8.encode('reader:$password'))}',
+      );
+      if (forwardedFor != null) {
+        request.headers.set('X-Forwarded-For', forwardedFor);
+      }
+      final response = await request.close();
+      await response.drain<void>();
+      client.close();
+      return response.statusCode;
+    }
+
+    test('blocks only the forwarded client behind a proxy', () async {
+      for (var i = 0; i < 10; i++) {
+        expect(await attempt('wrong', forwardedFor: '203.0.113.9'), 401);
+      }
+      expect(await attempt('secret', forwardedFor: '203.0.113.9'), 429);
+      // Another reader behind the same proxy is not affected; a forged
+      // first entry does not change who the proxy says the client is.
+      expect(
+        await attempt('secret', forwardedFor: '203.0.113.9, 198.51.100.7'),
+        200,
+      );
+      // Changing the forwarded address on every guess is bounded by the
+      // connecting address's shared budget (50 failures).
+      for (var i = 0; i < 40; i++) {
+        expect(await attempt('wrong', forwardedFor: '192.0.2.$i'), 401);
+      }
+      expect(await attempt('secret', forwardedFor: '198.51.100.7'), 429);
+      await OpdsServer.instance.start(OpdsServer.instance.config!);
+      port = OpdsServer.instance.port!;
+      expect(await attempt('secret'), 200);
+    });
+
+    test('forwardedClient reads the nearest proxy entry', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final seen = <String?>[];
+      server.listen((request) async {
+        seen.add(OpdsServer.forwardedClient(request.headers));
+        await request.response.close();
+      });
+      Future<void> send(Map<String, String> headers) async {
         final client = HttpClient();
         final request = await client.getUrl(
-          Uri.parse('http://127.0.0.1:$port/opds'),
+          Uri.parse('http://127.0.0.1:${server.port}/'),
         );
-        request.headers.set(
-          HttpHeaders.authorizationHeader,
-          'Basic ${base64Encode(utf8.encode('reader:$password'))}',
-        );
-        final response = await request.close();
-        await response.drain<void>();
+        headers.forEach(request.headers.set);
+        await (await request.close()).drain<void>();
         client.close();
-        return response.statusCode;
       }
 
+      await send({});
+      await send({'X-Forwarded-For': 'evil, 10.0.0.5'});
+      await send({'X-Real-IP': '10.0.0.6'});
+      await send({'Forwarded': 'for=1.1.1.1, for="[2001:db8::1]";proto=https'});
+      expect(seen, [null, '10.0.0.5', '10.0.0.6', '[2001:db8::1]']);
+    });
+
+    test('blocks a client after repeated wrong passwords', () async {
       for (var i = 0; i < 10; i++) {
         expect(await attempt('wrong'), 401);
       }

@@ -332,7 +332,7 @@ class DesktopWebview {
       useWindowPositionAndSize: true,
       userDataFolderWindows: "${App.dataPath}\\webview",
       title: "webview",
-      proxy: await getProxy(),
+      proxy: await getHttpProxy(),
     ));
     _webview!.setOnNavigation((s) {
       if (s.length >= 2 &&

@@ -475,7 +475,9 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
 
     await LocalManager().saveCurrentDownloadingTasks();
 
-    if (_cover == null) {
+    // Some books (OPDS entries without an image) have no cover: the first
+    // page is used instead once the page list is known.
+    if (_cover == null && comic!.cover.isNotEmpty) {
       _message = "Downloading cover...";
       notifyListeners();
       var res = await _runWithRetry(() async {
@@ -584,6 +586,47 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     }
 
     if (!_isRunning) return;
+    if (_cover == null) {
+      final first = _images!.entries
+          .where((e) => e.value.isNotEmpty)
+          .firstOrNull;
+      if (first == null) {
+        _setError("Error: No images found in this comic");
+        return;
+      }
+      _message = "Downloading cover...";
+      notifyListeners();
+      var res = await _runWithRetry(() async {
+        Uint8List? data;
+        await for (var progress in ImageDownloader.loadComicImageUnwrapped(
+          first.value.first,
+          source.key,
+          comicId,
+          first.key,
+          cancelToken: _coverCancellation,
+        )) {
+          if (progress.imageBytes != null) {
+            data = progress.imageBytes;
+          }
+        }
+        if (data == null) {
+          throw "Failed to download cover";
+        }
+        var fileType = detectFileType(data);
+        var file = File(FilePath.join(path!, "cover${fileType.ext}"));
+        file.writeAsBytesSync(data);
+        return "file://${file.path}";
+      }, readsOnly: false);
+      if (!_isRunning) return;
+      if (res.error) {
+        Log.error("Download", res.errorMessage!);
+        _setError("Error: ${res.errorMessage}");
+        return;
+      }
+      _cover = res.data;
+      notifyListeners();
+      await LocalManager().saveCurrentDownloadingTasks();
+    }
     final elapsed = Stopwatch()..start();
     while (_chapter < _images!.length) {
       var images = _images![_images!.keys.elementAt(_chapter)]!;

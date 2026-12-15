@@ -227,7 +227,18 @@ abstract class ImageDownloader {
         ? null
         : ComicSource.find(sourceKey)?.imageBytesLoader;
     if (bytesLoader != null) {
-      final data = await bytesLoader(imageKey, cid, eid);
+      final data = await bytesLoader(
+        imageKey,
+        cid,
+        eid,
+        cancelToken: cancelToken,
+      );
+      if (cancelToken?.isCancelled ?? false) {
+        throw DioException.requestCancelled(
+          requestOptions: RequestOptions(path: imageKey),
+          reason: cancelToken!.cancelError?.message,
+        );
+      }
       await CacheManager().writeCache(cacheKey, data);
       yield ImageDownloadProgress(
         currentBytes: data.length,

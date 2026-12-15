@@ -142,6 +142,7 @@ class OpdsServer with ChangeNotifier {
     _server = null;
     _config = null;
     _failures.clear();
+    _peerFailures.clear();
     if (server != null) {
       await server.close(force: true);
       await NasOpdsLibrary.closeAll();
@@ -198,37 +199,53 @@ class OpdsServer with ChangeNotifier {
   OpdsLibrary? _library(String key) =>
       _libraries().where((l) => l.key == key).firstOrNull;
 
-  /// Failed logins per client address: (count, first failure, blocked until).
-  final _failures = <String, (int, DateTime, DateTime?)>{};
-  static const _maxFailures = 10;
-  static const _failureWindow = Duration(minutes: 10);
-  static const _blockTime = Duration(minutes: 5);
+  /// Failed logins per client: 10 within 10 minutes block that client for 5
+  /// minutes. Behind a reverse proxy every reader shares the proxy's
+  /// address, so the client is the address the proxy reports
+  /// ([forwardedClient]). Those headers can be forged, so every connecting
+  /// address also has a larger shared budget ([_peerFailures]): 50 failures
+  /// within 10 minutes block it as a whole, which bounds guessing even when
+  /// an attacker changes the forwarded address on every request.
+  final _failures = _LoginFailures(maxFailures: 10);
+  final _peerFailures = _LoginFailures(maxFailures: 50);
 
-  Duration? _blockedFor(String client) {
-    final entry = _failures[client];
-    final until = entry?.$3;
-    if (until == null) return null;
-    final left = until.difference(DateTime.now());
-    if (left.isNegative) {
-      _failures.remove(client);
-      return null;
+  /// The client a reverse proxy forwarded the request for: the last entry of
+  /// `X-Forwarded-For` (the one the nearest proxy added), otherwise
+  /// `X-Real-IP` or the last `for=` of `Forwarded`. Null without such
+  /// headers.
+  @visibleForTesting
+  static String? forwardedClient(HttpHeaders headers) {
+    String? clean(String? value) {
+      if (value == null) return null;
+      var v = value.trim();
+      if (v.startsWith('"') && v.endsWith('"') && v.length >= 2) {
+        v = v.substring(1, v.length - 1);
+      }
+      if (v.isEmpty || v.toLowerCase() == 'unknown' || v.length > 100) {
+        return null;
+      }
+      return v.toLowerCase();
     }
-    return left;
-  }
 
-  void _recordFailure(String client) {
-    final now = DateTime.now();
-    var entry = _failures[client];
-    if (entry == null || now.difference(entry.$2) > _failureWindow) {
-      entry = (0, now, null);
+    final xff = headers['x-forwarded-for'];
+    if (xff != null && xff.isNotEmpty) {
+      final parts = xff.last.split(',');
+      final last = clean(parts.last);
+      if (last != null) return last;
     }
-    final count = entry.$1 + 1;
-    _failures[client] = (
-      count,
-      entry.$2,
-      count >= _maxFailures ? now.add(_blockTime) : null,
-    );
-    if (_failures.length > 1000) _failures.remove(_failures.keys.first);
+    final real = clean(headers.value('x-real-ip'));
+    if (real != null) return real;
+    final forwarded = headers['forwarded'];
+    if (forwarded != null && forwarded.isNotEmpty) {
+      final hops = forwarded.last.split(',');
+      for (final pair in hops.last.split(';')) {
+        final i = pair.indexOf('=');
+        if (i > 0 && pair.substring(0, i).trim().toLowerCase() == 'for') {
+          return clean(pair.substring(i + 1));
+        }
+      }
+    }
+    return null;
   }
 
   bool _authorized(HttpRequest request) {
@@ -266,8 +283,11 @@ class OpdsServer with ChangeNotifier {
       if (request.method != 'GET' && request.method != 'HEAD') {
         return await _error(response, HttpStatus.methodNotAllowed, 'Read only');
       }
-      final client = request.connectionInfo?.remoteAddress.address ?? '';
-      final blockedFor = _blockedFor(client);
+      final peer = request.connectionInfo?.remoteAddress.address ?? '';
+      final forwarded = forwardedClient(request.headers);
+      final client = forwarded == null ? peer : '$peer>$forwarded';
+      final blockedFor =
+          _failures.blockedFor(client) ?? _peerFailures.blockedFor(peer);
       if (blockedFor != null) {
         response.headers.set(
           HttpHeaders.retryAfterHeader,
@@ -283,7 +303,8 @@ class OpdsServer with ChangeNotifier {
         // A request without credentials is how readers discover that a
         // catalog needs a login; only wrong credentials count as failures.
         if (request.headers.value(HttpHeaders.authorizationHeader) != null) {
-          _recordFailure(client);
+          _failures.record(client);
+          _peerFailures.record(peer);
         }
         response.headers.set(
           HttpHeaders.wwwAuthenticateHeader,
@@ -291,7 +312,9 @@ class OpdsServer with ChangeNotifier {
         );
         return await _error(response, HttpStatus.unauthorized, 'Unauthorized');
       }
-      _failures.remove(client);
+      // Only this client's count is reset: other readers behind the same
+      // proxy logging in must not refill the budget of someone guessing.
+      _failures.clear(client);
       final segments = request.uri.pathSegments
           .where((s) => s.isNotEmpty)
           .toList();
@@ -793,4 +816,50 @@ extension on String {
 Future<void> initOpdsServer() async {
   if (App.isHeadless) return;
   await OpdsServer.instance.applySettings();
+}
+
+class _LoginFailures {
+  _LoginFailures({required this.maxFailures});
+
+  final int maxFailures;
+  static const _window = Duration(minutes: 10);
+  static const _blockTime = Duration(minutes: 5);
+
+  /// (count, first failure, blocked until) per key.
+  final _entries = <String, (int, DateTime, DateTime?)>{};
+
+  Duration? blockedFor(String key) {
+    final until = _entries[key]?.$3;
+    if (until == null) return null;
+    final left = until.difference(DateTime.now());
+    if (left.isNegative) {
+      _entries.remove(key);
+      return null;
+    }
+    return left;
+  }
+
+  void record(String key) {
+    final now = DateTime.now();
+    var entry = _entries[key];
+    if (entry == null || now.difference(entry.$2) > _window) {
+      entry = (0, now, null);
+    }
+    final count = entry.$1 + 1;
+    _entries.remove(key);
+    _entries[key] = (
+      count,
+      entry.$2,
+      count >= maxFailures ? now.add(_blockTime) : null,
+    );
+    if (_entries.length > 1000) _entries.remove(_entries.keys.first);
+  }
+
+  void clear([String? key]) {
+    if (key == null) {
+      _entries.clear();
+    } else {
+      _entries.remove(key);
+    }
+  }
 }

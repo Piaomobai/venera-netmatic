@@ -192,8 +192,8 @@ def main():
             assert values, 'No CLI result'
             return values
 
-        def run(path, *args, code=0):
-            result = subprocess.run(argv(path, *args), capture_output=True, text=True, timeout=45)
+        def run(path, *args, code=0, timeout=45):
+            result = subprocess.run(argv(path, *args), capture_output=True, text=True, timeout=timeout)
             values = decode(result.stdout)
             assert result.returncode == code, (args, result.returncode, values[-1], result.stderr[-1500:])
             return values[-1]
@@ -265,7 +265,8 @@ def main():
                 'startedAt': '2026-01-01T00:00:00Z', 'heartbeatAt': '2026-01-01T00:00:00Z'}).encode()
             info = run(first, 'nas', 'lock', 'nas')['data']
             assert info['stale'] and info['holder']['device'] == 'gone', info
-            run(first, 'nas', 'upload', 'nas')
+            # Takeover first re-reads the holder after one heartbeat (75 s).
+            run(first, 'nas', 'upload', 'nas', timeout=150)
             assert lock not in Dav.dirs and lock + '.json' not in Dav.files
             passed.append('NAS lock status, confirmed unlock and stale lock takeover')
             page = next(path for path in Dav.files if '/library/' in path and path.endswith('/0.png'))

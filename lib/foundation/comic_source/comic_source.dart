@@ -5,6 +5,7 @@ import 'dart:collection';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_qjs/flutter_qjs.dart';
 import 'package:venera_netmatic/foundation/app.dart';
@@ -464,8 +465,16 @@ class ComicSource {
   ComicImageBytesLoader? imageBytesLoader;
 }
 
+/// Loads image bytes directly (built-in sources such as remote libraries).
+/// [cancelToken] is cancelled when the download or reader no longer needs
+/// the image.
 typedef ComicImageBytesLoader =
-    Future<Uint8List> Function(String imageKey, String comicId, String epId);
+    Future<Uint8List> Function(
+      String imageKey,
+      String comicId,
+      String epId, {
+      CancelToken? cancelToken,
+    });
 
 class AccountConfig {
   final LoginFunction? login;
