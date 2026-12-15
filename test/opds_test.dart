@@ -157,6 +157,15 @@ void main() {
     expect(isReadableArchive('', '/b/1/download'), isTrue);
   });
 
+  test('feed author falls back to author tags for downloaded comics', () {
+    expect(
+      opdsAuthorOf('', ['Author:鍋山たぬき', 'Tags:日常', 'artist: B ']),
+      '鍋山たぬき, B',
+    );
+    expect(opdsAuthorOf('uploader', ['作者:A']), 'A');
+    expect(opdsAuthorOf(' Sub ', ['Tags:x', ':y']), 'Sub');
+  });
+
   test('Crc32 matches the zip reference value', () {
     final crc = Crc32()..add(utf8.encode('123456789'));
     expect(crc.value, 0xCBF43926);

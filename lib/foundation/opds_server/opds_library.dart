@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import 'package:venera_netmatic/foundation/comic_type.dart';
 import 'package:venera_netmatic/foundation/local.dart';
 import 'package:venera_netmatic/foundation/nas/nas_connection.dart';
@@ -105,6 +107,35 @@ String imageMimeType(String name) {
 String encodeOpdsId(String value) =>
     base64Url.encode(utf8.encode(value)).replaceAll('=', '');
 
+/// The author shown in feeds and written to ComicInfo.xml `<Writer>`.
+///
+/// Comics downloaded from comic sources usually keep the author only as an
+/// `Author:` tag (the subtitle is often an uploader or empty), so fall back
+/// to the author tags. Komga and Kavita read `<Writer>`, not tags.
+@visibleForTesting
+String opdsAuthorOf(String subtitle, List<String> tags) {
+  const namespaces = {
+    'author',
+    'authors',
+    'artist',
+    'artists',
+    '作者',
+    '画师',
+    '畫師',
+  };
+  final authors = <String>[];
+  for (final tag in tags) {
+    final i = tag.indexOf(':');
+    if (i <= 0) continue;
+    final namespace = tag.substring(0, i).trim().toLowerCase();
+    if (!namespaces.contains(namespace)) continue;
+    final name = tag.substring(i + 1).trim();
+    if (name.isNotEmpty && !authors.contains(name)) authors.add(name);
+  }
+  if (authors.isNotEmpty) return authors.join(', ');
+  return subtitle.trim();
+}
+
 String? decodeOpdsId(String value) {
   try {
     return utf8.decode(base64Url.decode(base64Url.normalize(value)));
@@ -156,7 +187,7 @@ class LocalOpdsLibrary implements OpdsLibrary {
     return OpdsComic(
       id: encodeOpdsId('${comic.comicType.value}:${comic.id}'),
       title: comic.title,
-      author: comic.subtitle,
+      author: opdsAuthorOf(comic.subtitle, comic.tags),
       tags: comic.tags,
       updated: comic.createdAt,
       chapters: chapters,
@@ -296,7 +327,7 @@ class NasOpdsLibrary implements OpdsLibrary {
     return OpdsComic(
       id: encodeOpdsId('${comic.sourceKey}\n${comic.id}'),
       title: comic.title,
-      author: comic.subtitle,
+      author: opdsAuthorOf(comic.subtitle, comic.tags),
       tags: comic.tags,
       updated: comic.createdAt,
       chapters: chapters,

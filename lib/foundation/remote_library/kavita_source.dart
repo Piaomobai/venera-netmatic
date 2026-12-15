@@ -201,9 +201,17 @@ class KavitaLibraryClient extends RemoteLibraryClient {
       final chapters = sorted(volume['chapters'], 'sortOrder');
       final name = '${volume['name'] ?? ''}'.trim();
       if (chapters.length == 1) {
+        // A volume with one file: show the volume, plus the book's own title
+        // from ComicInfo.xml when it has one (e.g. "Volume 1 · Chapter title").
+        final only = chapters.first;
+        final titleName = '${only['titleName'] ?? ''}'.trim();
         add(
-          chapters.first,
-          name.isNotEmpty ? name : chapterTitle(chapters.first),
+          only,
+          name.isEmpty
+              ? chapterTitle(only)
+              : titleName.isEmpty || titleName == name
+              ? name
+              : '$name · $titleName',
         );
       } else {
         for (final chapter in chapters) {

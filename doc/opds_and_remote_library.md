@@ -12,7 +12,7 @@ Venera 与常见的漫画阅读器、书库服务器互通，分两个方向：
 ## 已下载内容的兼容性
 
 - **不需要转换**：OPDS 服务直接读取现有的下载目录结构（每话一个文件夹、每页一个图片文件），任何旧版本下载的漫画、导入的本地漫画、从 NAS 同步回来的漫画都能直接提供给阅读器。
-- **CBZ 即时打包**：阅读器选择下载时，服务端在传输过程中把该话的图片打包成 CBZ（ZIP 存储模式，不重新压缩、不占额外磁盘），并附带 `ComicInfo.xml`（标题、系列、话数、作者、标签、页数），Komga/Kavita/Panels/Chunky 都能识别。每个文件的本地头都写明 CRC 和大小（不使用数据描述符），所以只按顺序读取 ZIP 的阅读器（例如基于 Java `ZipInputStream` 的 Android 应用）也能打开。为此服务端会先读一遍图片计算 CRC 再发送，大章节开始下载前会稍有停顿。原文件保持不变。
+- **CBZ 即时打包**：阅读器选择下载时，服务端在传输过程中把该话的图片打包成 CBZ（ZIP 存储模式，不重新压缩、不占额外磁盘），并附带 `ComicInfo.xml`（标题、系列、话数、作者、标签、页数；漫画没有副标题作者时，取 `作者:`/`Author:`/`Artist:` 等标签作为作者），Komga/Kavita/Panels/Chunky 都能识别。每个文件的本地头都写明 CRC 和大小（不使用数据描述符），所以只按顺序读取 ZIP 的阅读器（例如基于 Java `ZipInputStream` 的 Android 应用）也能打开。为此服务端会先读一遍图片计算 CRC 再发送，大章节开始下载前会稍有停顿。原文件保持不变。
 - **逐页串流**：支持 OPDS-PSE（Page Streaming Extension），KOReader、Chunky 等可以不下载整话，按页读取。
 - **远程书库下载的漫画就是普通本地漫画**：从 Komga/Kavita/OPDS 下载的漫画保存为常规本地书库格式，可离线阅读、上传到 NAS、再通过 OPDS 服务提供给其他阅读器。
 - 删除远程书库只会删除连接和对应漫画源，**已下载的漫画会保留**。重新添加同一个服务器（地址和账号相同）时，漫画源 key 保持不变，历史记录、收藏和已下载漫画会自动重新关联。
@@ -134,6 +134,10 @@ GUI：**设置 → 网络 → 远程书库**，或 **漫画源** 页面的“远
 | OPDS（有 PSE） | 按 PSE 链接逐页读取 |
 | OPDS（无 PSE） | 下载该书的 CBZ/ZIP/7Z 到缓存，解压后读取；缓存只保留最近 4 本。EPUB、PDF、CBR 不支持：只提供这些格式的书不会下载，打开时直接提示；下载链接类型不明确时按服务器返回的 `Content-Type` 判断，不支持就在下载正文前停止 |
 
+已在本机实测的版本：**Komga 1.30.3**、**Kavita 0.9.1.4**（连接测试、书库分类、中文搜索、详情、阅读、下载；GUI 与 Headless）。
+
+Kavita 的章节名：一个卷只有一个文件时显示为“卷名 · 书名”（如 `Volume 1 · 第一话`，书名来自 `ComicInfo.xml` 的 `<Title>`），一个卷有多个章节时显示为“卷名 · 章节名”。
+
 Komga 使用 1.19 起的 `POST /api/v1/series/list`、`/api/v1/books/list` 接口，旧版本自动回退到已弃用的 GET 接口。Kavita 先用 Auth Key 换取 JWT（`/api/Plugin/authenticate`，兼容 0.7/0.8），同时发送 `x-api-key`（0.9+）。
 
 ### 注意事项
@@ -197,6 +201,8 @@ docker compose start worker
 - **阅读器提示 401**：检查用户名、密码；GUI 中修改后需点“应用”。
 - **阅读器看不到 NAS 书库**：确认已执行过 NAS 同步（生成了 `_venera/library-index.json`），并开启“包含 NAS 书库”。
 - **远程书库测试失败 “The server did not return JSON”**：地址填成了网页路径或 OPDS 路径。Komga/Kavita 类型只填服务器根地址。
+- **远程书库测试失败“服务器拒绝了凭据（HTTP 401）”**：Komga 检查用户名/密码或 API 密钥；Kavita 填的是 Auth Key（用户设置 → Auth Keys），不是登录密码。
+- **Kavita 里看不到作者、标签，系列名是文件夹名**：Kavita 书库默认可能未开启“启用元数据（ComicInfo）”，在 Kavita 的书库设置中开启后重新扫描。Venera OPDS 服务导出的 CBZ 会在 `ComicInfo.xml` 写入作者（`<Writer>`）、系列、话数和标签。
 - **Kavita 封面或图片 401**：确认 Auth Key 未过期（`/api/Plugin/authkey-expires`）。
 - **OPDS 远程书库打开某本书提示“服务器只提供 Venera 无法阅读的格式”**：该书只有 EPUB/PDF/CBR，Venera 不支持这些格式；请改用 Komga/Kavita 类型连接，由服务器提取页面。Headless 下载这类书返回 `unsupported_format`（不可重试）。
 - **经反向代理访问 OPDS 服务时，一个人输错密码导致所有人都被暂停**：代理没有转发客户端地址。请在代理中设置 `X-Forwarded-For`（或 `X-Real-IP`），见上文“同一客户端 10 次错误”的说明。
