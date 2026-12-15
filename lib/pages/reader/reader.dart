@@ -785,6 +785,9 @@ mixin class _ReaderWindow {
   }
 
   bool onWindowClose() {
+    // Quitting the app quits even from the reader; the page read so far is
+    // already in the history, which is flushed before exit.
+    if (windowFrameQuitting) return true;
     if (Navigator.of(App.rootContext).canPop()) {
       Navigator.of(App.rootContext).pop();
       return false;

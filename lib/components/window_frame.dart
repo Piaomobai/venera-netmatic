@@ -58,6 +58,12 @@ class WindowFrame extends StatefulWidget {
 
 typedef WindowCloseListener = bool Function();
 
+/// True while close listeners run for a request to quit the whole app
+/// (macOS Cmd+Q, Quit in the app or Dock menu, logout). Listeners that only
+/// navigate back, like the reader's, must let a quit through; listeners that
+/// protect unfinished work still may refuse it.
+bool windowFrameQuitting = false;
+
 class _WindowFrameState extends State<WindowFrame> with WindowListener {
   bool isWindowFrameHidden = false;
   bool useDarkTheme = false;
@@ -87,7 +93,14 @@ class _WindowFrameState extends State<WindowFrame> with WindowListener {
   void onWindowClose() => _onClose();
 
   Future<AppExitResponse> _onExitRequested() async {
-    if (!_allowClose()) return AppExitResponse.cancel;
+    windowFrameQuitting = true;
+    final bool allowed;
+    try {
+      allowed = _allowClose();
+    } finally {
+      windowFrameQuitting = false;
+    }
+    if (!allowed) return AppExitResponse.cancel;
     await _flushBeforeExit();
     return AppExitResponse.exit;
   }
