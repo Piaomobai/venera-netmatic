@@ -142,9 +142,13 @@ class ComicTile extends StatelessWidget {
   Widget build(BuildContext context) {
     var type = appdata.settings['comicDisplayMode'];
 
-    Widget child = type == 'detailed'
-        ? _buildDetailedMode(context)
-        : _buildBriefMode(context);
+    final child = PicacgRanking.card(
+      context,
+      comic,
+      (description) => type == 'detailed'
+          ? _buildDetailedMode(context, description ?? '')
+          : _buildBriefMode(context, description),
+    );
 
     var isFavorite = appdata.settings['showFavoriteStatusOnTile']
         ? LocalFavoritesManager().isExist(
@@ -222,7 +226,7 @@ class ComicTile extends StatelessWidget {
     );
   }
 
-  Widget _buildDetailedMode(BuildContext context) {
+  Widget _buildDetailedMode(BuildContext context, String description) {
     return LayoutBuilder(
       builder: (context, constrains) {
         final height = constrains.maxHeight - 16;
@@ -266,7 +270,7 @@ class ComicTile extends StatelessWidget {
                         ? comic.title.replaceAll("\n", "")
                         : "[${comic.maxPage}P]${comic.title.replaceAll("\n", "")}",
                     subtitle: comic.subtitle ?? '',
-                    description: comic.description,
+                    description: description,
                     badge: badge ?? comic.language,
                     badgeColor: badge == null ? null : badgeColor,
                     tags: comic.tags,
@@ -288,7 +292,7 @@ class ComicTile extends StatelessWidget {
     );
   }
 
-  Widget _buildBriefMode(BuildContext context) {
+  Widget _buildBriefMode(BuildContext context, String? description) {
     return LayoutBuilder(
       builder: (context, constraints) {
         Widget image = Container(
@@ -325,11 +329,12 @@ class ComicTile extends StatelessWidget {
                     Align(
                       alignment: Alignment.bottomRight,
                       child: (() {
+                        if (description == null) return const SizedBox();
                         final subtitle = comic.subtitle
                             ?.replaceAll('\n', '')
                             .trim();
-                        final text = comic.description.isNotEmpty
-                            ? comic.description.split('|').join('\n')
+                        final text = description.isNotEmpty
+                            ? description.split('|').join('\n')
                             : (subtitle?.isNotEmpty == true ? subtitle : null);
                         final fortSize = constraints.maxWidth < 80
                             ? 8.0
