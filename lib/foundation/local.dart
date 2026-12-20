@@ -547,6 +547,61 @@ class LocalManager with ChangeNotifier {
     return res.first[0] as int;
   }
 
+  // Older imports can use absolute paths for books inside the library.
+  String _directoryKey(String dir) {
+    final full = FilePath.isAbsolute(dir) ? dir : p.join(path, dir);
+    final normalized = p.normalize(full);
+    return Platform.isWindows || Platform.isMacOS || Platform.isIOS
+        ? normalized.toLowerCase()
+        : normalized;
+  }
+
+  /// Snapshot for one recovery scan. A registered book owns its whole subtree.
+  bool Function(String) registeredDirectoryLookup() {
+    final roots = {
+      for (final row in _db.select('SELECT directory FROM comics'))
+        _directoryKey(row['directory'] as String),
+    };
+    return (dir) => roots.contains(_directoryKey(dir));
+  }
+
+  /// Older scans could register both a book and its chapters as books.
+  /// Never recursively delete a directory shared with a remaining record.
+  /// Check path components, so "Book" and "Book 2" stay independent.
+  List<Directory> _unsharedDirectories(
+    List<Directory> candidates, {
+    LocalComic? excluding,
+  }) {
+    if (candidates.isEmpty) return [];
+    final roots = <String>{};
+    final parents = <String>{};
+    for (final row in _db.select(
+      'SELECT id, comic_type, directory FROM comics',
+    )) {
+      if (excluding != null &&
+          row['id'] == excluding.id &&
+          row['comic_type'] == excluding.comicType.value) {
+        continue;
+      }
+      final root = _directoryKey(row['directory'] as String);
+      roots.add(root);
+      var parent = p.dirname(root);
+      while (parents.add(parent)) {
+        parent = p.dirname(parent);
+      }
+    }
+    return candidates.where((directory) {
+      var dir = _directoryKey(directory.path);
+      if (parents.contains(dir)) return false;
+      while (!roots.contains(dir)) {
+        final parent = p.dirname(dir);
+        if (parent == dir) return true;
+        dir = parent;
+      }
+      return false;
+    }).toList();
+  }
+
   LocalComic? findByName(String name) {
     final res = _db.select(
       '''
@@ -881,8 +936,10 @@ class LocalManager with ChangeNotifier {
     if (removeFileOnDisk) {
       // baseDir, not `join(path, c.directory)`: a directory that is already
       // absolute must not be re-joined to the library root.
-      var dir = Directory(c.baseDir);
-      dir.deleteIgnoreError(recursive: true);
+      final dir = Directory(c.baseDir);
+      if (_unsharedDirectories([dir], excluding: c).isNotEmpty) {
+        dir.deleteIgnoreError(recursive: true);
+      }
     }
     // Deleting a local comic means that it's no longer available, thus both favorite and history should be deleted.
     if (c.comicType == ComicType.local) {
@@ -925,9 +982,7 @@ class LocalManager with ChangeNotifier {
         shouldRemovedDirs.add(dir);
       }
     }
-    if (shouldRemovedDirs.isNotEmpty) {
-      _deleteDirectories(shouldRemovedDirs);
-    }
+    _deleteDirectories(_unsharedDirectories(shouldRemovedDirs, excluding: c));
     notifyListeners();
   }
 
@@ -972,12 +1027,13 @@ class LocalManager with ChangeNotifier {
     notifyListeners();
 
     if (removeFileOnDisk) {
-      _deleteDirectories(shouldRemovedDirs);
+      _deleteDirectories(_unsharedDirectories(shouldRemovedDirs));
     }
   }
 
   /// Deletes the directories in a separate isolate to avoid blocking the UI thread.
   static void _deleteDirectories(List<Directory> directories) {
+    if (directories.isEmpty) return;
     Isolate.run(() async {
       await SAFTaskWorker().init();
       for (var dir in directories) {

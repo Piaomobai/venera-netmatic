@@ -67,8 +67,9 @@ Future<Map<String, NasDigest>?> readNasManifest(
 Future<void> writeNasManifest(
   NasRemoteClient client,
   NasConnection connection,
-  Map<String, NasDigest> manifest,
-) async {
+  Map<String, NasDigest> manifest, {
+  Future<void> Function()? beforeCommit,
+}) async {
   final data = {
     'format': 1,
     'hash': 'sha256',
@@ -80,5 +81,6 @@ Future<void> writeNasManifest(
   await client.uploadBytes(
     Uint8List.fromList(utf8.encode(jsonEncode(data))),
     _manifestPath(connection),
+    beforeCommit: beforeCommit,
   );
 }

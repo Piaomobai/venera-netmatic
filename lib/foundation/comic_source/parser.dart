@@ -164,9 +164,9 @@ class ComicSourceParser {
     _key = key;
     _checkKeyValidation();
 
-    JsEngine().runCode("""
-      ComicSource.sources.$_key = this['temp'];
-    """);
+    // Evaluating an assignment returns the entire source, including function
+    // handles. Keep those handles in JS instead of leaking them on each reload.
+    JsEngine().runCode("void (ComicSource.sources.$_key = this['temp']);");
 
     final hasInitHook = _checkExists('init');
 

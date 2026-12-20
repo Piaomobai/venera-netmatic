@@ -605,9 +605,9 @@ class NasManager with ChangeNotifier {
       await client.connect();
       final metadataRoot = joinRemotePath([connection.remotePath, '_venera']);
       final revision = DateTime.now().toUtc().toIso8601String();
-      // Set once the manifest or library index was written under a lock this
-      // device confirmed. A takeover detected afterwards cannot undo them.
-      var committed = false;
+      // A manifest checkpoints files, but only the library index publishes
+      // the books. Keep their synced markers only after that step succeeds.
+      var indexCommitted = false;
       final NasSyncResult result;
       try {
         result = await withNasWriter(client, metadataRoot, (lease) async {
@@ -839,7 +839,12 @@ class NasManager with ChangeNotifier {
             if (dirty && !lease.lost) {
               try {
                 await lease.verify();
-                await writeNasManifest(client, connection, manifest);
+                await writeNasManifest(
+                  client,
+                  connection,
+                  manifest,
+                  beforeCommit: lease.verify,
+                );
               } catch (_) {}
             }
             rethrow;
@@ -849,24 +854,36 @@ class NasManager with ChangeNotifier {
           // Confirm the lock is still ours first: a device that slept past the
           // takeover time would otherwise overwrite the new writer's index.
           await lease.verify();
-          if (dirty) await writeNasManifest(client, connection, manifest);
-          committed = dirty;
+          if (dirty) {
+            await writeNasManifest(
+              client,
+              connection,
+              manifest,
+              beforeCommit: lease.verify,
+            );
+          }
           checkCancelled?.call();
-          lease.check();
           progress('_venera', 0, 0);
+          // A takeover during a slow manifest write may precede the heartbeat.
+          if (dirty) await lease.verify();
+          lease.check();
           if (updates.isNotEmpty) {
             await client.uploadBytes(
               Uint8List.fromList(utf8.encode(jsonEncode(index))),
               joinRemotePath([metadataRoot, 'library-index.json']),
+              beforeCommit: lease.verify,
             );
           }
-          committed = true;
+          indexCommitted = true;
           await appdata.saveData(false);
           final backup = await _backup(true, false);
           try {
+            // Packaging can outlast a lease, especially after system sleep.
+            await lease.verify();
             await client.uploadFile(
               backup,
               joinRemotePath([metadataRoot, 'app-data.venera']),
+              beforeCommit: lease.verify,
             );
           } finally {
             if (await backup.exists()) await backup.delete();
@@ -878,7 +895,7 @@ class NasManager with ChangeNotifier {
           );
         });
       } on NasLockLostError catch (error) {
-        if (!committed || error.indexCommitted) rethrow;
+        if (!indexCommitted || error.indexCommitted) rethrow;
         // The index lists these comics, so keep their synced badges, but say
         // that the app data backup may have overlapped another device.
         await markComicsSynced(

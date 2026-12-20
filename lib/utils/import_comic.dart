@@ -230,10 +230,11 @@ class ImportComic {
       // keep titles at the top level. A folder with images at its root is a
       // comic (downloads always write the cover there); any other folder is
       // searched one level deeper.
+      final registered = LocalManager().registeredDirectoryLookup();
       Future<void> scan(Directory dir, int depth) async {
-        await for (var entry in dir.list()) {
+        await for (var entry in dir.list(followLinks: false)) {
           if (cancelled) return;
-          if (entry is! Directory) continue;
+          if (entry is! Directory || registered(entry.path)) continue;
           var stat = await entry.stat();
           var result = await _checkSingleComic(
             entry,

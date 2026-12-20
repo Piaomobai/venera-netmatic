@@ -34,6 +34,8 @@ class _MemoryNas implements NasRemoteClient, NasExclusiveDirectories {
   final reads = <String, int>{};
   int writes = 0;
   bool rejectManifest = false;
+  void Function()? afterManifest;
+  void Function(String)? afterStaging;
   bool unreadableManifest = false;
   void Function(String path)? onUploadFile;
   @override
@@ -92,12 +94,16 @@ class _MemoryNas implements NasRemoteClient, NasExclusiveDirectories {
     Uint8List data,
     String path, {
     NasProgress? onProgress,
+    Future<void> Function()? beforeCommit,
   }) async {
     if (path == _manifest) {
       writes++;
       if (rejectManifest) throw StateError('failed manifest write');
     }
+    afterStaging?.call(path);
+    if (beforeCommit != null) await beforeCommit();
     files[path] = data;
+    if (path == _manifest) afterManifest?.call();
   }
 
   @override
@@ -105,9 +111,13 @@ class _MemoryNas implements NasRemoteClient, NasExclusiveDirectories {
     File file,
     String path, {
     NasProgress? onProgress,
+    Future<void> Function()? beforeCommit,
     bool preservePrevious = false,
   }) async {
-    files[path] = await file.readAsBytes();
+    final data = await file.readAsBytes();
+    afterStaging?.call(path);
+    if (beforeCommit != null) await beforeCommit();
+    files[path] = data;
     onUploadFile?.call(path);
   }
 
@@ -565,6 +575,97 @@ void main() {
       expect(remote.writes, 2);
     },
   );
+
+  void takeOver() {
+    remote.put(
+      'Venera/_venera/write.lock.json',
+      NasLockInfo(lockId: 'other', heartbeatAt: DateTime.now()).toJson(),
+    );
+  }
+
+  test('takeover during manifest does not publish a sync marker', () async {
+    final comic = book('manifest-takeover', id: '201');
+    await Directory(comic.baseDir).create();
+    await File('${comic.baseDir}/1.jpg').writeAsString('page');
+    remote.afterManifest = takeOver;
+    await expectLater(
+      manager.uploadComicDirectory('nas', comic),
+      throwsA(
+        isA<NasLockLostError>().having(
+          (e) => e.indexCommitted,
+          'index committed',
+          isFalse,
+        ),
+      ),
+    );
+    expect(remote.writes, 1);
+    expect(remote.files.containsKey(_index), isFalse);
+    expect(remote.files.containsKey('Venera/_venera/app-data.venera'), isFalse);
+    expect(manager.isComicSynced('nas', comic), isFalse);
+    expect((await readNasLock(remote, 'Venera/_venera'))?.lockId, 'other');
+  });
+
+  test(
+    'takeover during packing keeps the new backup and published index',
+    () async {
+      const backupPath = 'Venera/_venera/app-data.venera';
+      final comic = book('backup-takeover', id: '202');
+      await Directory(comic.baseDir).create();
+      await File('${comic.baseDir}/1.jpg').writeAsString('page');
+      final packed = File('${temp.path}/stale.venera');
+      manager = NasManager.testing((_) => remote, (_, _) async {
+        takeOver();
+        remote.put(backupPath, 'new writer');
+        return packed.writeAsString('old writer');
+      });
+      await expectLater(
+        manager.uploadComicDirectory('nas', comic),
+        throwsA(
+          isA<NasLockLostError>().having(
+            (e) => e.indexCommitted,
+            'index committed',
+            isTrue,
+          ),
+        ),
+      );
+      expect(utf8.decode(remote.files[backupPath]!), 'new writer');
+      expect(await packed.exists(), isFalse);
+      expect(remote.files.containsKey(_index), isTrue);
+      expect(manager.isComicSynced('nas', comic), isTrue);
+      expect((await readNasLock(remote, 'Venera/_venera'))?.lockId, 'other');
+    },
+  );
+
+  const destinations = [_manifest, _index, 'Venera/_venera/app-data.venera'];
+  for (final (id, target) in destinations.indexed) {
+    test(
+      'lost lock while staging leaves the new writer’s $target intact',
+      () async {
+        final comic = book('staging-$id', id: '${210 + id}');
+        await Directory(comic.baseDir).create();
+        await File('${comic.baseDir}/1.jpg').writeAsString('page');
+        remote.afterStaging = (path) {
+          if (path != target) return;
+          takeOver();
+          remote.put(path, 'new writer');
+        };
+        final published = target.endsWith('app-data.venera');
+        await expectLater(
+          manager.uploadComicDirectory('nas', comic),
+          throwsA(
+            isA<NasLockLostError>().having(
+              (e) => e.indexCommitted,
+              'index committed',
+              published,
+            ),
+          ),
+        );
+        expect(utf8.decode(remote.files[target]!), 'new writer');
+        expect(manager.isComicSynced('nas', comic), published);
+        expect((await readNasLock(remote, 'Venera/_venera'))?.lockId, 'other');
+      },
+    );
+  }
 
   test(
     'a writer taken over while suspended stops before committing metadata',

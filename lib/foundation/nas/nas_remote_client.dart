@@ -34,16 +34,21 @@ abstract interface class NasRemoteClient {
   Future<int?> fileSize(String path);
   Future<Uint8List?> readBytes(String path);
   Future<List<NasRemoteEntry>> listDirectory(String path);
+
+  /// If supplied, validate ownership after staging the upload and immediately
+  /// before replacing the shared destination. Applies to uploadBytes as well.
   Future<void> uploadFile(
     File file,
     String path, {
     NasProgress? onProgress,
+    Future<void> Function()? beforeCommit,
     bool preservePrevious = false,
   });
   Future<void> uploadBytes(
     Uint8List data,
     String path, {
     NasProgress? onProgress,
+    Future<void> Function()? beforeCommit,
   });
 }
 
@@ -629,6 +634,7 @@ String _temporaryUploadPath(String path) =>
 /// backup-and-rollback sequence.
 Future<void> replaceRemoteFileKeepingBackup({
   required String temporary,
+  Future<void> Function()? beforeCommit,
   required String target,
   bool preservePrevious = false,
   required Future<bool> Function(String path) exists,
@@ -639,7 +645,9 @@ Future<void> replaceRemoteFileKeepingBackup({
       '$target.venera-backup-${DateTime.now().microsecondsSinceEpoch}';
   var hasBackup = false;
   try {
-    if (await exists(target)) {
+    final hadTarget = await exists(target);
+    if (beforeCommit != null) await beforeCommit();
+    if (hadTarget) {
       await rename(target, backup);
       hasBackup = true;
     }
@@ -647,6 +655,9 @@ Future<void> replaceRemoteFileKeepingBackup({
   } catch (error) {
     if (hasBackup) {
       try {
+        // A failed move may have taken long enough for another writer to
+        // take over. Do not remove its destination during rollback.
+        if (beforeCommit != null) await beforeCommit();
         if (await exists(target)) await delete(target);
         await rename(backup, target);
       } catch (restoreError) {
@@ -801,6 +812,7 @@ class _WebDavNasClient implements NasRemoteClient, NasExclusiveDirectories {
     File file,
     String path, {
     NasProgress? onProgress,
+    Future<void> Function()? beforeCommit,
     bool preservePrevious = false,
   }) async {
     await ensureDirectory(_parentOf(path));
@@ -814,6 +826,7 @@ class _WebDavNasClient implements NasRemoteClient, NasExclusiveDirectories {
       );
       if (preservePrevious) {
         await replaceRemoteFileKeepingBackup(
+          beforeCommit: beforeCommit,
           temporary: temporary,
           target: path,
           preservePrevious: true,
@@ -822,6 +835,7 @@ class _WebDavNasClient implements NasRemoteClient, NasExclusiveDirectories {
           delete: (remote) => _client.remove(_path(remote)),
         );
       } else {
+        if (beforeCommit != null) await beforeCommit();
         await _rename(_path(temporary), _path(path), true);
       }
     } catch (_) {
@@ -837,12 +851,14 @@ class _WebDavNasClient implements NasRemoteClient, NasExclusiveDirectories {
     Uint8List data,
     String path, {
     NasProgress? onProgress,
+    Future<void> Function()? beforeCommit,
   }) async {
     await ensureDirectory(_parentOf(path));
     final temporary = _temporaryUploadPath(path);
     try {
       _sendTimeoutFor(data.length);
       await _client.write(_path(temporary), data, onProgress: onProgress);
+      if (beforeCommit != null) await beforeCommit();
       await _rename(_path(temporary), _path(path), true);
     } catch (_) {
       try {
@@ -1005,6 +1021,7 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
     File file,
     String path, {
     NasProgress? onProgress,
+    Future<void> Function()? beforeCommit,
     bool preservePrevious = false,
   }) async {
     await ensureDirectory(_parentOf(path));
@@ -1020,6 +1037,7 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
       );
       if (!ok) throw Exception('FTP upload failed: $path');
       await replaceRemoteFileKeepingBackup(
+        beforeCommit: beforeCommit,
         temporary: temporary,
         target: target,
         preservePrevious: preservePrevious,
@@ -1044,6 +1062,7 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
     Uint8List data,
     String path, {
     NasProgress? onProgress,
+    Future<void> Function()? beforeCommit,
   }) async {
     await ensureDirectory(_parentOf(path));
     final temporary = _ftpPath(_temporaryUploadPath(path));
@@ -1058,6 +1077,7 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
       );
       if (!ok) throw Exception('FTP upload failed: $path');
       await replaceRemoteFileKeepingBackup(
+        beforeCommit: beforeCommit,
         temporary: temporary,
         target: target,
         exists: _client.existFile,
@@ -1187,6 +1207,7 @@ class _SmbNasClient implements NasRemoteClient, NasExclusiveDirectories {
     File file,
     String path, {
     NasProgress? onProgress,
+    Future<void> Function()? beforeCommit,
     bool preservePrevious = false,
   }) async {
     await ensureDirectory(_parentOf(path));
@@ -1202,6 +1223,7 @@ class _SmbNasClient implements NasRemoteClient, NasExclusiveDirectories {
     try {
       await pool.streamWrite(temporary, stream);
       await replaceRemoteFileKeepingBackup(
+        beforeCommit: beforeCommit,
         temporary: temporary,
         target: target,
         preservePrevious: preservePrevious,
@@ -1222,6 +1244,7 @@ class _SmbNasClient implements NasRemoteClient, NasExclusiveDirectories {
     Uint8List data,
     String path, {
     NasProgress? onProgress,
+    Future<void> Function()? beforeCommit,
   }) async {
     await ensureDirectory(_parentOf(path));
     final target = normalizeRemotePath(path);
@@ -1229,6 +1252,7 @@ class _SmbNasClient implements NasRemoteClient, NasExclusiveDirectories {
     try {
       await pool.writeFile(temporary, data);
       await replaceRemoteFileKeepingBackup(
+        beforeCommit: beforeCommit,
         temporary: temporary,
         target: target,
         exists: pool.exists,

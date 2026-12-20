@@ -26,6 +26,26 @@ void main() {
     expect(remote.keys.where((key) => key.contains('venera-backup')), isEmpty);
   });
 
+  test(
+    'takeover after staging prevents moving the current NAS backup',
+    () async {
+      final remote = {'backup': 'new owner', 'upload.tmp': 'stale'};
+      await expectLater(
+        replaceRemoteFileKeepingBackup(
+          temporary: 'upload.tmp',
+          target: 'backup',
+          exists: (path) async => remote.containsKey(path),
+          beforeCommit: () async => throw NasLockLostError('lock'),
+          rename: (from, to) async => remote[to] = remote.remove(from)!,
+          delete: (path) async => remote.remove(path),
+        ),
+        throwsA(isA<NasLockLostError>()),
+      );
+      expect(remote['backup'], 'new owner');
+      expect(remote['upload.tmp'], 'stale');
+    },
+  );
+
   test('successful remote promotion removes its backup', () async {
     final remote = <String, String>{'comic/1.jpg': 'old', 'upload.tmp': 'new'};
 

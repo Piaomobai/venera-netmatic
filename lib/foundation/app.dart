@@ -16,7 +16,7 @@ export "context.dart";
 class _App {
   /// Public app version used by comic-source compatibility checks and the
   /// About page. Keep this in sync with the version in pubspec.yaml.
-  final version = "2.8.3";
+  final version = "2.8.4";
 
   bool get isAndroid => Platform.isAndroid;
 
