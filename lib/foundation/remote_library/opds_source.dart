@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
+import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/foundation/res.dart';
 import 'package:venera_netmatic/utils/cbz.dart';
 import 'package:venera_netmatic/utils/translations.dart';
@@ -204,9 +205,24 @@ class OpdsLibraryClient extends RemoteLibraryClient {
       final categories = <String>{};
       OpdsFeed? first;
       final visited = <String>{};
+      var incomplete = false;
       for (var i = 0; i < _maxFeedPages; i++) {
         if (!visited.add(url)) break;
-        final feed = await fetchFeed(url);
+        OpdsFeed feed;
+        try {
+          feed = await fetchFeed(url);
+        } catch (_) {
+          if (first == null) rethrow;
+          // A later page: try once more, then show what was loaded rather
+          // than nothing. Only the end of the list is missing.
+          try {
+            feed = await fetchFeed(url);
+          } catch (e) {
+            Log.warning('Remote library', 'Cannot load a catalog page: $e');
+            incomplete = true;
+            break;
+          }
+        }
         first ??= feed;
         for (final entry in feed.entries) {
           final ref = OpdsBookRef.fromEntry(entry);
@@ -236,7 +252,12 @@ class OpdsLibraryClient extends RemoteLibraryClient {
           'title': first.title,
           'subtitle': authors.join(', '),
           'cover': cover,
-          'description': first.subtitle.isEmpty ? null : first.subtitle,
+          'description': incomplete
+              ? '${'Some pages of this catalog could not be loaded, so the list is incomplete. Refresh to try again.'.tl}'
+                    '${first.subtitle.isEmpty ? '' : '\n${first.subtitle}'}'
+              : first.subtitle.isEmpty
+              ? null
+              : first.subtitle,
           'tags': {
             if (authors.isNotEmpty) 'Author': authors.toList(),
             if (categories.isNotEmpty) 'Tags': categories.toList(),
