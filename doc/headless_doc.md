@@ -148,7 +148,7 @@ HTTP 命令异步返回 request ID，使用该 ID 查询结果或取消。已接
 | `nas lock <connectionId>` | NAS 写锁状态与持锁设备 |
 | `libraries list` | 远程书库（OPDS、Komga、Kavita）的 ID、类型、地址和 `sourceKey`，不返回密码和 API 密钥 |
 | `libraries test <id\|sourceKey>` | 测试远程书库连接，返回其中的书库/分区 |
-| `downloads list` | 已保存下载队列、进度及关联 jobId |
+| `downloads list` | 已保存下载队列、进度及关联 jobId；返回 `total`、`offset`、`limit`、`nextOffset`，用 `--offset N --limit 1..1000`（默认 1000）翻页 |
 | `jobs list` | CLI 作业记录 |
 | `jobs get <jobId>` | 指定作业状态和结果 |
 
@@ -243,7 +243,7 @@ Picacg 的搜索、分类、最新和随机列表仍返回点赞数，其他漫�
 | 命令 | 行为 |
 |---|---|
 | `downloads start` | 持久化启动意图并立即返回会话 ID；重复启动返回同一会话 |
-| `downloads status` | 查询状态、进度、剩余数量、失败项和重试时间 |
+| `downloads status` | 查询状态、进度、剩余数量、失败项和重试时间；`items` 同样支持 `--offset`、`--limit`（默认 1000），`nextOffset` 非空时还有下一页 |
 | `downloads stop` | 安全暂停，保存用户暂停意图 |
 | `downloads resume` | 显式恢复，并为剩余失败项重置重试预算 |
 

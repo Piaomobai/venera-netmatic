@@ -118,7 +118,7 @@ Windows 将 `python3` 换成 `python`，路径改用 `C:\\...` 写法。加 `--r
 | `venera_comic` | `comic get/chapters` | 漫画详情；`chapters: true` 返回章节目录 |
 | `venera_library` | `library/favorites/history list` | 本地书库、收藏、阅读历史 |
 | `venera_download` | `downloads add --enqueue-only` | 加入下载队列（写入） |
-| `venera_downloads` | `downloads list/status/start/stop/resume` | 下载队列与托管下载会话（写入工具；只读 token 看不到它，可改用 `venera_command` 提交 `["downloads","list"]` 或 `["downloads","status"]`） |
+| `venera_downloads` | `downloads list/status/start/stop/resume` | 下载队列与托管下载会话；`list`、`status` 可带 `offset`、`limit` 翻页（写入工具；只读 token 看不到它，可改用 `venera_command` 提交 `["downloads","list"]` 或 `["downloads","status"]`） |
 | `venera_request` | 请求查询 / 取消 | 查询或取消之前未完成的请求 |
 | `venera_command` | 任意命令 | 以 `args` 数组提交 CLI 命令，适合未单独封装的功能 |
 
