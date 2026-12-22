@@ -151,6 +151,9 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     final local = LocalManager().find(id, comicType);
     final chs = chapters;
     if (targetPath != null) {
+      // A new download of the same book must not be given this directory
+      // while it is still being removed.
+      if (local == null) LocalManager().reserveDirectory(targetPath);
       Future.sync(() async {
         await Future.wait(pendingTasks.map((t) => t.wait()));
         await Future.wait(_inFlightImages.toList().map((t) => t.wait()));
@@ -160,10 +163,14 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
             await Directory(targetPath).delete(recursive: true);
           } catch (e) {
             Log.error("Download", "Failed to delete directory: $e");
+          } finally {
+            LocalManager().releaseDirectory(targetPath);
           }
         } else if (chs != null) {
           final canonicalRoot = path_util.canonicalize(targetPath);
           for (var c in chs) {
+            // Chapters finished by an earlier download stay.
+            if (local.downloadedChapters.contains(c)) continue;
             final safeName = LocalManager.getChapterDirectoryName(c);
             if (safeName.isEmpty || safeName == '.' || safeName == '..') {
               continue;
@@ -199,7 +206,9 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     _resumeRequested = false;
     _coverCancellation?.cancel();
     _message = "Paused";
-    LocalManager().checkpoint(this);
+    // A failed write is logged by the queue; a full disk must not turn into
+    // an unhandled error here.
+    LocalManager().checkpoint(this).ignore();
     _currentSpeed = 0;
     var shouldMove = <int>[];
     for (var entry in tasks.entries) {
@@ -471,6 +480,18 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
         _setError("Error: $e");
         return;
       }
+    } else if (!Directory(path!).existsSync()) {
+      // The folder was removed while the task waited: start over in the same
+      // place instead of failing on every write.
+      try {
+        await Directory(path!).create(recursive: true);
+      } catch (e, s) {
+        Log.error("Download", e.toString(), s);
+        _setError("Error: $e");
+        return;
+      }
+      _cover = null;
+      _chapter = _index = _downloadedCount = 0;
     }
 
     await LocalManager().saveCurrentDownloadingTasks();
@@ -536,6 +557,10 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
           Log.error("Download", res.errorMessage!);
           _setError("Error: ${res.errorMessage}");
           return;
+        } else if (res.data.isEmpty) {
+          // Not stored, so that a retry asks the source again.
+          _setError("Error: No images found in this comic");
+          return;
         } else {
           _images = {'': res.data};
           _totalCount = _images!['']!.length;
@@ -579,6 +604,11 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
             markActivity();
           }
         }
+      }
+      if (_totalCount == 0) {
+        _images = null;
+        _setError("Error: No images found in this comic");
+        return;
       }
       _message = "$_downloadedCount/$_totalCount";
       notifyListeners();
@@ -709,7 +739,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
   void _setError(String message) {
     _isRunning = false;
     _isError = true;
-    LocalManager().checkpoint(this);
+    LocalManager().checkpoint(this).ignore();
     _message = message;
     notifyListeners();
     stopRecorder();
@@ -796,7 +826,11 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
       originalSourceKey: source.key,
       downloadedChapters: <String>{
         ...?previous?.downloadedChapters,
-        ...?chapters ?? comic?.chapters?.ids.toList(),
+        // A chapter the source returned no pages for is read online later
+        // instead of showing up as an empty downloaded chapter.
+        ...?(chapters ?? comic?.chapters?.ids.toList())?.where(
+          (chapter) => !(_images?[chapter]?.isEmpty ?? false),
+        ),
       }.toList(),
       createdAt: previous?.createdAt ?? DateTime.now(),
     );
@@ -885,6 +919,12 @@ class _ImageDownloadWrapper {
       Log.error("Download", e.toString(), s);
       retry--;
       if (retry > 0) {
+        // Three immediate attempts all fail during a short network drop.
+        await Future.any([
+          Future<void>.delayed(Duration(seconds: 3 - retry)),
+          _cancellation.whenCancel,
+        ]);
+        if (isCancelled) return;
         await start();
         return;
       }
@@ -1122,6 +1162,13 @@ class ArchiveDownloadTask extends DownloadTask {
         }
       }
       path = dir.path;
+    } else if (!Directory(path!).existsSync()) {
+      try {
+        await Directory(path!).create(recursive: true);
+      } catch (e) {
+        _setError("Error: $e");
+        return;
+      }
     }
 
     if (generation != _runGeneration || !_isRunning) return;

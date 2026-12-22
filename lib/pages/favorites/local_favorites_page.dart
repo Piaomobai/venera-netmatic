@@ -903,13 +903,21 @@ class _LocalFavoritesPageState extends State<_LocalFavoritesPage> {
                             var comics = selectedComics.keys
                                 .map((e) => e as FavoriteItem)
                                 .toList();
-                            for (var f in selectedLocalFolders) {
-                              LocalFavoritesManager().batchMoveFavorites(
+                            // A move empties the source, so every other
+                            // target has to be copied first.
+                            final targets = selectedLocalFolders.toList();
+                            for (var f in targets.take(targets.length - 1)) {
+                              LocalFavoritesManager().batchCopyFavorites(
                                 favPage.folder as String,
                                 f,
                                 comics,
                               );
                             }
+                            LocalFavoritesManager().batchMoveFavorites(
+                              favPage.folder as String,
+                              targets.last,
+                              comics,
+                            );
                           } else {
                             var comics = selectedComics.keys
                                 .map((e) => e as FavoriteItem)

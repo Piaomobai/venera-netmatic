@@ -35,6 +35,22 @@ abstract class BaseImageProvider<T extends BaseImageProvider<T>>
     return TargetImageSize(width: width, height: height);
   }
 
+  /// Above this many pixels an image is scaled down even when resizing is off:
+  /// decoded at full size it takes hundreds of megabytes and the system kills
+  /// the app. Saving and exporting still use the original file.
+  static const int hugeImagePixel = 64 * 1000 * 1000;
+
+  static TargetImageSize capHugeImage(int width, int height) {
+    if (width <= 0 || height <= 0 || width * height <= hugeImagePixel) {
+      return TargetImageSize(width: width, height: height);
+    }
+    final ratio = sqrt(hugeImagePixel / (width * height));
+    return TargetImageSize(
+      width: (width * ratio).floor(),
+      height: (height * ratio).floor(),
+    );
+  }
+
   @override
   ImageStreamCompleter loadImage(T key, ImageDecoderCallback decode) {
     final chunkEvents = StreamController<ImageChunkEvent>();
@@ -109,7 +125,7 @@ abstract class BaseImageProvider<T extends BaseImageProvider<T>>
         final buffer = await ImmutableBuffer.fromUint8List(data);
         return await decode(
           buffer,
-          getTargetSize: enableResize ? _getTargetSize : null,
+          getTargetSize: enableResize ? _getResizedSize : capHugeImage,
         );
       } catch (e) {
         // Remove the bytes that failed to decode, so a retry downloads the
@@ -161,6 +177,11 @@ abstract class BaseImageProvider<T extends BaseImageProvider<T>>
 
   @override
   int get hashCode => key.hashCode;
+
+  static TargetImageSize _getResizedSize(int width, int height) {
+    final size = _getTargetSize(width, height);
+    return capHugeImage(size.width ?? width, size.height ?? height);
+  }
 
   @override
   String toString() {

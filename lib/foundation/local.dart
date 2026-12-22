@@ -14,6 +14,7 @@ import 'package:venera_netmatic/foundation/favorites.dart';
 import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/network/download.dart';
 import 'package:venera_netmatic/pages/reader/reader.dart';
+import 'package:venera_netmatic/utils/comic_files.dart';
 import 'package:venera_netmatic/utils/io.dart';
 
 import 'app.dart';
@@ -41,6 +42,16 @@ class LocalComic with HistoryMixin implements Comic {
   final ComicChapters? chapters;
 
   bool get hasChapters => chapters != null;
+
+  /// [downloadedChapters] in reading order. The stored list is in the order
+  /// they were downloaded, which may not be the order of the book.
+  List<String> get downloadedChaptersInOrder {
+    final downloaded = downloadedChapters.toSet();
+    return <String>{
+      ...?chapters?.ids.where(downloaded.contains),
+      ...downloadedChapters,
+    }.toList();
+  }
 
   /// relative path to the cover image
   @override
@@ -639,35 +650,27 @@ class LocalManager with ChangeNotifier {
     var comic = find(id, type) ?? (throw "Comic Not Found");
     var directory = Directory(comic.baseDir);
     if (comic.hasChapters) {
-      var cid = ep is int
+      final cid = ep is int
           ? comic.chapters!.ids.elementAt(ep - 1)
           : (ep as String);
-      cid = getChapterDirectoryName(cid);
-      directory = Directory(FilePath.join(directory.path, cid));
+      directory = chapterDirectory(comic.baseDir, cid);
     }
     var files = <File>[];
     await for (var entity in directory.list()) {
       if (entity is File) {
         // Do not exclude comic.cover, since it may be the first page of the chapter.
         // A file with name starting with 'cover.' is not a comic page.
-        if (entity.name.startsWith('cover.')) {
+        if (entity.name.toLowerCase().startsWith('cover.')) {
           continue;
         }
-        //Hidden file in some file system
-        if (entity.name.startsWith('.')) {
+        // Imported folders also hold text files, Thumbs.db and the like.
+        if (!isComicImageFileName(entity.name)) {
           continue;
         }
         files.add(entity);
       }
     }
-    files.sort((a, b) {
-      var ai = int.tryParse(a.name.split('.').first);
-      var bi = int.tryParse(b.name.split('.').first);
-      if (ai != null && bi != null) {
-        return ai.compareTo(bi);
-      }
-      return a.name.compareTo(b.name);
-    });
+    files.sort((a, b) => compareComicPages(a.name, b.name));
     return files.map((e) => "file://${e.path}").toList();
   }
 
@@ -707,6 +710,13 @@ class LocalManager with ChangeNotifier {
 
   List<DownloadTask> downloadingTasks = [];
 
+  /// Directories of cancelled downloads that are still being deleted.
+  final _removingDirectories = <String>[];
+
+  void reserveDirectory(String path) => _removingDirectories.add(path);
+
+  void releaseDirectory(String path) => _removingDirectories.remove(path);
+
   bool isDownloading(String id, ComicType type) {
     return downloadingTasks.any(
       (element) => element.id == id && element.comicType == type,
@@ -740,14 +750,14 @@ class LocalManager with ChangeNotifier {
     if (!parent.existsSync()) {
       await parent.create(recursive: true);
     }
+    bool same(String? other, String candidate) =>
+        other != null && p.equals(p.normalize(other), p.normalize(candidate));
     var dir = findValidDirectoryName(
       parent.path,
       name,
-      isReserved: (candidate) => downloadingTasks.any(
-        (task) =>
-            task.path != null &&
-            p.equals(p.normalize(task.path!), p.normalize(candidate)),
-      ),
+      isReserved: (candidate) =>
+          downloadingTasks.any((task) => same(task.path, candidate)) ||
+          _removingDirectories.any((path) => same(path, candidate)),
     );
     return Directory(FilePath.join(parent.path, dir)).create();
   }
@@ -851,10 +861,25 @@ class LocalManager with ChangeNotifier {
     return write;
   }
 
+  /// Queue entries whose comic source is not installed. They cannot run, but
+  /// are written back unchanged and return once the source is installed again.
+  final _unavailableTasks = <Map<String, dynamic>>[];
+
+  static bool _isSourceMissing(Map<String, dynamic> json) {
+    final key = switch (json['type']) {
+      'ImagesDownloadTask' => json['source'],
+      'ArchiveDownloadTask' =>
+        json['comic'] is Map ? (json['comic'] as Map)['sourceKey'] : null,
+      _ => null,
+    };
+    return key is String && ComicSource.find(key) == null;
+  }
+
   Future<void> _writePlan([DownloadTask? addition]) async {
     final contents = jsonEncode([
       for (final task in downloadingTasks) task.toJson(),
       if (addition != null) addition.toJson(),
+      ..._unavailableTasks,
     ]);
     final target = FilePath.join(App.dataPath, 'downloading_tasks.json');
     final temporary = File('$target.tmp');
@@ -892,20 +917,28 @@ class LocalManager with ChangeNotifier {
     if (file.existsSync()) {
       try {
         final restored = <DownloadTask>[];
+        final unavailable = <Map<String, dynamic>>[];
         final tasks = jsonDecode(file.readAsStringSync());
         if (tasks is! List) {
           throw const FormatException('Invalid download queue');
         }
         for (final e in tasks) {
-          final task = DownloadTask.fromJson(
-            Map<String, dynamic>.from(e as Map),
-          );
+          final json = Map<String, dynamic>.from(e as Map);
+          if (_isSourceMissing(json)) {
+            // Uninstalling a source must not block the whole queue.
+            unavailable.add(json);
+            continue;
+          }
+          final task = DownloadTask.fromJson(json);
           if (task == null) {
             throw const FormatException('Unsupported download task');
           }
           restored.add(task);
         }
         downloadingTasks.addAll(restored);
+        _unavailableTasks
+          ..clear()
+          ..addAll(unavailable);
         _queueRestoreError = null;
       } catch (e) {
         // A missing source or malformed entry must never erase the queue.
@@ -975,9 +1008,7 @@ class LocalManager with ChangeNotifier {
     }
     var shouldRemovedDirs = <Directory>[];
     for (var chapter in chapters) {
-      var dir = Directory(
-        FilePath.join(c.baseDir, getChapterDirectoryName(chapter)),
-      );
+      var dir = chapterDirectory(c.baseDir, chapter);
       if (dir.existsSync()) {
         shouldRemovedDirs.add(dir);
       }
@@ -1046,6 +1077,28 @@ class LocalManager with ChangeNotifier {
         }
       }
     });
+  }
+
+  /// The folder holding the chapter [id] of the comic in [baseDir].
+  ///
+  /// Downloads use [getChapterDirectoryName]. Imported folders keep their own
+  /// names, which may contain characters that method replaces (such as `:`).
+  static Directory chapterDirectory(String baseDir, String id) {
+    final safe = Directory(FilePath.join(baseDir, getChapterDirectoryName(id)));
+    if (safe.existsSync() ||
+        id.isEmpty ||
+        id == '.' ||
+        id == '..' ||
+        id.contains('/') ||
+        id.contains(Platform.pathSeparator)) {
+      return safe;
+    }
+    try {
+      final raw = Directory(FilePath.join(baseDir, id));
+      return raw.existsSync() ? raw : safe;
+    } on FileSystemException {
+      return safe; // Such as a name too long for the file system.
+    }
   }
 
   static String getChapterDirectoryName(String name) {

@@ -385,7 +385,19 @@ class HistoryManager with ChangeNotifier {
     _recordWrite(newItem, _generation);
   }
 
+  void _cancelPendingProgress([String? key]) {
+    if (key != null) {
+      _progress.remove(key)?.timer.cancel();
+      return;
+    }
+    for (final update in _progress.values) {
+      update.timer.cancel();
+    }
+    _progress.clear();
+  }
+
   void clearHistory() {
+    _cancelPendingProgress();
     _db.execute("delete from history;");
     updateCache();
     notifyListeners();
@@ -417,6 +429,7 @@ void clearUnfavoritedHistory() {
 }
 
   void remove(String id, ComicType type) async {
+    _cancelPendingProgress(_cacheKey(id, type));
     _db.execute("""
       delete from history
       where id == ? and type == ?;
@@ -512,6 +525,9 @@ void clearUnfavoritedHistory() {
 
   void batchDeleteHistories(List<ComicID> histories) {
     if (histories.isEmpty) return;
+    for (final history in histories) {
+      _cancelPendingProgress(_cacheKey(history.id, history.type));
+    }
     _db.execute('BEGIN TRANSACTION;');
     try {
       for (var history in histories) {
@@ -563,6 +579,10 @@ void clearUnfavoritedHistory() {
         }
 
         var comicDetails = res.data;
+        // The comic may have been read or removed while the source answered.
+        final current = find(history.id, history.type);
+        if (current == null) return false;
+        history = current;
         // Update history info while keeping reading progress
         var updatedHistory = History.fromMap({
           'type': history.type.value,
@@ -595,13 +615,18 @@ void clearUnfavoritedHistory() {
   /// Returns a stream with progress updates.
   /// From e0ea449c.
   Stream<RefreshProgress> refreshAllHistoriesStream() {
-    var controller = StreamController<RefreshProgress>();
-    _refreshAllHistoriesBase(controller);
+    // Cancelling the subscription stops the refresh, not only its reporting.
+    var cancelled = false;
+    var controller = StreamController<RefreshProgress>(
+      onCancel: () => cancelled = true,
+    );
+    _refreshAllHistoriesBase(controller, () => cancelled);
     return controller.stream;
   }
 
   void _refreshAllHistoriesBase(
     StreamController<RefreshProgress> controller,
+    bool Function() isCancelled,
   ) async {
     var histories = getAll();
     int total = histories.length;
@@ -632,6 +657,7 @@ void clearUnfavoritedHistory() {
     () async {
       var c = 0;
       for (var history in historiesToRefresh) {
+        if (isCancelled()) break;
         await channel.push(history);
         c++;
         if (c % 5 == 0) {
@@ -653,6 +679,8 @@ void clearUnfavoritedHistory() {
           if (history == null) {
             break;
           }
+          // Drain what is queued so the producer is not left waiting.
+          if (isCancelled()) continue;
           var result = await _refreshSingleHistory(history);
           current++;
           if (result) {

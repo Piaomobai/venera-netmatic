@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
+import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/network/images.dart';
 import 'package:venera_netmatic/utils/io.dart';
 import 'base_image_provider.dart';
@@ -33,9 +34,9 @@ class LocalFavoriteImageProvider
     var fileName = key.hashCode.toString();
     var file = File(FilePath.join(App.dataPath, 'favorite_cover', fileName));
     if (await file.exists()) {
-      return await file.readAsBytes();
-    } else {
-      await file.create(recursive: true);
+      final data = await file.readAsBytes();
+      // An empty file is left over from an earlier failed download.
+      if (data.isNotEmpty) return data;
     }
     checkStop();
     await for (var progress in ImageDownloader.loadThumbnail(url, sourceKey)) {
@@ -46,7 +47,12 @@ class LocalFavoriteImageProvider
       ));
       if (progress.imageBytes != null) {
         var data = progress.imageBytes!;
-        await file.writeAsBytes(data);
+        try {
+          await file.create(recursive: true);
+          await file.writeAsBytes(data);
+        } catch (e, s) {
+          Log.error('Favorite Cover', e, s);
+        }
         return data;
       }
     }

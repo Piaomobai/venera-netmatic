@@ -6,6 +6,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:venera_netmatic/utils/io.dart';
 
 import 'app.dart';
+import 'log.dart';
 
 void _configureCacheDb(Database db) {
   try {
@@ -129,6 +130,9 @@ class CacheManager {
   }
 
   /// Write cache to disk.
+  ///
+  /// A failure (such as a full disk) is logged, not thrown: the caller already
+  /// has the bytes, so the image can still be shown.
   Future<void> writeCache(String key, List<int> data,
       [int duration = 7 * 24 * 60 * 60 * 1000]) async {
     await delete(key);
@@ -138,19 +142,21 @@ class CacheManager {
     var name = md5.convert(utf8.encode(key)).toString();
     var file = File('$cachePath/$dir/$name');
     var expires = DateTime.now().millisecondsSinceEpoch + duration;
-    _db.execute('''
-      INSERT OR REPLACE INTO cache (key, dir, name, expires) VALUES (?, ?, ?, ?)
-    ''', [key, dir.toString(), name, expires]);
     try {
       await file.create(recursive: true);
       await file.writeAsBytes(data);
-    } catch (_) {
-      _db.execute('''
-        DELETE FROM cache
-        WHERE key = ?
-      ''', [key]);
-      rethrow;
+    } catch (e, s) {
+      Log.error('Cache', 'Failed to write cache: $e', s);
+      try {
+        if (await file.exists()) await file.delete();
+      } catch (_) {}
+      return;
     }
+    // Only listed once complete, so a concurrent reader (or the next launch
+    // after being killed mid-write) never sees half a file.
+    _db.execute('''
+      INSERT OR REPLACE INTO cache (key, dir, name, expires) VALUES (?, ?, ?, ?)
+    ''', [key, dir.toString(), name, expires]);
     if (_currentSize != null) {
       _currentSize = _currentSize! + data.length;
     }

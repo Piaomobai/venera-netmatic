@@ -49,6 +49,9 @@ class _ReaderImagesState extends State<_ReaderImages> {
       reader.images = loaded;
       reader.isLoading = false;
       inProgress = false;
+      // The saved position can be past the end when the source now returns
+      // fewer pages; no page could be turned from there.
+      if (reader._page > reader.maxPage) reader._page = reader.maxPage;
       _handleJumpToLastPage();
       Future.microtask(() {
         reader.updateHistory();
@@ -87,18 +90,36 @@ class _ReaderImagesState extends State<_ReaderImages> {
           reader.widget.chapters,
         ))) {
       try {
-        var images = await LocalManager().getImages(
-          reader.cid,
-          reader.type,
-          reader.chapter,
-        );
-        if (!mounted) {
-          inProgress = false;
-          return;
+        var images = <String>[];
+        // Downloaded files can be gone (deleted outside the app, or a removed
+        // card): an online comic is then read from its source.
+        final canReadOnline =
+            reader.type != ComicType.local &&
+            reader.type.comicSource?.loadComicPages != null;
+        try {
+          // By id: the order of the online chapter list can differ from the
+          // one recorded at download time.
+          images = await LocalManager().getImages(
+            reader.cid,
+            reader.type,
+            reader.widget.chapters?.ids.elementAtOrNull(reader.chapter - 1) ??
+                reader.chapter,
+          );
+        } catch (e) {
+          if (!canReadOnline) rethrow;
+          Log.error('Reader', 'Cannot read downloaded files: $e');
         }
-        setState(() {
-          applyLoadedImages(images);
-        });
+        if (images.isEmpty && canReadOnline) {
+          await _loadFromSource(applyLoadedImages);
+        } else {
+          if (!mounted) {
+            inProgress = false;
+            return;
+          }
+          setState(() {
+            applyLoadedImages(images);
+          });
+        }
       } catch (e) {
         if (!mounted) {
           inProgress = false;
@@ -111,44 +132,48 @@ class _ReaderImagesState extends State<_ReaderImages> {
         });
       }
     } else {
-      try {
-        var cp = reader.widget.chapters?.ids.elementAtOrNull(
-          reader.chapter - 1,
-        );
-        final loader = reader.type.comicSource?.loadComicPages;
-        if (loader == null) {
-          throw StateError('Comic source unavailable');
-        }
-        var res = await loader(reader.widget.cid, cp);
-        if (!mounted) {
-          inProgress = false;
-          return;
-        }
-        if (res.error) {
-          setState(() {
-            error = res.errorMessage;
-            reader.isLoading = false;
-            inProgress = false;
-          });
-        } else {
-          setState(() {
-            applyLoadedImages(res.data);
-          });
-        }
-      } catch (e) {
-        if (!mounted) {
-          inProgress = false;
-          return;
-        }
-        setState(() {
-          error = e.toString();
-          reader.isLoading = false;
-          inProgress = false;
-        });
-      }
+      await _loadFromSource(applyLoadedImages);
     }
     if (mounted) {
       context.readerScaffold.update();
+    }
+  }
+
+  Future<void> _loadFromSource(
+    void Function(List<String>) applyLoadedImages,
+  ) async {
+    try {
+      var cp = reader.widget.chapters?.ids.elementAtOrNull(reader.chapter - 1);
+      final loader = reader.type.comicSource?.loadComicPages;
+      if (loader == null) {
+        throw StateError('Comic source unavailable');
+      }
+      var res = await loader(reader.widget.cid, cp);
+      if (!mounted) {
+        inProgress = false;
+        return;
+      }
+      if (res.error) {
+        setState(() {
+          error = res.errorMessage;
+          reader.isLoading = false;
+          inProgress = false;
+        });
+      } else {
+        setState(() {
+          applyLoadedImages(res.data);
+        });
+      }
+    } catch (e) {
+      if (!mounted) {
+        inProgress = false;
+        return;
+      }
+      setState(() {
+        error = e.toString();
+        reader.isLoading = false;
+        inProgress = false;
+      });
     }
   }
 
@@ -354,9 +379,9 @@ class _GalleryModeState extends State<_GalleryMode>
       },
       onPointerMove: (event) {
         if (isLongPressing) {
-          var controller = photoViewControllers[reader.page]!;
+          var controller = photoViewControllers[reader.page];
           Offset value = event.delta;
-          if (isLongPressing) {
+          if (isLongPressing && controller != null) {
             controller.updateMultiple(position: controller.position + value);
           }
         }
@@ -564,8 +589,8 @@ class _GalleryModeState extends State<_GalleryMode>
       context.readerScaffold.addImageFavorite();
       return;
     }
-    var controller = photoViewControllers[reader.page]!;
-    controller.onDoubleClick?.call();
+    var controller = photoViewControllers[reader.page];
+    controller?.onDoubleClick?.call();
   }
 
   @override
@@ -573,8 +598,11 @@ class _GalleryModeState extends State<_GalleryMode>
     if (!appdata.settings['enableLongPressToZoom'] || fingers != 1) {
       return;
     }
-    var photoViewController = photoViewControllers[reader.page]!;
-    double target = photoViewController.getInitialScale!.call()! * 1.75;
+    var photoViewController = photoViewControllers[reader.page];
+    // Still loading, a failed image or the comments page: nothing to zoom.
+    final initialScale = photoViewController?.getInitialScale?.call();
+    if (photoViewController == null || initialScale == null) return;
+    double target = initialScale * 1.75;
     var size = reader.size;
     Offset zoomPosition;
     if (appdata.settings['longPressZoomPosition'] != 'center') {
@@ -594,10 +622,11 @@ class _GalleryModeState extends State<_GalleryMode>
     if (!appdata.settings['enableLongPressToZoom'] || !isLongPressing) {
       return;
     }
-    var photoViewController = photoViewControllers[reader.page]!;
-    double target = photoViewController.getInitialScale!.call()!;
-    photoViewController.animateScale?.call(target);
     isLongPressing = false;
+    var photoViewController = photoViewControllers[reader.page];
+    final target = photoViewController?.getInitialScale?.call();
+    if (photoViewController == null || target == null) return;
+    photoViewController.animateScale?.call(target);
   }
 
   Timer? keyRepeatTimer;
@@ -858,6 +887,8 @@ class _ContinuousModeState extends State<_ContinuousMode>
   }
 
   void cacheImages(int current) {
+    // Called with a delay; the chapter may already have changed.
+    if (!mounted || reader.images == null) return;
     for (int i = current + 1; i <= current + preCacheCount; i++) {
       if (i <= reader.maxPage && !cached[i]) {
         _preDownloadImage(i, context);
@@ -1293,7 +1324,7 @@ ImageProvider _createImageProviderFromKey(
     reader.type.comicSource?.key,
     reader.cid,
     reader.eid,
-    reader.page,
+    page,
     enableResize: reader
         .mode
         .isContinuous, // For continuous mode, we need to resize the image to improve performance

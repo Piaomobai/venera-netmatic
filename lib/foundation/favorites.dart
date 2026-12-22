@@ -270,8 +270,6 @@ class LocalFavoritesManager with ChangeNotifier, Init {
             where id == ? and type == ?;
           """, [translatedTags, comic.id, comic.type.value]);
         }
-      } else {
-        break;
       }
     }
     await appdata.ensureInit();
@@ -525,6 +523,25 @@ class LocalFavoritesManager with ChangeNotifier, Init {
     return folderNames.contains(name);
   }
 
+  /// Names of the tables that are not folders, or that SQLite keeps.
+  static bool isReservedFolderName(String name) {
+    final lower = name.toLowerCase();
+    return lower == 'folder_order' ||
+        lower == 'folder_sync' ||
+        lower.startsWith('sqlite_');
+  }
+
+  /// Whether a folder already uses [name]. Table names ignore ASCII case, so
+  /// `abc` cannot be created next to `ABC`.
+  bool isFolderNameTaken(String name) {
+    String fold(String s) => s.replaceAllMapped(
+      RegExp('[A-Z]'),
+      (m) => m[0]!.toLowerCase(),
+    );
+    final wanted = fold(name);
+    return folderNames.any((folder) => fold(folder) == wanted);
+  }
+
   /// create a folder
   String createFolder(String name, [bool renameWhenInvalidName = false]) {
     if (name.isEmpty) {
@@ -547,14 +564,21 @@ class LocalFavoritesManager with ChangeNotifier, Init {
         throw Exception('Folder name cannot contain "');
       }
     }
-    if (existsFolder(name)) {
+    if (isReservedFolderName(name)) {
+      if (renameWhenInvalidName) {
+        name = '_$name';
+      } else {
+        throw Exception('This folder name is reserved');
+      }
+    }
+    if (isFolderNameTaken(name)) {
       if (renameWhenInvalidName) {
         var prevName = name;
         int i = 0;
-        while (existsFolder(i.toString())) {
+        while (isFolderNameTaken('$prevName$i')) {
           i++;
         }
-        name = prevName + i.toString();
+        name = '$prevName$i';
       } else {
         throw Exception("Folder is existing");
       }
@@ -746,8 +770,8 @@ class LocalFavoritesManager with ChangeNotifier, Init {
     try {
       for (var item in items) {
         _db.execute("""
-          insert or ignore into "$targetFolder" (id, name, author, type, tags, cover_path, time, display_order)
-          select id, name, author, type, tags, cover_path, time, ?
+          insert or ignore into "$targetFolder" (id, name, author, type, tags, cover_path, time, translated_tags, display_order)
+          select id, name, author, type, tags, cover_path, time, translated_tags, ?
           from "$sourceFolder"
           where id == ? and type == ?;
         """, [displayOrder, item.id, item.type.value]);
@@ -789,8 +813,8 @@ class LocalFavoritesManager with ChangeNotifier, Init {
     try {
       for (var item in items) {
         _db.execute("""
-          insert or ignore into "$targetFolder" (id, name, author, type, tags, cover_path, time, display_order)
-          select id, name, author, type, tags, cover_path, time, ?
+          insert or ignore into "$targetFolder" (id, name, author, type, tags, cover_path, time, translated_tags, display_order)
+          select id, name, author, type, tags, cover_path, time, translated_tags, ?
           from "$sourceFolder"
           where id == ? and type == ?;
         """, [displayOrder, item.id, item.type.value]);
@@ -957,16 +981,31 @@ class LocalFavoritesManager with ChangeNotifier, Init {
   }
 
   void rename(String before, String after) {
-    if (existsFolder(after)) {
+    if (before == after) return;
+    // Changing only the case of a name is allowed.
+    final caseOnly = before.toLowerCase() == after.toLowerCase();
+    if (existsFolder(after) || (!caseOnly && isFolderNameTaken(after))) {
       throw "Name already exists!";
     }
-    if (after.contains('"')) {
+    if (after.isEmpty ||
+        after.contains('"') ||
+        isReservedFolderName(after)) {
       throw "Invalid name";
     }
-    _db.execute("""
-      ALTER TABLE "$before"
-      RENAME TO "$after";
-    """);
+    if (caseOnly) {
+      // SQLite refuses a rename that only changes the case of the table.
+      var temporary = '${before}_renaming';
+      while (isFolderNameTaken(temporary)) {
+        temporary = '${temporary}_';
+      }
+      _db.execute('ALTER TABLE "$before" RENAME TO "$temporary";');
+      _db.execute('ALTER TABLE "$temporary" RENAME TO "$after";');
+    } else {
+      _db.execute("""
+        ALTER TABLE "$before"
+        RENAME TO "$after";
+      """);
+    }
     _db.execute("""
       update folder_order
       set folder_name = ?
@@ -1069,25 +1108,18 @@ class LocalFavoritesManager with ChangeNotifier, Init {
         WHERE name LIKE ?1 ESCAPE '\\' OR author LIKE ?1 ESCAPE '\\'
           OR tags LIKE ?1 ESCAPE '\\' OR translated_tags LIKE ?1 ESCAPE '\\';
       """, [pattern]);
-      for (var comic in res) {
-        comics.add(FavoriteItem.fromRow(comic));
+      for (var row in res) {
+        final comic = FavoriteItem.fromRow(row);
+        if (keywordList.skip(1).every((word) => _matchesWord(comic, word))) {
+          comics.add(comic);
+        }
       }
       if (comics.length > 200) {
         break;
       }
     }
 
-    bool test(FavoriteItem comic, String keyword) =>
-        _matchesWord(comic, keyword);
-
-    return comics.where((element) {
-      for (var i = 1; i < keywordList.length; i++) {
-        if (!test(element, keywordList[i])) {
-          return false;
-        }
-      }
-      return true;
-    }).toList();
+    return comics.toList();
   }
 
   void editTags(String id, String folder, List<String> tags) {
@@ -1136,17 +1168,17 @@ class LocalFavoritesManager with ChangeNotifier, Init {
   void fromJson(String json) {
     var data = jsonDecode(json);
     var folder = data["name"];
-    if (folder == null || folder is! String) {
+    if (folder == null || folder is! String || data["comics"] is! List) {
       throw "Invalid data";
     }
-    if (existsFolder(folder)) {
+    if (isFolderNameTaken(folder)) {
       int i = 0;
-      while (existsFolder("$folder($i)")) {
+      while (isFolderNameTaken("$folder($i)")) {
         i++;
       }
       folder = "$folder($i)";
     }
-    createFolder(folder);
+    folder = createFolder(folder, true);
     for (var comic in data["comics"]) {
       try {
         addComic(folder, FavoriteItem.fromJson(comic));

@@ -6,6 +6,7 @@ import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/comic_type.dart';
 import 'package:venera_netmatic/foundation/local.dart';
+import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/network/images.dart';
 import 'package:venera_netmatic/utils/io.dart';
 import '../history.dart';
@@ -64,50 +65,70 @@ class ImageFavoritesProvider
     return image;
   }
 
+  static File _cacheFile(String key) => File(
+    FilePath.join(
+      App.cachePath,
+      'image_favorites',
+      md5.convert(key.codeUnits).toString(),
+    ),
+  );
+
   Future<void> writeToCache(Uint8List image) async {
-    var fileName = md5.convert(key.codeUnits).toString();
-    var file = File(FilePath.join(App.cachePath, 'image_favorites', fileName));
-    if (!file.existsSync()) {
-      file.createSync(recursive: true);
+    try {
+      var file = _cacheFile(key);
+      if (!file.existsSync()) {
+        file.createSync(recursive: true);
+      }
+      await file.writeAsBytes(image);
+    } catch (e, s) {
+      // The image is already loaded; a full disk must not hide it.
+      Log.error('Image Favorites', e, s);
     }
-    await file.writeAsBytes(image);
   }
 
   Future<Uint8List?> readFromCache() async {
-    var fileName = md5.convert(key.codeUnits).toString();
-    var file = File(FilePath.join(App.cachePath, 'image_favorites', fileName));
+    var file = _cacheFile(key);
     if (!file.existsSync()) {
       return null;
     }
-    return await file.readAsBytes();
+    final data = await file.readAsBytes();
+    return data.isEmpty ? null : data;
   }
 
   /// Delete a image favorite cache
   static Future<void> deleteFromCache(ImageFavorite imageFavorite) async {
-    var fileName = md5.convert(imageFavorite.imageKey.codeUnits).toString();
-    var file = File(FilePath.join(App.cachePath, 'image_favorites', fileName));
+    var file = _cacheFile(ImageFavoritesProvider(imageFavorite).key);
     if (file.existsSync()) {
       await file.delete();
     }
   }
 
+  /// The page from a downloaded copy of the comic, so that it shows offline.
   Future<Uint8List?> getImageFromLocal() async {
-    var localComic =
-        LocalManager().find(sourceKey, ComicType.fromKey(sourceKey));
+    final type = ComicType.fromKey(sourceKey);
+    var localComic = LocalManager().find(cid, type);
     if (localComic == null) {
       return null;
     }
-    var epIndex = localComic.chapters?.ids.toList().indexOf(eid) ?? -1;
-    if (epIndex == -1 && localComic.hasChapters) {
+    if (localComic.hasChapters &&
+        !localComic.downloadedChapters.contains(eid)) {
       return null;
     }
-    var images = await LocalManager().getImages(
-      sourceKey,
-      ComicType.fromKey(sourceKey),
-      epIndex,
-    );
-    var data = await File(images[page]).readAsBytes();
-    return data;
+    try {
+      var images = await LocalManager().getImages(
+        cid,
+        type,
+        localComic.hasChapters ? eid : 1,
+      );
+      // Pages are numbered from 1.
+      if (page < 1 || page > images.length) return null;
+      return await File(
+        images[page - 1].replaceFirst('file://', ''),
+      ).readAsBytes();
+    } catch (e) {
+      Log.error('Image Favorites', 'Cannot read the downloaded page: $e');
+      return null;
+    }
   }
 
   Future<Uint8List> getImageFromNetwork(
