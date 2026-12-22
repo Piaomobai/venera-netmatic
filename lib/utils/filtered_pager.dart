@@ -191,11 +191,14 @@ class FilteredPager extends ChangeNotifier {
   Future<void> _lock = Future.value();
 
   /// 读取筛选后的第 [page] 页（从 1 开始）。并发调用按顺序执行。
-  Future<Res<List<Comic>>> loadPage(int page) {
+  ///
+  /// [maxScannedPages] 限制累计扫描的来源页数（用于多源预览）。到达后只返回
+  /// 已找到的结果，不算暂停：之后不带限制的读取会接着扫描。
+  Future<Res<List<Comic>>> loadPage(int page, {int? maxScannedPages}) {
     var completer = Completer<Res<List<Comic>>>();
     _lock = _lock.then((_) async {
       try {
-        completer.complete(await _load(page));
+        completer.complete(await _load(page, maxScannedPages));
       } catch (e, s) {
         completer.completeError(e, s);
       }
@@ -203,7 +206,7 @@ class FilteredPager extends ChangeNotifier {
     return completer.future;
   }
 
-  Future<Res<List<Comic>>> _load(int page) async {
+  Future<Res<List<Comic>>> _load(int page, int? maxScannedPages) async {
     if (page < 1) page = 1;
     lastRequestedPage = page;
     var need = page * pageSize;
@@ -215,6 +218,7 @@ class FilteredPager extends ChangeNotifier {
         pauseReason = FilterPauseReason.user;
         break;
       }
+      if (maxScannedPages != null && scannedPages >= maxScannedPages) break;
       if (round >= scanLimit) {
         pauseReason = FilterPauseReason.scanLimit;
         break;

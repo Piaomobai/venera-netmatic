@@ -14,13 +14,13 @@ import 'package:venera_netmatic/utils/tags_translation.dart';
 import 'package:venera_netmatic/utils/translations.dart';
 
 class _FakeSource implements ComicSource {
-  _FakeSource(this.searchPageData);
+  _FakeSource(this.searchPageData, {this.key = 'ui-multi'});
 
   @override
-  String get key => 'ui-multi';
+  final String key;
 
   @override
-  String get name => 'UiSource';
+  String get name => key == 'ui-multi' ? 'UiSource' : key;
 
   @override
   final SearchPageData? searchPageData;
@@ -86,6 +86,85 @@ void main() {
 
   // 手机竖屏、平板和桌面窗口宽度下都应能正常布局。
   const sizes = [Size(320, 640), Size(768, 1024), Size(1280, 800)];
+
+  for (final size in sizes) {
+    testWidgets('preview settings at ${size.width.toInt()}px', (tester) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: MultiTagScanSettingsView())),
+      );
+      expect(MultiTagSearchSettings.previewPages, 3);
+      final ten = find.text('10 pages, up to 54 requests per source');
+      await tester.scrollUntilVisible(
+        ten,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('3 pages, up to 19 requests per source'), findsOneWidget);
+      expect(find.text('5 pages, up to 29 requests per source'), findsOneWidget);
+      await tester.ensureVisible(ten);
+      await tester.runAsync(() async {
+        await tester.tap(ten);
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      });
+      await tester.pumpAndSettle();
+      expect(MultiTagSearchSettings.previewPages, 10);
+      expect(tester.takeException(), isNull);
+      appdata.settings['multiTagPreviewPages'] = 3;
+    });
+  }
+
+  testWidgets('multi-source preview stops after the configured pages', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final requests = <String, List<int>>{'ui-a': [], 'ui-b': []};
+    for (final key in requests.keys) {
+      ComicSourceManager().add(
+        _FakeSource(
+          // 只有单个标签的漫画，组合很稀有：每页都凑不满预览。
+          SearchPageData(null, (query, page, options) async {
+            requests[key]!.add(page);
+            return Res([
+              // 标题里不能带查询词，否则会按标题命中。
+              _comic('${requests[key]!.length}', ['全彩']),
+            ], subData: 1000);
+          }, null),
+          key: key,
+        ),
+      );
+      addTearDown(() => ComicSourceManager().remove(key));
+    }
+    appdata.settings['searchSources'] = requests.keys.toList();
+    addTearDown(() => appdata.settings['searchSources'] = ['ui-multi']);
+
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(body: MultiTagSearchResultPage(text: '連褲襪 全彩')),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await tester.pumpAndSettle();
+    // 设置页标出的上限：3 页 × (组合查询 + 4 种写法) + 自动起点的 4 个估算请求。
+    const limit = 19;
+    for (final list in requests.values) {
+      expect(list, isNotEmpty);
+      expect(list.length, lessThanOrEqualTo(limit));
+      expect(list.reduce((a, b) => a > b ? a : b), lessThanOrEqualTo(3));
+    }
+    expect(find.text('No matches yet. Tap to keep searching.'), findsNWidgets(2));
+    expect(find.text('No comics match all tags'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(minutes: 1));
+  });
 
   for (final size in sizes) {
     testWidgets('results page at ${size.width.toInt()}px', (tester) async {

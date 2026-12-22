@@ -64,6 +64,33 @@ LocalTagFilter _filter(List<String> terms) {
 
 void main() {
   group('FilteredPager', () {
+    test('a preview scan limit is cumulative and does not pause', () async {
+      var source = _FakeSource([
+        for (var p = 0; p < 30; p++) _page(p * 10, 10, every: 1000),
+      ]);
+      var pager = FilteredPager(
+        fetch: filteredFetchFromPages(source.load, _filter(['連褲襪'])),
+        pageSize: 10,
+      );
+      await pager.loadPage(1, maxScannedPages: 3);
+      expect(source.requested, [1, 2, 3]);
+      expect(pager.paused, isFalse);
+      expect(pager.exhausted, isFalse);
+
+      // 预览重新读取时不会再发请求。
+      await pager.loadPage(1, maxScannedPages: 3);
+      expect(source.requested, [1, 2, 3]);
+
+      // 调大页数后只补扫差额。
+      await pager.loadPage(1, maxScannedPages: 5);
+      expect(source.requested, [1, 2, 3, 4, 5]);
+
+      // 打开完整结果页（不带限制）时从暂停位置接着扫描。
+      await pager.loadPage(1);
+      expect(source.requested.length, greaterThan(5));
+      expect(source.requested[5], 6);
+    });
+
     test(
       'fills fixed-size pages and only knows the total at the end',
       () async {
