@@ -37,6 +37,34 @@ abstract class DownloadTask with ChangeNotifier {
   /// archive extraction, NAS upload) so idle stall detection does not abort them.
   int get activityToken => _activityToken;
 
+  /// The NAS connection the finished download is uploaded to; null keeps it on
+  /// this device only.
+  String? get nasConnectionId => null;
+
+  set nasConnectionId(String? value) {}
+
+  /// Downloaded, but the NAS did not take it. The comic is not in the local
+  /// library until the upload succeeds or is given up.
+  bool get failedAtNasUpload =>
+      isError &&
+      nasConnectionId != null &&
+      message.startsWith(_nasUploadFailed);
+
+  /// Gives up the NAS upload of this task and of every queued download bound
+  /// for the same connection, so the queue can go on while the NAS is away.
+  /// A later NAS sync uploads the comics.
+  void keepLocalOnly() {
+    final connectionId = nasConnectionId;
+    if (connectionId == null) return;
+    for (final task in LocalManager().downloadingTasks) {
+      if (task.nasConnectionId == connectionId) task.nasConnectionId = null;
+    }
+    // Only the first task of the queue may run.
+    LocalManager().moveToFirst(this);
+    resume();
+    unawaited(LocalManager().saveCurrentDownloadingTasks());
+  }
+
   @protected
   void markActivity() {
     _activityToken++;
@@ -167,7 +195,8 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     this.nasConnectionId,
   });
 
-  final String? nasConnectionId;
+  @override
+  String? nasConnectionId;
 
   @override
   void cancel() {
@@ -1050,7 +1079,8 @@ class ArchiveDownloadTask extends DownloadTask {
     source = ComicSource.find(comic.sourceKey)!;
   }
 
-  final String? nasConnectionId;
+  @override
+  String? nasConnectionId;
 
   FileDownloader? _downloader;
 

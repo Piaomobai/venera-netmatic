@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:venera_netmatic/components/components.dart';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/cache_manager.dart';
+import 'package:venera_netmatic/foundation/image_provider/local_comic_image.dart';
 import 'package:venera_netmatic/foundation/local.dart';
 import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/foundation/nas/nas_manager.dart';
@@ -198,6 +199,11 @@ class _StorageManagerPageState extends State<StorageManagerPage> {
   List<LocalComic> get _selectedComics =>
       _all.where((comic) => _selected.contains(_keyOf(comic))).toList();
 
+  /// Checkboxes and the bulk actions only show while something is selected.
+  bool get _selecting => _selected.isNotEmpty;
+
+  void _clearSelection() => setState(_selected.clear);
+
   void _toggleSelection(LocalComic comic) {
     final key = _keyOf(comic);
     setState(() {
@@ -275,10 +281,18 @@ class _StorageManagerPageState extends State<StorageManagerPage> {
   @override
   Widget build(BuildContext context) {
     final visible = _visible;
-    return Scaffold(
+    final body = Scaffold(
       body: SmoothCustomScrollView(
         slivers: [
           SliverAppbar(
+            leading: _selecting
+                ? IconButton(
+                    key: const Key('storage-cancel-selection'),
+                    tooltip: 'Cancel'.tl,
+                    icon: const Icon(Icons.close),
+                    onPressed: _clearSelection,
+                  )
+                : null,
             title: Text(
               _selected.isEmpty
                   ? 'Storage'.tl
@@ -293,7 +307,16 @@ class _StorageManagerPageState extends State<StorageManagerPage> {
                   isLoading: NasManager.instance.isSyncing,
                   onPressed: _syncToNas,
                 ),
-              if (_selected.isNotEmpty)
+              if (_selecting)
+                Button.icon(
+                  key: const Key('storage-select-all'),
+                  icon: const Icon(Icons.select_all),
+                  tooltip: 'Select All'.tl,
+                  onPressed: () => setState(
+                    () => _selected.addAll(_visible.map(_keyOf)),
+                  ),
+                ),
+              if (_selecting)
                 Button.icon(
                   key: const Key('storage-delete'),
                   icon: const Icon(Icons.delete_outline),
@@ -336,6 +359,7 @@ class _StorageManagerPageState extends State<StorageManagerPage> {
                   comic: comic,
                   size: _sizes[comic.directory],
                   scanning: _scanning && !_sizes.containsKey(comic.directory),
+                  selecting: _selecting,
                   selected: _selected.contains(_keyOf(comic)),
                   onToggle: () => _toggleSelection(comic),
                   onOpenFolder: () => openComicFolder(comic),
@@ -347,6 +371,14 @@ class _StorageManagerPageState extends State<StorageManagerPage> {
           const SliverPadding(padding: EdgeInsets.only(bottom: 32)),
         ],
       ),
+    );
+    // Back leaves the selection before it leaves the page.
+    return PopScope(
+      canPop: !_selecting,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) _clearSelection();
+      },
+      child: body,
     );
   }
 
@@ -499,13 +531,15 @@ class _StorageManagerPageState extends State<StorageManagerPage> {
   }
 }
 
-/// One row of the storage list.
+/// One row of the storage list: cover, title, size. Tapping reads the comic;
+/// a long press starts selecting.
 class _ComicStorageTile extends StatelessWidget {
   const _ComicStorageTile({
     super.key,
     required this.comic,
     required this.size,
     required this.scanning,
+    required this.selecting,
     required this.selected,
     required this.onToggle,
     required this.onOpenFolder,
@@ -516,11 +550,33 @@ class _ComicStorageTile extends StatelessWidget {
   final LocalComic comic;
   final int? size;
   final bool scanning;
+  final bool selecting;
   final bool selected;
   final VoidCallback onToggle;
   final VoidCallback onOpenFolder;
   final VoidCallback onManageChapters;
   final VoidCallback onDelete;
+
+  List<MenuEntry> _menu(BuildContext context) => [
+    MenuEntry(text: 'Select'.tl, icon: Icons.check, onClick: onToggle),
+    MenuEntry(
+      text: 'Open folder'.tl,
+      icon: Icons.folder_open,
+      onClick: onOpenFolder,
+    ),
+    if ((comic.chapters?.length ?? 0) > 0)
+      MenuEntry(
+        text: 'Manage chapters'.tl,
+        icon: Icons.list_alt,
+        onClick: onManageChapters,
+      ),
+    MenuEntry(
+      text: 'Delete'.tl,
+      icon: Icons.delete_outline,
+      color: Theme.of(context).colorScheme.error,
+      onClick: onDelete,
+    ),
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -543,36 +599,68 @@ class _ComicStorageTile extends StatelessWidget {
       subtitle.write('  |  ${comic.subtitle}');
     }
 
-    return CheckboxListTile(
-      value: selected,
-      onChanged: (_) => onToggle(),
-      title: Text(comic.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-        subtitle.toString(),
-        style: ts.s12,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-      ),
-      secondary: MenuButton(
-        entries: [
-          MenuEntry(
-            text: 'Open folder'.tl,
-            icon: Icons.folder_open,
-            onClick: onOpenFolder,
+    return Material(
+      color: selected
+          ? context.colorScheme.secondaryContainer.toOpacity(0.72)
+          : Colors.transparent,
+      child: InkWell(
+        onTap: selecting ? onToggle : comic.read,
+        onLongPress: onToggle,
+        onSecondaryTapDown: (details) =>
+            showMenuX(context, details.globalPosition, _menu(context)),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+          child: Row(
+            children: [
+              Container(
+                width: 52,
+                height: 72,
+                clipBehavior: Clip.antiAlias,
+                decoration: BoxDecoration(
+                  color: context.colorScheme.secondaryContainer,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: AnimatedImage(
+                  image: LocalComicImageProvider(comic),
+                  width: double.infinity,
+                  height: double.infinity,
+                  fit: BoxFit.cover,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      comic.title,
+                      style: ts.s14,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      subtitle.toString(),
+                      style: ts.s12,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              // Same width either way, so the text does not jump.
+              SizedBox(
+                width: 48,
+                child: Center(
+                  child: selecting
+                      ? Checkbox(value: selected, onChanged: (_) => onToggle())
+                      : MenuButton(entries: _menu(context)),
+                ),
+              ),
+            ],
           ),
-          if (total > 0)
-            MenuEntry(
-              text: 'Manage chapters'.tl,
-              icon: Icons.list_alt,
-              onClick: onManageChapters,
-            ),
-          MenuEntry(
-            text: 'Delete'.tl,
-            icon: Icons.delete_outline,
-            color: Theme.of(context).colorScheme.error,
-            onClick: onDelete,
-          ),
-        ],
+        ),
       ),
     );
   }

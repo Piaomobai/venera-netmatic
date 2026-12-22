@@ -105,6 +105,35 @@ class _NasSettingsViewState extends State<NasSettingsView> {
     );
   }
 
+  /// What the download button does while NAS connections exist.
+  Widget _destinationSetting(List<NasConnection> connections) {
+    final values = <String?>[
+      null,
+      rememberedLocalDestination,
+      for (final connection in connections) connection.id,
+    ];
+    final labels = <String>[
+      'Ask every time'.tl,
+      'Local storage'.tl,
+      for (final connection in connections) connection.name,
+    ];
+    final index = values.indexOf(rememberedDownloadDestination);
+    return ListTile(
+      key: const Key('nas-download-destination'),
+      contentPadding: EdgeInsets.zero,
+      title: Text('Download destination'.tl),
+      trailing: Select(
+        // A deleted connection is no longer remembered.
+        current: labels[index < 0 ? 0 : index],
+        values: labels,
+        onTap: (i) async {
+          await rememberDownloadDestination(values[i]);
+          if (mounted) setState(() {});
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final connections = manager.connections;
@@ -205,12 +234,19 @@ class _NasSettingsViewState extends State<NasSettingsView> {
             SelectableText(_message!),
           ],
           const SizedBox(height: 16),
-          FilledButton.icon(
-            key: const Key('nas-add'),
-            onPressed: manager.isSyncing ? null : () => _edit(),
-            icon: const Icon(Icons.add),
-            label: Text('Add NAS connection'.tl),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: FilledButton.icon(
+              key: const Key('nas-add'),
+              onPressed: manager.isSyncing ? null : () => _edit(),
+              icon: const Icon(Icons.add),
+              label: Text('Add NAS connection'.tl),
+            ),
           ),
+          if (connections.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            _destinationSetting(connections),
+          ],
         ],
       ),
     );
@@ -349,7 +385,7 @@ class _NasConnectionEditorState extends State<NasConnectionEditor> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: Appbar(
         title: Text(
           widget.existing == null
               ? 'Add NAS connection'.tl
@@ -361,23 +397,22 @@ class _NasConnectionEditorState extends State<NasConnectionEditor> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            DropdownButtonFormField<NasProtocol>(
-              initialValue: _protocol,
-              decoration: InputDecoration(
-                border: const OutlineInputBorder(),
-                labelText: 'Protocol'.tl,
-              ),
-              items: NasProtocol.values
-                  .map(
-                    (value) => DropdownMenuItem(
-                      value: value,
-                      child: Text(value.name.toUpperCase()),
-                    ),
-                  )
-                  .toList(),
-              onChanged: (value) =>
-                  setState(() => _protocol = value ?? _protocol),
+            Text('Protocol'.tl, style: ts.s14),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final value in NasProtocol.values)
+                  OptionChip(
+                    key: Key('nas-protocol-${value.name}'),
+                    text: value.name.toUpperCase(),
+                    isSelected: value == _protocol,
+                    onTap: () => setState(() => _protocol = value),
+                  ),
+              ],
             ),
+            const SizedBox(height: 6),
             const SizedBox(height: 10),
             _field(
               _name,

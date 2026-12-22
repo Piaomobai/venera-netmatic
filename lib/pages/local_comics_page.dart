@@ -70,6 +70,11 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
 
   bool searchMode = false;
 
+  /// Whether the grid is split into one section per comic source. Off, the
+  /// whole library is one grid in the chosen sort order.
+  late bool groupBySource =
+      appdata.implicitData["local_group_by_source"] != false;
+
   bool multiSelectMode = false;
 
   Map<LocalComic, bool> selectedComics = {};
@@ -147,6 +152,7 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
   }
 
   void sort() {
+    var group = groupBySource;
     showDialog(
       context: context,
       builder: (context) {
@@ -175,6 +181,13 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                       title: Text("Date Desc".tl),
                       value: LocalSortType.timeDesc,
                     ),
+                    const Divider(),
+                    SwitchListTile(
+                      key: const Key('local-group-by-source'),
+                      title: Text("Group by source".tl),
+                      value: group,
+                      onChanged: (v) => setState(() => group = v),
+                    ),
                   ],
                 ),
               ),
@@ -182,7 +195,9 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                 FilledButton(
                   onPressed: () {
                     appdata.implicitData["local_sort"] = sortType.value;
+                    appdata.implicitData["local_group_by_source"] = group;
                     appdata.writeImplicitData();
+                    groupBySource = group;
                     Navigator.pop(context);
                     update();
                   },
@@ -425,7 +440,7 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
     );
   }
 
-  /// The library grouped by comic source.
+  /// The library, grouped by comic source unless the user turned that off.
   ///
   /// Downloads are stored on disk as `<source>/<author>/<title>`; this surfaces
   /// the same grouping in the app so the hierarchy is visible while browsing.
@@ -435,7 +450,12 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
     if (comics.isEmpty) {
       return;
     }
+    if (!groupBySource) {
+      yield buildGroupGrid(comics);
+      return;
+    }
     final groups = LocalComicsPage.groupBySource(comics);
+    final localKey = LocalManager.sourceFolderName(ComicType.local);
     var index = 0;
     for (final entry in groups.entries) {
       if (index > 0) {
@@ -443,7 +463,10 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
         yield const SliverToBoxAdapter(child: Divider(height: 1));
       }
       index++;
-      yield buildGroupTitle(entry.key, entry.value.length);
+      // Imported comics live in a folder named "local"; that is a directory
+      // name, not something to show.
+      final title = entry.key == localKey ? "Local import".tl : entry.key;
+      yield buildGroupTitle(title, entry.value.length);
       yield buildGroupGrid(entry.value);
     }
   }

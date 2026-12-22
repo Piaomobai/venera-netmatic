@@ -37,9 +37,18 @@ class ComicTile extends StatelessWidget {
     this.heroID,
     this.highlightTag,
     this.badgeColor,
+    this.image,
+    this.showDefaultMenu = true,
   });
 
   final Comic comic;
+
+  /// Cover to show instead of the one derived from [comic].
+  final ImageProvider? image;
+
+  /// Off for comics that are not from a source or the local library, such as
+  /// those on a NAS: only [menuOptions] are offered then.
+  final bool showDefaultMenu;
 
   /// 返回 true 的标签会以强调色显示，例如多标签搜索命中的标签。
   final bool Function(String tag)? highlightTag;
@@ -100,40 +109,42 @@ class ComicTile extends StatelessWidget {
 
   void showMenu(Offset location, BuildContext context) {
     showMenuX(App.rootContext, location, [
-      MenuEntry(
-        icon: Icons.chrome_reader_mode_outlined,
-        text: 'Details'.tl,
-        onClick: () {
-          App.mainNavigatorKey?.currentContext?.to(
-            () => ComicPage(
-              id: comic.id,
-              sourceKey: comic.sourceKey,
-              cover: comic.cover,
-              title: comic.title,
-            ),
-          );
-        },
-      ),
-      MenuEntry(
-        icon: Icons.copy,
-        text: 'Copy Title'.tl,
-        onClick: () {
-          Clipboard.setData(ClipboardData(text: comic.title));
-          App.rootContext.showMessage(message: 'Title copied'.tl);
-        },
-      ),
-      MenuEntry(
-        icon: Icons.stars_outlined,
-        text: 'Add to favorites'.tl,
-        onClick: () {
-          addFavorite([comic]);
-        },
-      ),
-      MenuEntry(
-        icon: Icons.block,
-        text: 'Block'.tl,
-        onClick: () => block(context),
-      ),
+      if (showDefaultMenu) ...[
+        MenuEntry(
+          icon: Icons.chrome_reader_mode_outlined,
+          text: 'Details'.tl,
+          onClick: () {
+            App.mainNavigatorKey?.currentContext?.to(
+              () => ComicPage(
+                id: comic.id,
+                sourceKey: comic.sourceKey,
+                cover: comic.cover,
+                title: comic.title,
+              ),
+            );
+          },
+        ),
+        MenuEntry(
+          icon: Icons.copy,
+          text: 'Copy Title'.tl,
+          onClick: () {
+            Clipboard.setData(ClipboardData(text: comic.title));
+            App.rootContext.showMessage(message: 'Title copied'.tl);
+          },
+        ),
+        MenuEntry(
+          icon: Icons.stars_outlined,
+          text: 'Add to favorites'.tl,
+          onClick: () {
+            addFavorite([comic]);
+          },
+        ),
+        MenuEntry(
+          icon: Icons.block,
+          text: 'Block'.tl,
+          onClick: () => block(context),
+        ),
+      ],
       ...?menuOptions,
     ]);
   }
@@ -210,7 +221,7 @@ class ComicTile extends StatelessWidget {
   }
 
   Widget buildImage(BuildContext context) {
-    var image = _findImageProvider(comic);
+    var image = this.image ?? _findImageProvider(comic);
     if (image == null) {
       return const SizedBox();
     }
@@ -798,9 +809,15 @@ class SliverGridComics extends StatefulWidget {
     this.overlayBuilder,
     this.selections,
     this.highlightTag,
+    this.imageBuilder,
+    this.showDefaultMenu = true,
   });
 
   final List<Comic> comics;
+
+  final ImageProvider? Function(Comic comic)? imageBuilder;
+
+  final bool showDefaultMenu;
 
   final bool Function(Comic comic, String tag)? highlightTag;
 
@@ -894,6 +911,8 @@ class _SliverGridComicsState extends State<SliverGridComics> {
       onLongPressed: widget.onLongPressed,
       overlayBuilder: widget.overlayBuilder,
       highlightTag: widget.highlightTag,
+      imageBuilder: widget.imageBuilder,
+      showDefaultMenu: widget.showDefaultMenu,
     );
   }
 }
@@ -911,11 +930,17 @@ class _SliverGridComics extends StatelessWidget {
     this.overlayBuilder,
     this.selection,
     this.highlightTag,
+    this.imageBuilder,
+    this.showDefaultMenu = true,
   });
 
   final List<Comic> comics;
 
   final List<int> heroIDs;
+
+  final ImageProvider? Function(Comic comic)? imageBuilder;
+
+  final bool showDefaultMenu;
 
   final bool Function(Comic comic, String tag)? highlightTag;
 
@@ -948,6 +973,8 @@ class _SliverGridComics extends StatelessWidget {
             : selection![comics[index]] ?? false;
         var comic = ComicTile(
           comic: comics[index],
+          image: imageBuilder?.call(comics[index]),
+          showDefaultMenu: showDefaultMenu,
           badge: badge,
           badgeColor: badgeColorBuilder?.call(comics[index]),
           menuOptions: menuBuilder?.call(comics[index]),

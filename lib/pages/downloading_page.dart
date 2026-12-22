@@ -129,6 +129,18 @@ class _DownloadingPageState extends State<DownloadingPage> {
               style: ts.s18.bold,
             ),
           const Spacer(),
+          if (first?.failedAtNasUpload == true)
+            Flexible(
+              child: TextButton(
+                key: const Key('download-keep-local'),
+                onPressed: first!.keepLocalOnly,
+                child: Text(
+                  "Keep on this device only".tl,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
           if (first?.isPaused == true || first?.isError == true)
             OutlinedButton(
               child: Row(
@@ -246,6 +258,12 @@ class _DownloadTaskTileState extends State<_DownloadTaskTile> {
                             widget.task.cancel();
                           },
                         ),
+                        if (widget.task.failedAtNasUpload)
+                          MenuEntry(
+                            icon: Icons.phone_android,
+                            text: "Keep on this device only".tl,
+                            onClick: widget.task.keepLocalOnly,
+                          ),
                         MenuEntry(
                           icon: Icons.vertical_align_top,
                           text: "Move To First".tl,

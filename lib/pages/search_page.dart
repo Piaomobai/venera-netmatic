@@ -42,6 +42,8 @@ class _SearchPageState extends State<SearchPage> {
   /// 多标签模糊搜索模式：与聚合搜索互斥，可多选漫画源。
   bool multiTagSearch = false;
 
+  bool showMultiTagOptions = false;
+
   Set<String> multiTagSources = {};
 
   var focusNode = FocusNode();
@@ -374,10 +376,29 @@ class _SearchPageState extends State<SearchPage> {
 
   Widget buildSearchOptions() {
     if (multiTagSearch) {
+      // Collapsed by default, so the search history stays on screen.
       return SliverToBoxAdapter(
-        child: MultiTagSearchOptionsView(
-          text: controller.text,
-          onChanged: update,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ListTile(
+              key: const Key('multi-tag-options'),
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.tune),
+              title: Text("Search options".tl),
+              trailing: Icon(
+                showMultiTagOptions ? Icons.expand_less : Icons.expand_more,
+              ),
+              onTap: () => setState(
+                () => showMultiTagOptions = !showMultiTagOptions,
+              ),
+            ),
+            if (showMultiTagOptions)
+              MultiTagSearchOptionsView(
+                text: controller.text,
+                onChanged: update,
+              ),
+          ],
         ).paddingHorizontal(16),
       );
     }

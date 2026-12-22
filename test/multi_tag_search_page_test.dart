@@ -236,6 +236,11 @@ void main() {
       await tester.pumpWidget(const MaterialApp(home: SearchPage()));
       await tester.pumpAndSettle();
       expect(find.text('Multi-tag Fuzzy Search'), findsOneWidget);
+      // The options are one row until opened.
+      expect(find.text('Matching'), findsNothing);
+      await tester.ensureVisible(find.byKey(const Key('multi-tag-options')));
+      await tester.tap(find.byKey(const Key('multi-tag-options')));
+      await tester.pumpAndSettle();
       expect(find.text('Matching'), findsOneWidget);
       expect(find.text('Queries per tag'), findsOneWidget);
       expect(tester.takeException(), isNull);

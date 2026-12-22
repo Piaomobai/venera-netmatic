@@ -345,8 +345,14 @@ class _TaskTile extends StatelessWidget {
                         style: ts.s12,
                         maxLines: 2,
                       ),
-                      const SizedBox(height: 2),
-                      Text(_scheduleSummary(task), style: ts.s12, maxLines: 2),
+                      if (_scheduleSummary(task).isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          _scheduleSummary(task),
+                          style: ts.s12,
+                          maxLines: 2,
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -412,29 +418,20 @@ class _TaskTile extends StatelessWidget {
   }
 
   static String _scheduleSummary(TaskDefinition task) {
-    final buffer = StringBuffer();
+    // A task that never ran says so in its state chip only.
     final lastRun = task.lastRunAt;
-    if (lastRun == null) {
-      buffer.write('Never run'.tl);
-    } else {
-      buffer.write(
+    return [
+      if (lastRun != null) ...[
         'Last run: @a'.tlParams({'a': formatRelative(lastRun, past: true)}),
-      );
-      if (task.enabled && task.nextRunAt != null) {
-        buffer.write(
-          '  |  ${'Next: @a'.tlParams({'a': formatRelative(task.nextRunAt!)})}',
-        );
-      }
-    }
-    if (task.runOnStart) {
-      buffer.write('  |  ${'Runs on app start'.tl}');
-    }
-    if (task.consecutiveFailures > 0) {
-      buffer.write(
-        '  |  ${'@a consecutive failure(s)'.tlParams({'a': task.consecutiveFailures.toString()})}',
-      );
-    }
-    return buffer.toString();
+        if (task.enabled && task.nextRunAt != null)
+          'Next: @a'.tlParams({'a': formatRelative(task.nextRunAt!)}),
+      ],
+      if (task.runOnStart) 'Runs on app start'.tl,
+      if (task.consecutiveFailures > 0)
+        '@a consecutive failure(s)'.tlParams({
+          'a': task.consecutiveFailures.toString(),
+        }),
+    ].join('  |  ');
   }
 
   /// Labels of the counters runners put in a run summary. Internal fields

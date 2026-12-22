@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:venera_netmatic/components/components.dart';
 import 'package:venera_netmatic/foundation/app.dart';
@@ -236,156 +238,171 @@ class _TaskEditorPageState extends State<TaskEditorPage> {
   // Build
   // ---------------------------------------------------------------------------
 
+  static const _maxFormWidth = 600.0;
+
   @override
   Widget build(BuildContext context) {
     final runner = TaskRunnerRegistry.find(_typeKey);
+    // The fields carry 16 px of their own padding, so this is a form about
+    // [_maxFormWidth] wide, centred.
+    final side = math.max(
+      0.0,
+      (MediaQuery.sizeOf(context).width - _maxFormWidth) / 2,
+    );
     return Scaffold(
       body: SmoothCustomScrollView(
         slivers: [
           SliverAppbar(
             title: Text(_isEditing ? 'Edit Task'.tl : 'New Task'.tl),
           ),
-          _section('Type'.tl, Icons.category_outlined),
-          _wrap([
-            for (final candidate in TaskRunnerRegistry.all())
-              OptionChip(
-                key: Key('type-${candidate.typeKey}'),
-                text: candidate.displayName.tl,
-                isSelected: candidate.typeKey == _typeKey,
-                onTap: _isEditing
-                    ? () {}
-                    : () => setState(() {
-                        // 名称仍是上一个类型的默认名称时，跟着换成新类型的名称。
-                        final name = _controllers['name'];
-                        final previous = TaskRunnerRegistry.find(_typeKey);
-                        if (name != null &&
-                            (name.text.trim().isEmpty ||
-                                (previous != null &&
-                                    (name.text == previous.displayName ||
-                                        name.text ==
-                                            previous.displayName.tl)))) {
-                          name.text = candidate.displayName.tl;
-                        }
-                        _typeKey = candidate.typeKey;
-                        _error = null;
-                      }),
+          SliverPadding(
+            padding: EdgeInsets.symmetric(horizontal: side),
+            sliver: SliverMainAxisGroup(
+              slivers: [
+            _section('Type'.tl, Icons.category_outlined),
+            _wrap([
+              for (final candidate in TaskRunnerRegistry.all())
+                OptionChip(
+                  key: Key('type-${candidate.typeKey}'),
+                  text: candidate.displayName.tl,
+                  isSelected: candidate.typeKey == _typeKey,
+                  onTap: _isEditing
+                      ? () {}
+                      : () => setState(() {
+                          // 名称仍是上一个类型的默认名称时，跟着换成新类型的名称。
+                          final name = _controllers['name'];
+                          final previous = TaskRunnerRegistry.find(_typeKey);
+                          if (name != null &&
+                              (name.text.trim().isEmpty ||
+                                  (previous != null &&
+                                      (name.text == previous.displayName ||
+                                          name.text ==
+                                              previous.displayName.tl)))) {
+                            name.text = candidate.displayName.tl;
+                          }
+                          _typeKey = candidate.typeKey;
+                          _error = null;
+                        }),
+                ),
+            ]),
+            if (runner != null)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                  child: Text(runner.description.tl, style: ts.s12),
+                ),
               ),
-          ]),
-          if (runner != null)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-                child: Text(runner.description.tl, style: ts.s12),
+            if (_isEditing)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  child: Text(
+                    'The task type cannot be changed after creation.'.tl,
+                    style: ts.s12,
+                  ),
+                ),
               ),
+
+            _section('Name'.tl, Icons.label_outline),
+            _field(
+              'name',
+              widget.existing?.name ?? runner?.displayName.tl ?? 'Task'.tl,
+              label: 'Name'.tl,
             ),
-          if (_isEditing)
+
+            _section('Schedule'.tl, Icons.schedule_outlined),
+            _wrap([
+              for (final type in ScheduleType.values)
+                OptionChip(
+                  key: Key('schedule-${type.name}'),
+                  text: _scheduleTypeLabel(type).tl,
+                  isSelected: type == _scheduleType,
+                  onTap: () => setState(() {
+                    _scheduleType = type;
+                    _error = null;
+                  }),
+                ),
+            ]),
+            ..._scheduleEditors(),
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                child: Text(
-                  'The task type cannot be changed after creation.'.tl,
-                  style: ts.s12,
+                child: Text(_schedulePreview(), style: ts.s12),
+              ),
+            ),
+
+            ..._runnerOptions(),
+
+            _section('Retry'.tl, Icons.replay),
+            _select(
+              'Maximum attempts'.tl,
+              List.generate(5, (i) => (i + 1).toString()),
+              (_maxAttempts - 1).clamp(0, 4),
+              (index) => setState(() => _maxAttempts = index + 1),
+            ),
+            SliverToBoxAdapter(
+              child: SwitchListTile(
+                value: _enabled,
+                onChanged: (value) => setState(() => _enabled = value),
+                title: Text('Enabled'.tl),
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: SwitchListTile(
+                key: const Key('task-run-on-start'),
+                value: _runOnStart,
+                onChanged: (value) => setState(() => _runOnStart = value),
+                title: Text('Run when the app starts'.tl),
+                subtitle: Text(
+                  'The scheduler only runs while the app is open, so a long '
+                          'interval can pass without ever firing. This runs the '
+                          'task shortly after every start, in addition to its '
+                          'normal schedule.'
+                      .tl,
                 ),
               ),
             ),
 
-          _section('Name'.tl, Icons.label_outline),
-          _field(
-            'name',
-            widget.existing?.name ?? runner?.displayName.tl ?? 'Task'.tl,
-            label: 'Name'.tl,
-          ),
-
-          _section('Schedule'.tl, Icons.schedule_outlined),
-          _wrap([
-            for (final type in ScheduleType.values)
-              OptionChip(
-                key: Key('schedule-${type.name}'),
-                text: _scheduleTypeLabel(type).tl,
-                isSelected: type == _scheduleType,
-                onTap: () => setState(() {
-                  _scheduleType = type;
-                  _error = null;
-                }),
+            if (_error != null)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                  child: Text(
+                    _error!,
+                    style: ts.s14.copyWith(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
               ),
-          ]),
-          ..._scheduleEditors(),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: Text(_schedulePreview(), style: ts.s12),
-            ),
-          ),
 
-          ..._runnerOptions(),
-
-          _section('Retry'.tl, Icons.replay),
-          _select(
-            'Maximum attempts'.tl,
-            List.generate(5, (i) => (i + 1).toString()),
-            (_maxAttempts - 1).clamp(0, 4),
-            (index) => setState(() => _maxAttempts = index + 1),
-          ),
-          SliverToBoxAdapter(
-            child: SwitchListTile(
-              value: _enabled,
-              onChanged: (value) => setState(() => _enabled = value),
-              title: Text('Enabled'.tl),
-            ),
-          ),
-          SliverToBoxAdapter(
-            child: SwitchListTile(
-              key: const Key('task-run-on-start'),
-              value: _runOnStart,
-              onChanged: (value) => setState(() => _runOnStart = value),
-              title: Text('Run when the app starts'.tl),
-              subtitle: Text(
-                'The scheduler only runs while the app is open, so a long '
-                        'interval can pass without ever firing. This runs the '
-                        'task shortly after every start, in addition to its '
-                        'normal schedule.'
-                    .tl,
-              ),
-            ),
-          ),
-
-          if (_error != null)
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: Text(
-                  _error!,
-                  style: ts.s14.copyWith(
-                    color: Theme.of(context).colorScheme.error,
-                  ),
+                padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Button.outlined(
+                        onPressed: () => context.pop(),
+                        child: Text('Cancel'.tl),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Button.filled(
+                        key: const Key('task-save'),
+                        onPressed: _save,
+                        child: Text(_isEditing ? 'Save'.tl : 'Create'.tl),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
-
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Button.outlined(
-                      onPressed: () => context.pop(),
-                      child: Text('Cancel'.tl),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Button.filled(
-                      key: const Key('task-save'),
-                      onPressed: _save,
-                      child: Text(_isEditing ? 'Save'.tl : 'Create'.tl),
-                    ),
-                  ),
-                ],
-              ),
+            const SliverPadding(padding: EdgeInsets.only(bottom: 32)),
+              ],
             ),
           ),
-          const SliverPadding(padding: EdgeInsets.only(bottom: 32)),
         ],
       ),
     );
@@ -863,7 +880,7 @@ class _TaskEditorPageState extends State<TaskEditorPage> {
   }) {
     return SliverToBoxAdapter(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
         child: TextField(
           key: Key('field-$key'),
           controller: _controller(key, initial),
@@ -887,7 +904,7 @@ class _TaskEditorPageState extends State<TaskEditorPage> {
   ) {
     return SliverToBoxAdapter(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
         child: Row(
           children: [
             Expanded(child: Text(label, style: ts.s14)),
