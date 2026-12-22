@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 /// The server answered a command with a refusal. The control connection is
@@ -44,6 +45,7 @@ class FtpClient {
     this.secure = false,
     this.allowBadCertificate = false,
     this.timeout = const Duration(seconds: 30),
+    this.stallTimeout = const Duration(minutes: 2),
   });
 
   final String host;
@@ -55,8 +57,12 @@ class FtpClient {
   final bool secure;
   final bool allowBadCertificate;
 
-  /// Limit for one reply, and for a data connection that makes no progress.
+  /// Limit for connecting and for the reply to a command.
   final Duration timeout;
+
+  /// Limit for a transfer that makes no progress, including the time a slow
+  /// NAS needs to confirm a finished file.
+  final Duration stallTimeout;
 
   Socket? _control;
   StreamIterator<String>? _lines;
@@ -183,19 +189,28 @@ class FtpClient {
     try {
       await _transfer('STOR ${_argument(path)}', (socket) async {
         await for (final chunk in data) {
-          socket.add(chunk);
-          await socket.flush().timeout(timeout);
-          sent += chunk.length;
-          onProgress?.call(sent, length);
+          // Sent in pieces, so that the limit applies to progress and not to
+          // the whole of a large buffer on a slow network.
+          for (var start = 0; start < chunk.length; start += _pieceSize) {
+            final end = math.min(start + _pieceSize, chunk.length);
+            socket.add(
+              chunk is Uint8List
+                  ? Uint8List.sublistView(chunk, start, end)
+                  : chunk.sublist(start, end),
+            );
+            await socket.flush().timeout(stallTimeout);
+            sent += end - start;
+            onProgress?.call(sent, length);
+          }
         }
         // Read until the server closes its side before destroying the
         // socket. Closing with unread data, such as a TLS 1.3 session
         // ticket, resets the connection and the upload is reported failed.
         final drained = socket
             .drain<void>()
-            .timeout(timeout)
+            .timeout(stallTimeout)
             .catchError((_) {});
-        await socket.close().timeout(timeout);
+        await socket.close().timeout(stallTimeout);
         await drained;
       });
     } on FtpReplyException catch (error) {
@@ -217,7 +232,7 @@ class FtpClient {
     final result = BytesBuilder(copy: false);
     await _transfer(command, (socket) async {
       if (!secure) {
-        await socket.timeout(timeout).forEach(result.add);
+        await socket.timeout(stallTimeout).forEach(result.add);
         return;
       }
       // Dart does not report the server's close_notify, and vsftpd waits for
@@ -242,7 +257,7 @@ class FtpClient {
 
       try {
         expectMore();
-        await socket.timeout(timeout).forEach((chunk) {
+        await socket.timeout(stallTimeout).forEach((chunk) {
           result.add(chunk);
           expectMore();
         });
@@ -289,7 +304,7 @@ class FtpClient {
         throw FtpReplyException(command, reply.code, reply.message);
       }
       socket.destroy();
-      final reply = await _readReply(command);
+      final reply = await _readReply(command, limit: stallTimeout);
       if (reply.code != 226 && reply.code != 250) {
         throw FtpReplyException(command, reply.code, reply.message);
       }
@@ -337,17 +352,19 @@ class FtpClient {
     );
   }
 
-  Future<String> _readLine() async {
+  static const _pieceSize = 64 * 1024;
+
+  Future<String> _readLine([Duration? limit]) async {
     final lines = _lines;
     if (lines == null) throw const SocketException('FTP connection closed');
-    if (!await lines.moveNext().timeout(timeout)) {
+    if (!await lines.moveNext().timeout(limit ?? timeout)) {
       throw const SocketException('FTP server closed the connection');
     }
     return lines.current;
   }
 
-  Future<_Reply> _readReply(String command) async {
-    var line = await _readLine();
+  Future<_Reply> _readReply(String command, {Duration? limit}) async {
+    var line = await _readLine(limit);
     final code = line.length >= 3 ? int.tryParse(line.substring(0, 3)) : null;
     if (code == null) {
       throw SocketException('Unexpected FTP reply to $command: $line');

@@ -14,6 +14,9 @@ class _FtpServer {
   final files = <String, List<int>>{};
   final directories = <String>{'/'};
 
+  /// Send half of a file and then nothing more.
+  var freezeDownloads = false;
+
   int get port => _socket.port;
 
   static Future<_FtpServer> start() async {
@@ -25,6 +28,7 @@ class _FtpServer {
   Future<void> stop() => _socket.close();
 
   Future<void> _serve(Socket control) async {
+    control.done.ignore();
     void reply(String line) => control.write('$line\r\n');
     var cwd = '/';
     String? renaming;
@@ -33,6 +37,7 @@ class _FtpServer {
       final accepted = passive!.first;
       reply('150 Opening data connection');
       final socket = await accepted;
+      socket.done.ignore();
       await body(socket);
       await socket.close();
       await passive!.close();
@@ -101,7 +106,12 @@ class _FtpServer {
           if (!files.containsKey(value)) {
             reply('550 Failed to open file.');
           } else {
-            await data((socket) async => socket.add(files[value]!));
+            await data((socket) async {
+              final bytes = files[value]!;
+              if (!freezeDownloads) return socket.add(bytes);
+              socket.add(bytes.sublist(0, bytes.length ~/ 2));
+              await socket.drain<void>().catchError((_) {});
+            });
           }
         case 'LIST':
           final prefix = cwd == '/' ? '/' : '$cwd/';
@@ -202,6 +212,24 @@ void main() {
             .having((e) => e.code, 'code', 530)
             .having((e) => '$e', 'text', isNot(contains('wrong-password'))),
       ),
+    );
+  });
+
+  test('a transfer that stops making progress fails', () async {
+    server.files['/a.jpg'] = List.filled(1000, 1);
+    server.freezeDownloads = true;
+    final stalling = FtpClient(
+      host: '127.0.0.1',
+      port: server.port,
+      username: 'reader',
+      password: 'secret',
+      stallTimeout: const Duration(milliseconds: 300),
+    );
+    addTearDown(stalling.destroy);
+    await stalling.connect();
+    await expectLater(
+      stalling.download('/a.jpg'),
+      throwsA(isA<TimeoutException>()),
     );
   });
 
