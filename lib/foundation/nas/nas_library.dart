@@ -29,8 +29,9 @@ class NasFileInstall {
   static Future<NasFileInstall> begin(
     Directory staging,
     Directory destination,
-    List<String> relativePaths,
-  ) async {
+    List<String> relativePaths, {
+    Map<String, String>? targetPaths,
+  }) async {
     final entries = <({File target, File? backup})>[];
     final install = NasFileInstall._(entries);
     final stamp = DateTime.now().microsecondsSinceEpoch;
@@ -43,7 +44,14 @@ class NasFileInstall {
           throw FormatException('Invalid local install path: $relative');
         }
         final staged = File(FilePath.join(staging.path, relative));
-        final target = File(FilePath.join(destination.path, relative));
+        final targetRelative = targetPaths?[relative] ?? relative;
+        if (FilePath.isAbsolute(targetRelative) ||
+            targetRelative
+                .split(RegExp(r'[/\\]'))
+                .any((part) => part.isEmpty || part == '.' || part == '..')) {
+          throw FormatException('Invalid local install path: $targetRelative');
+        }
+        final target = File(FilePath.join(destination.path, targetRelative));
         await target.parent.create(recursive: true);
         File? backup;
         if (await target.exists()) {

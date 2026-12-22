@@ -1,3 +1,4 @@
+import 'dart:async' show scheduleMicrotask;
 import 'dart:convert';
 import 'dart:isolate';
 
@@ -13,6 +14,7 @@ import 'package:venera_netmatic/foundation/comic_type.dart';
 import 'package:venera_netmatic/foundation/favorites.dart';
 import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/network/download.dart';
+import 'package:venera_netmatic/network/file_downloader.dart';
 import 'package:venera_netmatic/pages/reader/reader.dart';
 import 'package:venera_netmatic/utils/comic_files.dart';
 import 'package:venera_netmatic/utils/io.dart';
@@ -349,6 +351,9 @@ class LocalManager with ChangeNotifier {
     await openLibrary();
     await ComicSourceManager().ensureInit();
     restoreDownloadingTasks();
+    ComicSourceManager()
+      ..removeListener(restoreUnavailableDownloads)
+      ..addListener(restoreUnavailableDownloads);
   }
 
   static const _bookmarkChannel = MethodChannel('venera/storage_bookmark');
@@ -823,13 +828,43 @@ class LocalManager with ChangeNotifier {
     if (autoStartDownloads) downloadingTasks.firstOrNull?.resume();
   }
 
-  void removeTask(DownloadTask task) {
-    downloadingTasks.remove(task);
+  void removeTask(DownloadTask task, {bool startNext = false}) {
+    final removed = downloadingTasks.remove(task);
     notifyListeners();
     _serializeWrite(() async {
       await _writePlan();
       if (task is ImagesDownloadTask) await task.deleteCheckpoint();
     });
+    if (removed && startNext && autoStartDownloads) _startNextRunnable();
+  }
+
+  bool isQueueHead(DownloadTask task) =>
+      identical(downloadingTasks.firstOrNull, task);
+
+  /// Moves on when the running task fails, so that one broken comic does not
+  /// hold back the others. Each failed task is passed over once; when only
+  /// failed tasks are left the queue stops.
+  void onTaskFailed(DownloadTask task) {
+    // The headless worker advances its own queue.
+    if (!autoStartDownloads || isStorageFailure(task.message)) return;
+    scheduleMicrotask(() {
+      if (isQueueHead(task) && task.isError) _startNextRunnable();
+    });
+  }
+
+  /// Resumes the first task that has not failed; failed ones in front of it
+  /// move to the back of the queue.
+  void _startNextRunnable() {
+    final next = downloadingTasks.indexWhere((task) => !task.isError);
+    if (next < 0) return;
+    if (next > 0) {
+      final failed = downloadingTasks.sublist(0, next);
+      downloadingTasks.removeRange(0, next);
+      downloadingTasks.addAll(failed);
+      notifyListeners();
+      saveCurrentDownloadingTasks().ignore();
+    }
+    downloadingTasks.first.resume();
   }
 
   void moveToFirst(DownloadTask task) {
@@ -864,6 +899,59 @@ class LocalManager with ChangeNotifier {
   /// Queue entries whose comic source is not installed. They cannot run, but
   /// are written back unchanged and return once the source is installed again.
   final _unavailableTasks = <Map<String, dynamic>>[];
+
+  List<UnavailableDownload> get unavailableDownloads => [
+    for (final json in _unavailableTasks) UnavailableDownload._(json),
+  ];
+
+  /// Forgets a queue entry whose source is not installed. Like removing a
+  /// stopped task, this keeps the pages already saved in the library folder.
+  Future<void> removeUnavailableDownload(UnavailableDownload download) async {
+    if (!_unavailableTasks.remove(download._json)) return;
+    notifyListeners();
+    await saveCurrentDownloadingTasks();
+    final json = download._json;
+    try {
+      if (json['planId'] case final String planId) {
+        await File(
+          FilePath.join(App.dataPath, 'progress-$planId.json'),
+        ).deleteIgnoreError();
+      }
+      if (json['archiveUrl'] case final String url) {
+        await FileDownloader.deletePartialFiles(
+          ArchiveDownloadTask.partialArchivePath(
+            download.sourceKey,
+            download.comicId,
+            url,
+          ),
+        );
+      }
+    } catch (e, s) {
+      Log.error('Download queue', e, s);
+    }
+  }
+
+  /// Puts entries back in the queue once their source is installed again.
+  void restoreUnavailableDownloads() {
+    var changed = false;
+    for (final json in _unavailableTasks.toList()) {
+      if (_isSourceMissing(json)) continue;
+      DownloadTask? task;
+      try {
+        task = DownloadTask.fromJson(json);
+      } catch (e, s) {
+        Log.error('Download queue', e, s);
+      }
+      if (task == null) continue;
+      _unavailableTasks.remove(json);
+      if (!isDownloading(task.id, task.comicType)) downloadingTasks.add(task);
+      changed = true;
+    }
+    if (changed) {
+      notifyListeners();
+      saveCurrentDownloadingTasks().ignore();
+    }
+  }
 
   static bool _isSourceMissing(Map<String, dynamic> json) {
     final key = switch (json['type']) {
@@ -1156,4 +1244,22 @@ enum LocalSortType {
     }
     return name;
   }
+}
+
+/// A queued download whose comic source is not installed.
+class UnavailableDownload {
+  UnavailableDownload._(this._json);
+
+  final Map<String, dynamic> _json;
+
+  Map<dynamic, dynamic> get _comic =>
+      _json['comic'] is Map ? _json['comic'] as Map : const {};
+
+  String get sourceKey => '${_json['source'] ?? _comic['sourceKey']}';
+
+  String get comicId => '${_json['comicId'] ?? _comic['comicId']}';
+
+  ComicType get comicType => ComicType(sourceKey.hashCode);
+
+  String get title => '${_comic['title'] ?? comicId}';
 }

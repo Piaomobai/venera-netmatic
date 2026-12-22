@@ -51,20 +51,45 @@ class _DownloadingPageState extends State<DownloadingPage> {
 
   @override
   Widget build(BuildContext context) {
+    final unavailable = LocalManager().unavailableDownloads;
     return PopUpWidgetScaffold(
       title: "",
       body: ListView.builder(
-        itemCount: LocalManager().downloadingTasks.length + 1,
+        itemCount:
+            LocalManager().downloadingTasks.length + unavailable.length + 1,
         itemBuilder: (BuildContext context, int i) {
           if (i == 0) {
             return buildTop();
           }
           i--;
 
+          final count = LocalManager().downloadingTasks.length;
+          if (i >= count) {
+            return buildUnavailable(unavailable[i - count]);
+          }
+
           return _DownloadTaskTile(
             key: ValueKey(LocalManager().downloadingTasks[i]),
             task: LocalManager().downloadingTasks[i],
           );
+        },
+      ),
+    );
+  }
+
+  Widget buildUnavailable(UnavailableDownload download) {
+    return ListTile(
+      leading: const Icon(Icons.extension_off_outlined),
+      title: Text(download.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+      subtitle: Text(
+        "Comic source @a is not installed. The task resumes after it is installed again."
+            .tlParams({'a': download.sourceKey}),
+      ),
+      trailing: IconButton(
+        tooltip: "Remove".tl,
+        icon: const Icon(Icons.close),
+        onPressed: () {
+          LocalManager().removeUnavailableDownload(download).ignore();
         },
       ),
     );
@@ -88,14 +113,14 @@ class _DownloadingPageState extends State<DownloadingPage> {
       ),
       child: Row(
         children: [
-          if (first?.isPaused == true)
-            Text(
-              "Paused".tl,
-              style: ts.s18.bold,
-            )
-          else if (first?.isError == true)
+          if (first?.isError == true)
             Text(
               "Error".tl,
+              style: ts.s18.bold,
+            )
+          else if (first?.isPaused == true)
+            Text(
+              "Paused".tl,
               style: ts.s18.bold,
             )
           else

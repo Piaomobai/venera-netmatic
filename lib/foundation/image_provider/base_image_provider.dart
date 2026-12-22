@@ -40,11 +40,34 @@ abstract class BaseImageProvider<T extends BaseImageProvider<T>>
   /// the app. Saving and exporting still use the original file.
   static const int hugeImagePixel = 64 * 1000 * 1000;
 
-  static TargetImageSize capHugeImage(int width, int height) {
-    if (width <= 0 || height <= 0 || width * height <= hugeImagePixel) {
+  /// The largest side the Impeller renderer of Android, iOS and macOS can hold
+  /// on current GPUs. It clamps width and height separately, so an image
+  /// longer than this comes out squashed unless both are scaled down here.
+  static const int maxTextureSide = 16384;
+
+  static TargetImageSize capHugeImage(int width, int height, {int? maxSide}) {
+    if (width <= 0 || height <= 0) {
       return TargetImageSize(width: width, height: height);
     }
-    final ratio = sqrt(hugeImagePixel / (width * height));
+    final limit =
+        maxSide ??
+        switch (defaultTargetPlatform) {
+          TargetPlatform.android ||
+          TargetPlatform.iOS ||
+          TargetPlatform.macOS => maxTextureSide,
+          // The desktop Skia renderer splits long images by itself.
+          _ => null,
+        };
+    var ratio = 1.0;
+    if (width * height > hugeImagePixel) {
+      ratio = sqrt(hugeImagePixel / (width * height));
+    }
+    if (limit != null && max(width, height) * ratio > limit) {
+      ratio = limit / max(width, height);
+    }
+    if (ratio == 1.0) {
+      return TargetImageSize(width: width, height: height);
+    }
     return TargetImageSize(
       width: (width * ratio).floor(),
       height: (height * ratio).floor(),
@@ -125,7 +148,9 @@ abstract class BaseImageProvider<T extends BaseImageProvider<T>>
         final buffer = await ImmutableBuffer.fromUint8List(data);
         return await decode(
           buffer,
-          getTargetSize: enableResize ? _getResizedSize : capHugeImage,
+          getTargetSize: enableResize
+              ? _getResizedSize
+              : (width, height) => capHugeImage(width, height),
         );
       } catch (e) {
         // Remove the bytes that failed to decode, so a retry downloads the

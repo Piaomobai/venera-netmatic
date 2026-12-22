@@ -69,3 +69,62 @@ int compareComicPages(String a, String b) {
   final result = compareNatural(stem(a), stem(b));
   return result != 0 ? result : compareNatural(a, b);
 }
+
+/// Where each file of an extracted archive is installed, as
+/// `extracted path -> path in the comic folder`.
+///
+/// The reader only lists the top level of a comic folder, so when most pages are
+/// in subfolders they are moved up: a single folder keeps its file names,
+/// several are numbered in reading order. Otherwise the archive is unchanged,
+/// so that a folder of thumbnails or extras does not end up between the pages.
+Map<String, String> planArchiveLayout(List<String> relativePaths) {
+  List<String> parts(String path) => path.split(RegExp(r'[/\\]'));
+  bool isCover(String name) => name.toLowerCase().startsWith('cover.');
+  final visible = [
+    for (final path in relativePaths)
+      if (!parts(path).any(isHiddenComicEntry)) path,
+  ];
+  final pages = visible.where((path) {
+    final name = parts(path).last;
+    return isComicImageFileName(name) && !isCover(name);
+  }).toList();
+  final nested = pages.where((path) => parts(path).length > 1).length;
+  if (nested <= pages.length - nested) {
+    return {for (final path in relativePaths) path: path};
+  }
+
+  pages.sort((a, b) {
+    final left = parts(a);
+    final right = parts(b);
+    for (var i = 0; i < left.length - 1 && i < right.length - 1; i++) {
+      final result = compareNatural(left[i], right[i]);
+      if (result != 0) return result;
+    }
+    if (left.length != right.length) return left.length - right.length;
+    return compareComicPages(left.last, right.last);
+  });
+  final folders = {
+    for (final path in pages) (parts(path)..removeLast()).join('/'),
+  };
+  final width = pages.length.toString().length.clamp(4, 12);
+  final layout = <String, String>{};
+  for (var i = 0; i < pages.length; i++) {
+    final name = parts(pages[i]).last;
+    layout[pages[i]] = folders.length == 1
+        ? name
+        : '${'${i + 1}'.padLeft(width, '0')}'
+              '${name.substring(name.lastIndexOf('.'))}';
+  }
+  final covers = visible.where((path) {
+    final name = parts(path).last;
+    return isComicImageFileName(name) && isCover(name);
+  }).toList();
+  if (covers.isNotEmpty && !covers.any((path) => parts(path).length == 1)) {
+    covers.sort((a, b) => compareNatural(a, b));
+    layout[covers.first] = parts(covers.first).last.toLowerCase();
+  }
+  for (final path in visible) {
+    layout.putIfAbsent(path, () => path);
+  }
+  return layout;
+}

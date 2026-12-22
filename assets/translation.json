@@ -1,5 +1,6 @@
 {
   "zh_CN": {
+    "Comic source @a is not installed. The task resumes after it is installed again.": "漫画源 @a 未安装。重新安装后任务会回到队列。",
     "Home": "主页",
     "Favorites": "收藏",
     "Explore": "发现",
@@ -914,6 +915,7 @@
     "Whole local library": "整个本地书库"
   },
   "zh_TW": {
+    "Comic source @a is not installed. The task resumes after it is installed again.": "漫畫源 @a 未安裝。重新安裝後任務會回到佇列。",
     "Home": "首頁",
     "Favorites": "收藏",
     "Explore": "探索",

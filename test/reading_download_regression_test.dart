@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:archive/archive.dart';
@@ -14,6 +15,7 @@ import 'package:venera_netmatic/foundation/image_provider/base_image_provider.da
 import 'package:venera_netmatic/foundation/image_provider/image_favorites_provider.dart';
 import 'package:venera_netmatic/foundation/local.dart';
 import 'package:venera_netmatic/foundation/log.dart';
+import 'package:venera_netmatic/foundation/nas/nas_library.dart';
 import 'package:venera_netmatic/foundation/res.dart';
 import 'package:venera_netmatic/network/download.dart';
 import 'package:venera_netmatic/utils/cbz.dart';
@@ -28,15 +30,26 @@ final _png = base64Decode(
 );
 
 class _Source implements ComicSource {
+  _Source([this.key = 'reading_fixture']);
   @override
-  String get key => 'reading_fixture';
+  final String key;
   @override
   String get name => 'Reading fixture';
   Map<String, List<String>> pages = {};
 
+  /// How often the pages of each comic were requested.
+  final requests = <String, int>{};
+
+  /// Ids starting with `bad` have no pages, `slow` never answers and `full`
+  /// reports a full disk.
   @override
-  LoadComicPagesFunc get loadComicPages =>
-      (id, ep) async => Res(pages[ep ?? ''] ?? const []);
+  LoadComicPagesFunc get loadComicPages => (id, ep) async {
+    requests[id] = (requests[id] ?? 0) + 1;
+    if (id.startsWith('slow')) await Completer<void>().future;
+    if (id.startsWith('full')) return const Res.error('No space left on device');
+    if (id.startsWith('bad')) return const Res(<String>[]);
+    return Res(pages[ep ?? ''] ?? const []);
+  };
 
   @override
   ComicImageBytesLoader get imageBytesLoader =>
@@ -93,6 +106,13 @@ void main() {
     task.resume();
     await task.settled;
     await local.flushDownloadingTasks();
+  }
+
+  Future<void> waitFor(bool Function() condition) async {
+    for (var i = 0; i < 1500 && !condition(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(condition(), isTrue);
   }
 
   group('file names', () {
@@ -230,9 +250,187 @@ void main() {
     });
   });
 
-  test('only enormous images are scaled down', () {
+  group('download queue', () {
+    ImagesDownloadTask task(String id) =>
+        ImagesDownloadTask(source: source, comicId: id, comic: _details(id));
+
+    setUp(() {
+      local.downloadingTasks.clear();
+      source.pages = {
+        '': ['1'],
+      };
+      source.requests.clear();
+      local.autoStartDownloads = true;
+    });
+
+    tearDown(() async {
+      local.autoStartDownloads = false;
+      for (final entry in local.downloadingTasks.toList()) {
+        entry.pause();
+        await entry.settled;
+      }
+      local.downloadingTasks.clear();
+      await local.flushDownloadingTasks();
+    });
+
+    test('a failed task makes way for the next one', () async {
+      final bad = task('bad-first');
+      await local.addTask(bad);
+      await local.addTask(task('after-bad'));
+      await waitFor(() => local.find('after-bad', type) != null);
+      // Finishing the other book gives the failed one another try.
+      await waitFor(() => bad.isError);
+      expect(local.downloadingTasks, [bad]);
+    });
+
+    test('the queue stops once every task has failed', () async {
+      final first = task('bad-a');
+      final second = task('bad-b');
+      await local.addTask(first);
+      await local.addTask(second);
+      await waitFor(() => first.isError && second.isError);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(local.downloadingTasks, hasLength(2));
+      expect(source.requests['bad-a'], lessThanOrEqualTo(2));
+      expect(source.requests['bad-b'], 1);
+    });
+
+    test('a full disk keeps the queue stopped', () async {
+      final full = task('full-disk');
+      await local.addTask(full);
+      final next = task('after-full');
+      await local.addTask(next);
+      await waitFor(() => full.isError);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(local.downloadingTasks.first, full);
+      expect(next.isPaused, isTrue);
+      expect(source.requests['after-full'], isNull);
+    });
+
+    test('cancelling the running task starts the next one', () async {
+      final slow = task('slow-cancel');
+      await local.addTask(slow);
+      await local.addTask(task('after-cancel'));
+      await waitFor(() => source.requests['slow-cancel'] != null);
+      slow.cancel();
+      await waitFor(() => local.find('after-cancel', type) != null);
+      expect(local.downloadingTasks, isEmpty);
+    });
+
+    test('cancelling a paused task leaves the queue paused', () async {
+      final slow = task('slow-paused');
+      await local.addTask(slow);
+      final next = task('after-paused');
+      await local.addTask(next);
+      await waitFor(() => source.requests['slow-paused'] != null);
+      slow.pause();
+      slow.cancel();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(local.downloadingTasks, [next]);
+      expect(next.isPaused, isTrue);
+    });
+  });
+
+  test('a task of a removed source can be listed, removed or restored', () async {
+    final queue = File(p.join(root.path, 'downloading_tasks.json'));
+    Map<String, dynamic> entry(String id, String key) => {
+      'type': 'ImagesDownloadTask',
+      'planId': 'plan-$id',
+      'source': key,
+      'comicId': id,
+      'downloadedCount': 0,
+      'totalCount': 0,
+      'index': 0,
+      'chapter': 0,
+    };
+    await queue.writeAsString(
+      jsonEncode([entry('drop', 'later_source'), entry('keep', 'later_source')]),
+    );
+    local.downloadingTasks.clear();
+    local.restoreDownloadingTasks();
+    expect(local.unavailableDownloads.map((e) => e.comicId), ['drop', 'keep']);
+    final checkpoint = File(p.join(root.path, 'progress-plan-drop.json'))
+      ..writeAsStringSync('{}');
+    await local.removeUnavailableDownload(local.unavailableDownloads.first);
+    expect(checkpoint.existsSync(), isFalse);
+    expect(local.unavailableDownloads.single.comicId, 'keep');
+    expect(jsonDecode(queue.readAsStringSync()) as List, hasLength(1));
+
+    ComicSourceManager().add(_Source('later_source'));
+    addTearDown(() => ComicSourceManager().remove('later_source'));
+    local.restoreUnavailableDownloads();
+    expect(local.unavailableDownloads, isEmpty);
+    expect(local.downloadingTasks.single.id, 'keep');
+    local.downloadingTasks.clear();
+    await local.saveCurrentDownloadingTasks();
+  });
+
+  group('archives with folders', () {
+    test('several folders are numbered in reading order', () {
+      expect(
+        planArchiveLayout([
+          'Ch 10/1.jpg',
+          'Ch 2/2.png',
+          'Ch 2/1.jpg',
+          'Ch 2/cover.jpg',
+          '__MACOSX/Ch 2/._1.jpg',
+          'info.txt',
+        ]),
+        {
+          'Ch 2/1.jpg': '0001.jpg',
+          'Ch 2/2.png': '0002.png',
+          'Ch 10/1.jpg': '0003.jpg',
+          'Ch 2/cover.jpg': 'cover.jpg',
+          'info.txt': 'info.txt',
+        },
+      );
+    });
+
+    test('a single folder keeps its names, a flat archive is unchanged', () {
+      expect(planArchiveLayout(['cover.jpg', 'Title\\p2.jpg']), {
+        'Title\\p2.jpg': 'p2.jpg',
+        'cover.jpg': 'cover.jpg',
+      });
+      final flat = ['cover.jpg', '1.jpg', 'extra/readme.txt'];
+      expect(planArchiveLayout(flat).keys, flat);
+      expect(planArchiveLayout(flat).values, flat);
+      final thumbs = ['1.jpg', '2.jpg', 'thumbs/1.jpg', 'thumbs/2.jpg'];
+      expect(planArchiveLayout(thumbs).values, thumbs);
+    });
+
+    test('the pages of a nested archive are readable', () async {
+      final staging = Directory(p.join(root.path, 'staging'));
+      final files = [p.join('A', 'B', '1.png'), p.join('A', 'B', '2.png')];
+      for (final file in files) {
+        File(p.join(staging.path, file))
+          ..createSync(recursive: true)
+          ..writeAsBytesSync(_png);
+      }
+      final target = Directory(p.join(local.path, 'nested'));
+      final layout = planArchiveLayout(files);
+      final install = await NasFileInstall.begin(
+        staging,
+        target,
+        layout.keys.toList(),
+        targetPaths: layout,
+      );
+      await install.finish();
+      expect(
+        target.listSync().map((e) => p.basename(e.path)).toList()..sort(),
+        ['1.png', '2.png'],
+      );
+    });
+  });
+
+  test('images longer than a GPU texture keep their shape', () {
     final strip = BaseImageProvider.capHugeImage(800, 30000);
-    expect((strip.width, strip.height), (800, 30000));
+    expect(strip.height, BaseImageProvider.maxTextureSide);
+    expect(strip.width! / strip.height!, closeTo(800 / 30000, 0.0001));
+  });
+
+  test('only enormous images are scaled down', () {
+    final page = BaseImageProvider.capHugeImage(800, 12000);
+    expect((page.width, page.height), (800, 12000));
     final huge = BaseImageProvider.capHugeImage(12000, 16000);
     expect(
       huge.width! * huge.height!,
