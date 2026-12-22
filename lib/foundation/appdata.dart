@@ -183,8 +183,16 @@ class Appdata with Init {
     "deviceId",
   ];
 
-  /// Sync data from another device
-  Future<void> syncData(Map<String, dynamic> data) async {
+  /// Sync data from another device. Reader settings kept for this device
+  /// only are preserved: the other device has at most a stale copy of them.
+  /// [restore] is a manual import, where the backup's copy wins if it has one.
+  Future<void> syncData(
+    Map<String, dynamic> data, {
+    bool restore = false,
+  }) async {
+    final deviceId = settings['deviceId'];
+    final previous = settings['deviceSpecificSettings'];
+    final own = previous is Map ? previous[deviceId] : null;
     if (data['settings'] is Map) {
       var settings = data['settings'] as Map<String, dynamic>;
 
@@ -198,6 +206,14 @@ class Appdata with Init {
                 key == 'dataVersion' ||
                 key == 'dataRevision')) {
           this.settings[key] = settings[key];
+        }
+      }
+      final merged = this.settings['deviceSpecificSettings'];
+      if (merged is Map && deviceId is String && deviceId.isNotEmpty) {
+        if (own != null && !(restore && merged[deviceId] != null)) {
+          merged[deviceId] = own;
+        } else if (own == null && !restore) {
+          merged.remove(deviceId);
         }
       }
     }

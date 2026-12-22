@@ -296,7 +296,21 @@ Future<ImportResult> importAppData(
           source.copySync(FilePath.join(target.path, source.name));
         }
       }
-      if (data != null) await appdata.syncData(data);
+      if (data != null) {
+        if (!checkVersion) {
+          // Restoring an old backup must not rewind the sync version, or the
+          // next WebDAV download would replace the restored data right away.
+          final restored = data['settings'] as Map;
+          final version = restored['dataVersion'];
+          if (version is! int ||
+              version <= (appdata.settings['dataVersion'] as int)) {
+            restored
+              ..remove('dataVersion')
+              ..remove('dataRevision');
+          }
+        }
+        await appdata.syncData(data, restore: !checkVersion);
+      }
       await openDatabases();
       if (tasks != null) {
         engine.restoreTasks(
