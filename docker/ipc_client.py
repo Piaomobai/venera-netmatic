@@ -48,7 +48,8 @@ def call_worker(path, message, timeout=5, token=None):
 def read_token(path):
     if not path:
         return None
-    with open(path, encoding='utf-8') as handle:
+    # utf-8-sig: Windows editors may add a BOM, which the worker ignores.
+    with open(path, encoding='utf-8-sig') as handle:
         return handle.read().strip()
 
 

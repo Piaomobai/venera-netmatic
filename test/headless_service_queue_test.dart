@@ -1121,4 +1121,76 @@ void main() {
     );
     await queue.shutdown();
   });
+
+  test('a new query does not join one that is being cancelled', () async {
+    final release = Completer<void>();
+    final queue = ServiceQueue(
+      directory: directory.path,
+      execute: (_, _, _) async {
+        await release.future;
+        return const CliResult(null);
+      },
+    );
+    final retries = <ServiceRequest>[];
+    for (final args in [
+      ['search', 's', 'q'],
+      ['downloads', 'run'],
+    ]) {
+      final first = await queue.submit(args);
+      expect(first.state, 'running');
+      await queue.cancel(first.id);
+      // Still running until its cleanup settles.
+      final retry = await queue.submit(args);
+      expect(retry.id, isNot(first.id), reason: args.join(' '));
+      retries.add(retry);
+    }
+    release.complete();
+    for (final retry in retries) {
+      await waitDone(retry);
+      expect(retry.state, 'completed');
+    }
+    await queue.shutdown();
+  });
+
+  test('a journal that is not UTF-8 does not stop the worker loading', () async {
+    final file = File('${directory.path}/service_requests.json');
+    // Cut in the middle of a multi-byte character.
+    await file.writeAsBytes([...utf8.encode('[{"args":["search","'), 0xe5]);
+    final queue = ServiceQueue(
+      directory: directory.path,
+      execute: (_, _, _) async => const CliResult(null),
+    );
+    await queue.load();
+    expect(queue.records, isEmpty);
+    expect(
+      directory.listSync().where((e) => e.path.contains('.json.corrupt-')),
+      hasLength(1),
+    );
+    await queue.shutdown();
+  });
+
+  test('a request running during a crash reports why it stopped', () async {
+    final release = Completer<void>();
+    final queue = ServiceQueue(
+      directory: directory.path,
+      execute: (_, _, _) async {
+        await release.future;
+        return const CliResult(null);
+      },
+    );
+    final running = await queue.submit(['search', 's', 'q']);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    final restored = ServiceQueue(
+      directory: directory.path,
+      execute: (_, _, _) async => fail('Interrupted work must not rerun'),
+    );
+    await restored.load();
+    final json = restored.records[running.id]!.publicJson();
+    expect(json['state'], 'interrupted');
+    expect((json['result'] as Map?)?['code'], 'interrupted');
+    expect(json['exitCode'], 1);
+    await restored.shutdown();
+    release.complete();
+    await queue.shutdown();
+  });
 }

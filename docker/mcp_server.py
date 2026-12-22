@@ -9,13 +9,16 @@ profile rules apply. Example client configuration:
 Standard library only; Python 3.9 or later.
 """
 import argparse
+import http.client
 import json
 import os
 from pathlib import Path
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
+from ai_filter import READ_COMMANDS
 import mcp_tools
 
 WAIT_SECONDS = 25
@@ -26,6 +29,11 @@ class Gateway:
         self.url = url.rstrip('/')
         self.token = token
         self.read_only = False
+        # A system HTTP proxy cannot reach this machine's loopback, and would
+        # be handed the token.
+        local = urllib.parse.urlsplit(self.url).hostname in ('127.0.0.1', 'localhost', '::1')
+        self.open = (urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+                     if local else urllib.request.urlopen)
 
     def call(self, path, body=None, timeout=WAIT_SECONDS + 10):
         request = urllib.request.Request(
@@ -35,7 +43,7 @@ class Gateway:
                      'Content-Type': 'application/json'},
             method='GET' if body is None else 'POST')
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with self.open(request, timeout=timeout) as response:
                 return json.load(response)
         except urllib.error.HTTPError as error:
             try:
@@ -47,13 +55,20 @@ class Gateway:
         try:
             if name == '__request__':
                 request_id, cancel = args
-                if cancel:
+                if cancel and self.read_only:
+                    result = self.call(f'/v1/requests/{request_id}')
+                    if result.get('ok') and result['data'].get('command') not in READ_COMMANDS:
+                        result = {'ok': False, 'code': 'read_only',
+                                  'message': 'This server is read-only.'}
+                    elif result.get('ok'):
+                        result = self.call(f'/v1/requests/{request_id}/cancel', {})
+                elif cancel:
                     result = self.call(f'/v1/requests/{request_id}/cancel', {})
                 else:
                     result = self.call(f'/v1/requests/{request_id}?wait=20')
             else:
                 result = self.call(f'/v1/commands?wait={WAIT_SECONDS}', {'args': args})
-        except (OSError, ValueError):
+        except (OSError, ValueError, http.client.HTTPException):
             return {'state': 'failed', 'result': {
                 'status': 'error', 'code': 'gateway_unavailable', 'retryable': True,
                 'message': 'Could not reach the Venera gateway.'}}
@@ -96,7 +111,12 @@ def main(argv=None):
     parser.add_argument('--read-only', action='store_true',
                         help='Only offer read-only tools (the gateway still enforces its own rules)')
     options = parser.parse_args(argv)
-    gateway = Gateway(options.url, Path(options.token_file).read_text().strip())
+    # MCP messages are UTF-8 whatever the system code page (cp936 on a Chinese
+    # Windows) says.
+    for stream in (sys.stdin, sys.stdout):
+        stream.reconfigure(encoding='utf-8', errors='replace')
+    gateway = Gateway(options.url,
+                      Path(options.token_file).read_text(encoding='utf-8-sig').strip())
     gateway.read_only = options.read_only
     serve(gateway)
 

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:uuid/uuid.dart';
 import 'cli.dart';
+import 'jobs.dart';
 import 'policy.dart';
 import 'credentials.dart';
 
@@ -347,20 +348,17 @@ class ServiceQueue {
     _pausedForLoad = true;
     final file = File('$directory/service_requests.json');
     if (!await file.exists()) return;
+    // Decode here: readAsString reports invalid UTF-8 (a write cut inside a
+    // character) as a FileSystemException.
+    final bytes = await file.readAsBytes();
     Object? raw;
     try {
-      raw = jsonDecode(await file.readAsString());
+      raw = jsonDecode(utf8.decode(bytes));
     } on FormatException {
       raw = null;
     }
     if (raw is! List) {
-      // A damaged journal must not stop the worker from starting (Docker
-      // would restart it forever). Keep the file for inspection and start
-      // with an empty queue.
-      final backup =
-          '${file.path}.corrupt-${DateTime.now().millisecondsSinceEpoch}';
-      await file.rename(backup);
-      stderr.writeln('Unreadable service request journal moved to $backup');
+      await setAsideDamagedFile(file);
       return;
     }
     var skipped = 0;
@@ -437,6 +435,16 @@ class ServiceQueue {
         code: 'interrupted',
         message:
             'Account operation interrupted. Check source status and explicitly resubmit; credentials are never journaled.',
+        exitCode: 1,
+      );
+    }
+    if (r.state == 'interrupted' && r.result == null) {
+      r.result = const CliResult(
+        null,
+        status: 'error',
+        code: 'interrupted',
+        message:
+            'The worker stopped while this request was running. Check what it changed before resubmitting.',
         exitCode: 1,
       );
     }
@@ -526,6 +534,8 @@ class ServiceQueue {
           if (r.origin != 'api' || !r.isCacheable || r.cacheKey != key) {
             return false;
           }
+          // Joining a request that is stopping would return its cancellation.
+          if (r.control.cancelled || r.control.timedOut) return false;
           if (['queued', 'running'].contains(r.state)) return true;
           return r.state == 'completed' &&
               r.result != null &&
@@ -543,7 +553,9 @@ class ServiceQueue {
           .where(
             (r) =>
                 r.request.command == 'downloads run' &&
-                ['queued', 'running'].contains(r.state),
+                ['queued', 'running'].contains(r.state) &&
+                !r.control.cancelled &&
+                !r.control.timedOut,
           )
           .firstOrNull;
       if (existing != null) {

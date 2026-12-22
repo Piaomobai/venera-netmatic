@@ -521,4 +521,27 @@ void main() {
       expect(session.completed, 1);
     },
   );
+
+  test('a damaged session file does not stop the worker starting', () async {
+    final file = File('${root.path}/download_session.json');
+    for (final contents in [
+      '{"schemaVersion":1,"enab',
+      '{"schemaVersion":1,"enabled":true,"state":"running"}',
+      '[]',
+    ]) {
+      await file.writeAsString(contents);
+      setupQueue();
+      await session.load();
+      expect(session.enabled, isFalse);
+      expect(session.state, 'idle');
+      expect(session.id, isNull);
+      expect(await file.exists(), isFalse);
+      await queue.shutdown();
+    }
+    expect(
+      root.listSync().where((e) => e.path.contains('.json.corrupt-')),
+      isNotEmpty,
+    );
+    setupQueue();
+  });
 }

@@ -270,6 +270,12 @@ class CliRequest {
           options[key] = value.substring(equal + 1);
         } else {
           if (i + 1 >= args.length || args[i + 1].startsWith('--')) {
+            if (!specs.values.any((spec) => spec.$3.contains(key)) &&
+                !_global.contains(key)) {
+              // Report the unknown option below, not its missing value.
+              options[key] = '';
+              continue;
+            }
             throw CliException(
               'invalid_arguments',
               'Missing value for --$key.',
@@ -301,15 +307,6 @@ class CliRequest {
         exitCode: 2,
       );
     }
-    if (positional.length < spec.$1 ||
-        positional.length > spec.$2 ||
-        (command == 'updatesubscribe' && positional.length == 1)) {
-      throw CliException(
-        'invalid_arguments',
-        'Invalid arguments for $command. Use --headless help.',
-        exitCode: 2,
-      );
-    }
     for (final key in options.keys) {
       if (!_global.contains(key) && !spec.$3.contains(key)) {
         throw CliException(
@@ -319,6 +316,15 @@ class CliRequest {
           exitCode: 2,
         );
       }
+    }
+    if (positional.length < spec.$1 ||
+        positional.length > spec.$2 ||
+        (command == 'updatesubscribe' && positional.length == 1)) {
+      throw CliException(
+        'invalid_arguments',
+        'Invalid arguments for $command. Use --headless help.',
+        exitCode: 2,
+      );
     }
     final result = CliRequest._(command, positional, options);
     for (final key in [
@@ -368,7 +374,14 @@ class CliRequest {
     for (final key in ['config', 'schedule']) {
       if (options.containsKey(key)) result.object(key);
     }
-    for (final key in ['options', 'chapters', 'sources', 'synonyms']) {
+    // Checked here: --filter is otherwise read after the source was queried.
+    for (final key in [
+      'options',
+      'chapters',
+      'sources',
+      'synonyms',
+      'filter',
+    ]) {
       if (options.containsKey(key)) result.strings(key);
     }
     if (options.containsKey('page') && options.containsKey('cursor')) {

@@ -5,6 +5,7 @@ run interrupted while submitting can safely submit again: the worker returns
 the request it already accepted for that key.
 """
 import argparse
+import http.client
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import stat
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -33,7 +35,8 @@ def _open_nofollow(path, flags, mode=0o600):
         info = os.fstat(descriptor)
         if not stat.S_ISREG(info.st_mode):
             raise OSError('Refusing non-regular file')
-        if flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT):
+        # Windows has no os.fchmod before Python 3.13.
+        if flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT) and hasattr(os, 'fchmod'):
             os.fchmod(descriptor, mode)
     except Exception:
         os.close(descriptor)
@@ -91,6 +94,15 @@ class GatewayRejected(Exception):
         self.code = code
 
 
+def _open(request):
+    # A system HTTP proxy cannot reach this machine's loopback, and would be
+    # handed the token.
+    if urllib.parse.urlsplit(request.full_url).hostname in ('127.0.0.1', 'localhost', '::1'):
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        return opener.open(request, timeout=10)
+    return urllib.request.urlopen(request, timeout=10)
+
+
 def call(base, token, path, body=None, idempotency_key=None):
     headers = {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'}
     if idempotency_key:
@@ -99,7 +111,7 @@ def call(base, token, path, body=None, idempotency_key=None):
         base + path, data=None if body is None else json.dumps(body).encode(),
         headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=10) as response:
+        with _open(request) as response:
             result = json.load(response)
     except urllib.error.HTTPError as error:
         if error.code in _TRANSIENT_STATUS:
@@ -121,7 +133,7 @@ def follow(base, token, request_id, wait_seconds):
             item = call(base, token, '/v1/requests/' + request_id)
         except GatewayRejected:
             raise
-        except (OSError, ValueError):
+        except (OSError, ValueError, http.client.HTTPException):
             print(json.dumps({'requestId': request_id, 'terminal': False,
                               'code': 'poll_unavailable'}), flush=True)
             return 75
@@ -149,7 +161,11 @@ def main(argv=None):
     if options.wait_seconds < 0:
         parser.error('--wait-seconds cannot be negative')
     base = options.url.rstrip('/')
-    token = Path(options.token_file).read_text().strip()
+    # A redirected Windows console uses the system code page, which cannot
+    # print every title; results are UTF-8 JSON.
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding='utf-8', errors='replace')
+    token = Path(options.token_file).read_text(encoding='utf-8-sig').strip()
     command = options.args[1:] if options.args[:1] == ['--'] else options.args
     if options.request_id and command:
         parser.error('Use --request-id without a new command')
@@ -207,7 +223,7 @@ def main(argv=None):
         print(json.dumps({'requestId': request_id, 'terminal': True,
                           'code': error.code, 'httpStatus': error.status}), flush=True)
         return 2
-    except (OSError, ValueError):
+    except (OSError, ValueError, http.client.HTTPException):
         print(json.dumps({'requestId': request_id, 'terminal': False,
                           'code': 'client_error'}), flush=True)
         return 75

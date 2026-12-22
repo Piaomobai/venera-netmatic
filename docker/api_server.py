@@ -76,7 +76,7 @@ class Settings:
                 # A deleted token file revokes its token; other read or
                 # format errors keep the last valid configuration.
                 try:
-                    value = Path(path).read_text().strip()
+                    value = Path(path).read_text(encoding='utf-8-sig').strip()
                 except FileNotFoundError:
                     if self.stamp is None:
                         raise  # the gateway cannot start without its tokens
@@ -123,7 +123,10 @@ class Gateway(http.server.BaseHTTPRequestHandler):
         pass
 
     def reply(self, status, body, headers=None):
-        data = b'' if body is None else json.dumps(body, ensure_ascii=False).encode()
+        # A source may return half a surrogate pair (a title cut inside an
+        # emoji); replace it instead of dropping the whole reply.
+        data = (b'' if body is None
+                else json.dumps(body, ensure_ascii=False).encode('utf-8', 'replace'))
         self.send_response(status)
         if body is not None:
             self.send_header('Content-Type', 'application/json; charset=utf-8')
@@ -223,7 +226,7 @@ class Gateway(http.server.BaseHTTPRequestHandler):
     def submit(self, args, wait, idempotency_key=None):
         """Submit a command and optionally wait. Returns (status, body, headers)."""
         if self.profile.read_only:
-            command = _command_name(args)
+            command = mcp_tools.command_name(args)
             if command not in READ_COMMANDS:
                 return 403, {'ok': False, 'code': 'read_only',
                              'message': 'This token may only run read-only commands.'}, {}
@@ -408,49 +411,6 @@ class Gateway(http.server.BaseHTTPRequestHandler):
         if not responses:
             return self.reply(202, None)
         return self.reply(200, responses if isinstance(body, list) else responses[0])
-
-
-def _command_name(args):
-    """The command the worker will run, parsed exactly like CliRequest.parse.
-
-    Read-only tokens are checked against this name, so any difference from the
-    Dart parser would let a write command through.
-    """
-    if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
-        return None
-    if '--help' in args:
-        return 'help'
-    positional = []
-    literal = False
-    i = 0
-    while i < len(args):
-        arg = args[i]
-        i += 1
-        if not literal and arg == '--':
-            literal = True
-            continue
-        if not literal and arg == '--update-comic-by-id-type':
-            # Takes the next two words as positional arguments.
-            positional.extend(args[i:i + 2])
-            i += 2
-            continue
-        if not literal and arg.startswith('--'):
-            name = arg[2:].split('=', 1)[0]
-            if '=' not in arg and name not in _FLAGS:
-                i += 1  # the option's value
-            continue
-        positional.append(arg)
-    if not positional:
-        return None
-    if positional[0] in _SINGLE_COMMANDS:
-        return positional[0]
-    return ' '.join(positional[:2])
-
-
-# Mirrors CliRequest: these flags take no value, these commands are one word.
-_FLAGS = {'json', 'yes', 'ignore-disheadless-log', 'disabled', 'run-on-start', 'enqueue-only',
-          'credentials-stdin', 'replace', 'no-fuzzy', 'partial', 'with-description'}
-_SINGLE_COMMANDS = {'help', 'search', 'multi-search', 'updatesubscribe'}
 
 
 def _error_record(code, message, retryable=False):

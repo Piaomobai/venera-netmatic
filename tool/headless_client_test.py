@@ -42,7 +42,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not self.server.finish_after:
                 self.server.finished = True
         self.reply({'state': 'completed' if self.server.finished else 'running',
-                    'exitCode': 0, 'result': {'data': {}}})
+                    'exitCode': 0, 'result': {'data': self.server.data}})
 
 
 class ClientTest(unittest.TestCase):
@@ -56,6 +56,7 @@ class ClientTest(unittest.TestCase):
         self.server.finish_after = 0
         self.server.finished = False
         self.server.reject = False
+        self.server.data = {}
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 
@@ -65,12 +66,47 @@ class ClientTest(unittest.TestCase):
         self.thread.join()
         self.temp.cleanup()
 
-    def run_client(self, *args):
+    def run_client(self, *args, **environment):
         return subprocess.run([
             sys.executable, '-B', str(ROOT / 'docker/headless_client.py'),
             '--url', f'http://127.0.0.1:{self.server.server_port}',
             '--token-file', str(self.token), *args,
+        ], capture_output=True, encoding='utf-8', timeout=5,
+            env=dict(os.environ, **environment))
+
+    def test_non_ascii_result_is_printed_on_a_legacy_console(self):
+        self.server.finished = True
+        self.server.data = {'title': '全彩漫画'}
+        result = self.run_client('search', 'src', '全彩',
+                                 PYTHONIOENCODING='cp1252', PYTHONUTF8='0')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(result.stdout)['result']['data']['title'], '全彩漫画')
+
+    def test_token_file_saved_with_a_bom(self):
+        self.server.finished = True
+        self.token.write_bytes(b'\xef\xbb\xbffixture-token\r\n')
+        result = self.run_client('downloads', 'run')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_request_file_works_without_fchmod(self):
+        # Windows has os.fchmod only from Python 3.13.
+        self.server.finished = True
+        script = ROOT / 'docker/headless_client.py'
+        result = subprocess.run([
+            sys.executable, '-B', '-c',
+            'import os, runpy, sys; del os.fchmod; sys.argv = sys.argv[1:]; '
+            'runpy.run_path(sys.argv[0], run_name="__main__")',
+            str(script), '--url', f'http://127.0.0.1:{self.server.server_port}',
+            '--token-file', str(self.token),
+            '--request-file', str(self.root / 'request.json'), 'downloads', 'run',
         ], capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_loopback_gateway_is_not_sent_through_a_proxy(self):
+        self.server.finished = True
+        result = self.run_client('downloads', 'run', http_proxy='http://127.0.0.1:1',
+                                 no_proxy='', NO_PROXY='')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_default_wait_submits_only_once(self):
         self.server.finish_after = 2

@@ -39,7 +39,9 @@ class State:
 
     def result_for(self, args):
         command = ' '.join(a for a in args[:2] if not a.startswith('--'))
-        if args[0] == 'search':
+        if args[-1] == 'surrogate':
+            command, data = 'search', {'title': 'cut \ud83d'}
+        elif args[0] == 'search':
             command = 'search'
             data = {'items': json.loads(json.dumps(COMICS)), 'page': 1,
                     'filter': {'terms': ['HiddenTag'], 'partial': []}}
@@ -293,6 +295,41 @@ class GatewayAiTest(unittest.TestCase):
             self.assertTrue(body['result']['isError'])
             self.assertIn('read_only', body['result']['content'][0]['text'])
 
+    def test_lone_surrogate_from_a_source_does_not_drop_the_reply(self):
+        # A source script that cuts a title in the middle of an emoji returns
+        # half a surrogate pair; the worker escapes it as \ud83d.
+        with self.gateway() as base:
+            status, body, _ = self.call(base, '/v1/commands?wait=5',
+                                        {'args': ['search', 'src', 'surrogate']})
+            self.assertEqual(status, 200)
+            self.assertEqual(body['data']['result']['data']['title'], 'cut ?')
+
+    def test_malformed_config_edit_keeps_the_last_valid_one(self):
+        config = self.write_config({})
+        with self.gateway('--config-file', str(config)) as base:
+            for bad in ({'profiles': ['strict']}, {'tokens': 5},
+                        {'tokens': [{'tokenFile': 'x', 'profile': []}]}):
+                time.sleep(1.1)
+                self.write_config(bad)
+                status, body, _ = self.call(base, '/v1/commands', {'args': ['help']})
+                self.assertEqual(status, 202, (bad, body))
+
+    def test_stdio_server_speaks_utf8_whatever_the_locale(self):
+        message = json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {
+            'name': 'venera_search', 'arguments': {'sourceKey': 'src', 'query': '全彩'}}},
+            ensure_ascii=False) + '\n'
+        with self.gateway() as base:
+            env = dict(os.environ, PYTHONIOENCODING='cp1252', PYTHONUTF8='0',
+                       http_proxy='http://127.0.0.1:1', no_proxy='', NO_PROXY='')
+            result = subprocess.run(
+                [sys.executable, '-B', str(ROOT / 'docker/mcp_server.py'), '--url', base,
+                 '--token-file', str(self.token_file)],
+                input=message.encode(), capture_output=True, timeout=10, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        response = json.loads(result.stdout.decode('utf-8'))
+        self.assertFalse(response['result']['isError'], response)
+        self.assertEqual(STATE.submitted[-1], ['search', 'src', '--', '全彩'])
+
     def test_tcp_worker_requires_the_ipc_token(self):
         STATE.token = 'ipc-' + 'z' * 40
         token_file = self.root / 'ipc'
@@ -312,6 +349,78 @@ class GatewayAiTest(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+
+class McpUnusualInputTest(unittest.TestCase):
+    class Recorder:
+        def __init__(self, read_only=False):
+            self.read_only = read_only
+            self.calls = []
+
+        def __call__(self, name, args):
+            self.calls.append((name, args))
+            return {'state': 'completed', 'result': {'status': 'success', 'data': {}}}
+
+    def call(self, name, arguments, read_only=False):
+        recorder = self.Recorder()
+        response = mcp_tools.handle(
+            {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+             'params': {'name': name, 'arguments': arguments}},
+            recorder, read_only=read_only)
+        return response, recorder.calls
+
+    def test_read_only_server_refuses_write_commands(self):
+        for args in (['downloads', 'remove', 'src', '1'],
+                     ['--update-comic-by-id-type', 'updatesubscribe', 'search', 'x']):
+            response, calls = self.call('venera_command', {'args': args}, read_only=True)
+            self.assertEqual(calls, [], args)
+            self.assertIn('read_only', response['result']['content'][0]['text'])
+        _, calls = self.call('venera_command', {'args': ['downloads', 'list']}, read_only=True)
+        self.assertEqual(len(calls), 1)
+
+    def test_read_only_server_does_not_cancel_writes(self):
+        import mcp_server
+        paths = []
+
+        class Gateway(mcp_server.Gateway):
+            def call(self, path, body=None, timeout=0):
+                paths.append(path)
+                return {'ok': True, 'data': {'id': 'r1', 'command': 'nas upload',
+                                             'state': 'running'}}
+
+        gateway = Gateway('http://127.0.0.1:1', 'token')
+        gateway.read_only = True
+        item = gateway.run('__request__', ['r1', True])
+        self.assertEqual(item['result']['code'], 'read_only')
+        self.assertEqual(paths, ['/v1/requests/r1'])
+
+    def test_loosely_typed_arguments(self):
+        _, calls = self.call('venera_download', {'sourceKey': 'src', 'comicId': 12345})
+        self.assertEqual(calls[0][1], ['downloads', 'add', '--enqueue-only', 'src', '--', '12345'])
+        _, calls = self.call('venera_comic', {'sourceKey': 's', 'comicId': 'c',
+                                              'chapters': 'false', 'withDescription': 'true'})
+        self.assertEqual(calls[0][1], ['comic', 'get', '--with-description', 's', '--', 'c'])
+        _, calls = self.call('venera_request', {'requestId': 'r1', 'cancel': 'false'})
+        self.assertEqual(calls[0][1], ['r1', False])
+        # A bare string must not be split into one tag per character.
+        response, calls = self.call('venera_multi_search', {'tags': '全彩'})
+        self.assertEqual((calls, response['error']['code']), ([], -32602))
+
+    def test_malformed_calls_are_answered(self):
+        for name, arguments in (
+            ('venera_request', {'requestId': 'a b'}),
+            ('venera_request', {'requestId': '../../healthz'}),
+            ('venera_library', {'kind': ['library']}),
+            ('venera_command', {'args': 'sources list'}),
+            (['venera_search'], {}),
+        ):
+            response, calls = self.call(name, arguments)
+            self.assertEqual(calls, [], (name, arguments))
+            self.assertEqual(response['error']['code'], -32602, (name, arguments))
+        response = mcp_tools.handle(
+            {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': ['x']},
+            self.Recorder())
+        self.assertEqual(response['error']['code'], -32602)
 
 
 class McpArgsTest(unittest.TestCase):
