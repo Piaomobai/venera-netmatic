@@ -370,6 +370,48 @@ class ScheduleSpec {
     }
   }
 
+  /// [fromJson] 返回 null 时的原因，例如间隔不足 5 分钟、时间超出范围；
+  /// 能够解析时返回 null。用于向用户或 Headless 调用方说明错误。
+  static String? jsonError(Map<String, dynamic> json) {
+    if (fromJson(json) != null) return null;
+    try {
+      switch (json['type']) {
+        case 'interval':
+          final seconds = json['intervalSeconds'];
+          if (seconds is! num) return 'intervalSeconds must be a number';
+          everyInterval(Duration(seconds: seconds.toInt()));
+        case 'cron':
+          final expression = json['cronExpression'];
+          if (expression is! String) return 'cronExpression must be a string';
+          ScheduleSpec.cron(expression);
+        case 'daily':
+          _checkTime(
+            (json['hour'] as num).toInt(),
+            (json['minute'] as num).toInt(),
+          );
+        case 'weekly':
+          ScheduleSpec.weekly(
+            weekdays: (json['weekdays'] as List).cast<num>().map((e) => e.toInt()),
+            hour: (json['hour'] as num).toInt(),
+            minute: (json['minute'] as num).toInt(),
+          );
+        case 'monthly':
+          ScheduleSpec.monthly(
+            dayOfMonth: (json['dayOfMonth'] as num).toInt(),
+            hour: (json['hour'] as num).toInt(),
+            minute: (json['minute'] as num).toInt(),
+          );
+      }
+    } on ArgumentError catch (e) {
+      return e.message?.toString() ?? e.toString();
+    } on FormatException catch (e) {
+      return e.message;
+    } catch (_) {
+      return 'missing or wrongly typed fields';
+    }
+    return null;
+  }
+
   @override
   String toString() => description;
 
