@@ -51,6 +51,9 @@
     "Delete @c comics?": "删除 @c 本漫画？",
     "Add comic source": "添加漫画源",
     "Delete comic source '@n' ?": "删除漫画源 '@n' ？",
+    "The script is for a different source: @k": "下载到的脚本属于另一个漫画源：@k",
+    "Failed to load": "加载失败",
+    "Invalid url config": "URL 配置无效",
     "Select file": "选择文件",
     "View list": "查看列表",
     "Open help": "打开帮助",
@@ -476,6 +479,8 @@
     "Cron": "Cron 表达式",
     "Interval (minutes)": "间隔(分钟)",
     "Minimum 5 minutes.": "最少 5 分钟。",
+    "Another task is running": "另一个任务正在运行",
+    "Stopped checking @a after repeated failures: @b": "@a 连续失败，本轮不再请求该漫画源：@b",
     "Time": "时间",
     "Day of month": "每月第几天",
     "Cron expression": "Cron 表达式",
@@ -908,7 +913,8 @@
     "Another device took over the NAS write lock after this device updated the library index. The comics are in the index, but the app data backup may overlap the other device. Upload again if you need a current app data backup.": "本设备更新书库索引后，另一台设备接管了 NAS 写入锁。漫画已在索引中，但应用数据备份可能与另一台设备的写入重叠。如需最新的应用数据备份，请重新上传。",
     "Folder name cannot contain double quotes": "文件夹名称不能包含双引号",
     "Local favorites folder": "本地收藏夹",
-    "Whole local library": "整个本地书库"
+    "Whole local library": "整个本地书库",
+    "Skipped after repeated failures from this source": "该漫画源连续失败，已跳过"
   },
   "zh_TW": {
     "Home": "首頁",
@@ -963,6 +969,9 @@
     "Delete @c comics?": "刪除 @c 本漫畫？",
     "Add comic source": "添加漫畫源",
     "Delete comic source '@n' ?": "刪除漫畫源 '@n' ？",
+    "The script is for a different source: @k": "下載到的腳本屬於另一個漫畫源：@k",
+    "Failed to load": "載入失敗",
+    "Invalid url config": "URL 設定無效",
     "Select file": "選擇文件",
     "View list": "查看列表",
     "Open help": "打開幫助",
@@ -1387,6 +1396,8 @@
     "Cron": "Cron 表達式",
     "Interval (minutes)": "間隔(分鐘)",
     "Minimum 5 minutes.": "最少 5 分鐘。",
+    "Another task is running": "另一個任務正在執行",
+    "Stopped checking @a after repeated failures: @b": "@a 連續失敗，本輪不再請求該漫畫源：@b",
     "Time": "時間",
     "Day of month": "每月第幾天",
     "Cron expression": "Cron 表達式",
@@ -1819,6 +1830,7 @@
     "Another device took over the NAS write lock after this device updated the library index. The comics are in the index, but the app data backup may overlap the other device. Upload again if you need a current app data backup.": "本裝置更新書庫索引後，另一台裝置接管了 NAS 寫入鎖。漫畫已在索引中，但應用程式資料備份可能與另一台裝置的寫入重疊。如需最新的應用程式資料備份，請重新上傳。",
     "Folder name cannot contain double quotes": "資料夾名稱不能包含雙引號",
     "Local favorites folder": "本機收藏資料夾",
-    "Whole local library": "整個本機書庫"
+    "Whole local library": "整個本機書庫",
+    "Skipped after repeated failures from this source": "該漫畫源連續失敗，已略過"
   }
 }
