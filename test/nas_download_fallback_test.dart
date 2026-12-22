@@ -43,7 +43,6 @@ void main() {
     ComicSourceManager().add(source);
     await appdata.init();
     await local.openLibrary();
-    local.autoStartDownloads = false;
     await LocalFavoritesManager().init();
     appdata.settings['nasConnections'] = [_offlineNas];
     appdata.settings['defaultNasConnectionId'] = 'away';
@@ -101,6 +100,9 @@ void main() {
 
     first.resume();
     await until(() => first.isError);
+    // A second one that failed the same way, as when the queue moves on.
+    second.resume();
+    await until(() => second.isError);
     expect(first.failedAtNasUpload, isTrue);
     // Until the upload succeeds or is given up, the comic is not listed and
     // the queue waits.
@@ -109,8 +111,11 @@ void main() {
 
     first.keepLocalOnly();
     expect(second.nasConnectionId, isNull);
+    expect(second.isError, isFalse);
+    // Both end up in the library without anyone resuming the second.
     await until(() => local.find('one', first.comicType) != null);
-    expect(local.downloadingTasks, [second]);
+    await until(() => local.find('two', second.comicType) != null);
+    expect(local.downloadingTasks, isEmpty);
     await local.flushDownloadingTasks();
   });
 }

@@ -458,7 +458,8 @@ class _NasComicDetailPageState extends State<NasComicDetailPage> {
     return Scaffold(
       body: SmoothCustomScrollView(
         slivers: [
-          SliverAppbar(title: Text(comic.title)),
+          // The title is right below, beside the cover.
+          const SliverAppbar(title: SizedBox.shrink()),
           SliverToBoxAdapter(child: _header(sourceName)),
           SliverToBoxAdapter(
             child: Padding(

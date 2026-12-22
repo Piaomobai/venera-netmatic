@@ -27,7 +27,7 @@ Locale normalizeLocale(Locale device) {
 class _App {
   /// Public app version used by comic-source compatibility checks and the
   /// About page. Keep this in sync with the version in pubspec.yaml.
-  final version = "2.8.5";
+  final version = "2.8.6";
 
   bool get isAndroid => Platform.isAndroid;
 

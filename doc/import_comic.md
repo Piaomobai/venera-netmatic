@@ -105,7 +105,8 @@ Currently, Venera supports the following archive formats:
 以下规则适用于文件夹导入、压缩包导入、阅读本地漫画以及导出：
 
 - **扩展名不区分大小写**：`IMG_01.JPG`、`book.CBZ` 都能识别。支持的图片格式为
-  `jpg`、`jpeg`、`jpe`、`png`、`webp`、`gif`、`bmp`、`avif`。
+  `jpg`、`jpeg`、`jpe`、`png`、`webp`、`gif`、`bmp`、`avif`、`heic`（Windows 与 Linux 的系统组件不能解码 HEIC，
+  这类图片在这两个平台上无法显示）。
 - **忽略系统附带文件**：以 `.` 开头的文件和文件夹（如 `.DS_Store`、`._1.jpg`）、
   macOS 压缩包里的 `__MACOSX`，以及文本、`Thumbs.db` 等非图片文件不会当作页面。
 - **按数字大小排序**：`p2` 排在 `p10` 前面，`第9话` 排在 `第10话` 前面。
