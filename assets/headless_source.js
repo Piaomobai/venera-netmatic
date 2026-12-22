@@ -3,8 +3,10 @@
 const HeadlessSourceRuntime = {
     failure(error, status) {
         if (String(error).includes('interaction_required')) return new Error('interaction_required');
-        if (status === 429) return new Error('auth_rate_limited');
-        if (status >= 500 || String(error).includes('auth_network_error')) return new Error('auth_network_error');
+        // Only picacg records the status; other sources report it in the message.
+        // Neither case may count as a wrong password, which discards it.
+        if (status === 429 || /(^|\D)429(\D|$)|too many requests|rate.?limit/i.test(String(error))) return new Error('auth_rate_limited');
+        if (status >= 500 || /status(\s*code)?\D{0,3}5\d\d|timed?\s?out|auth_network_error/i.test(String(error))) return new Error('auth_network_error');
         if (String(error).includes('auth_invalid_response') || status === 200 && !String(error).includes('authentication_failed')) return new Error('auth_invalid_response');
         return new Error('authentication_failed');
     },

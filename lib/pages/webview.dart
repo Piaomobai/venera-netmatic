@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher_string.dart';
 import 'package:venera_netmatic/components/components.dart';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
+import 'package:venera_netmatic/network/cookie_jar.dart';
 import 'package:venera_netmatic/network/proxy.dart';
 import 'package:venera_netmatic/utils/ext.dart';
 import 'package:venera_netmatic/utils/translations.dart';
@@ -33,7 +34,8 @@ extension WebviewExtension on InAppWebViewController {
     );
     var res = <io.Cookie>[];
     for (var cookie in cookies) {
-      var c = io.Cookie(cookie.name, cookie.value);
+      final c = tryCreateCookie(cookie.name, cookie.value.toString());
+      if (c == null) continue;
       c.domain = cookie.domain;
       res.add(c);
     }

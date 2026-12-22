@@ -313,7 +313,7 @@ class SourceRequestThrottle {
       return false;
     }
     if (isRateLimited(message)) return true;
-    return !(RegExp(r'(^|[^0-9])(400|403|404|410)([^0-9]|$)').hasMatch(m) ||
+    return !(RegExp(r'(^|[^0-9])(400|401|403|404|410)([^0-9]|$)').hasMatch(m) ||
         m.contains('not found') ||
         m.contains('formatexception') ||
         m.contains('invalid argument'));
