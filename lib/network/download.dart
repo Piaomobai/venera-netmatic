@@ -47,14 +47,20 @@ abstract class DownloadTask with ChangeNotifier {
       nasConnectionId != null &&
       message.startsWith('NAS upload failed');
 
+  /// Takes a failed task out of the error state without starting it.
+  void clearError() {}
+
   /// Gives up the NAS upload of this task and of every queued download bound
   /// for the same connection, so the queue can go on while the NAS is away.
-  /// A later NAS sync uploads the comics.
+  /// Those that already failed to upload are queued again. A later NAS sync
+  /// uploads the comics.
   void keepLocalOnly() {
     final connectionId = nasConnectionId;
     if (connectionId == null) return;
     for (final task in LocalManager().downloadingTasks) {
-      if (task.nasConnectionId == connectionId) task.nasConnectionId = null;
+      if (task.nasConnectionId != connectionId) continue;
+      if (task.failedAtNasUpload) task.clearError();
+      task.nasConnectionId = null;
     }
     // Only the first task of the queue may run.
     LocalManager().moveToFirst(this);
@@ -159,6 +165,13 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
 
   @override
   String? nasConnectionId;
+
+  @override
+  void clearError() {
+    _isError = false;
+    _message = "";
+    notifyListeners();
+  }
 
   @override
   void cancel() {
@@ -996,6 +1009,13 @@ class ArchiveDownloadTask extends DownloadTask {
 
   @override
   String? nasConnectionId;
+
+  @override
+  void clearError() {
+    _isError = false;
+    _message = "";
+    notifyListeners();
+  }
 
   FileDownloader? _downloader;
 
