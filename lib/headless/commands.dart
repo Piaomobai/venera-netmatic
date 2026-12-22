@@ -1190,8 +1190,11 @@ class HeadlessCommands {
       );
     }
     final schedule = ScheduleSpec.fromJson(json);
-    if (schedule == null) {
-      final reason = ScheduleSpec.jsonError(json);
+    // `update` would otherwise accept a cron expression that never matches,
+    // which then runs daily on the fallback.
+    if (schedule == null || schedule.validationError() != null) {
+      final reason =
+          schedule?.validationError() ?? ScheduleSpec.jsonError(json);
       throw CliException(
         'invalid_arguments',
         'Invalid schedule${reason == null ? '' : ': $reason'}. Examples: '

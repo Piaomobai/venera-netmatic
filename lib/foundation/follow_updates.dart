@@ -2,7 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:venera_netmatic/foundation/favorites.dart';
 import 'package:venera_netmatic/foundation/log.dart';
+import 'package:venera_netmatic/foundation/scheduler/source_failure_guard.dart';
 import 'package:venera_netmatic/utils/channel.dart';
+import 'package:venera_netmatic/utils/request_throttle.dart';
+import 'package:venera_netmatic/utils/translations.dart';
 
 class ComicUpdateResult {
   final bool updated;
@@ -13,8 +16,9 @@ class ComicUpdateResult {
 
 Future<ComicUpdateResult> updateComic(
   FavoriteItemWithUpdateInfo c,
-  String folder,
-) async {
+  String folder, {
+  bool Function()? isCancelled,
+}) async {
   int retries = 3;
   while (true) {
     try {
@@ -65,10 +69,17 @@ Future<ComicUpdateResult> updateComic(
       return ComicUpdateResult(updated, null);
     } catch (e, s) {
       Log.error("Check Updates", e, s);
-      await Future.delayed(const Duration(seconds: 2));
+      final message = e.toString();
       retries--;
-      if (retries == 0) {
-        return ComicUpdateResult(false, e.toString());
+      // Asking again within seconds cannot lift a rate limit or fix a login.
+      if (retries == 0 ||
+          SourceRequestThrottle.isRateLimited(message) ||
+          !SourceRequestThrottle.isRetryable(message)) {
+        return ComicUpdateResult(false, message);
+      }
+      await Future.delayed(const Duration(seconds: 2));
+      if (isCancelled?.call() ?? false) {
+        return ComicUpdateResult(false, message);
       }
     }
   }
@@ -92,10 +103,31 @@ class UpdateProgress {
   ]);
 }
 
+/// Sources the background check leaves alone for a while after they were
+/// blocked, so its ten-minute timer does not keep asking them again.
+final _pausedSources = <int, DateTime>{};
+
+const _sourcePause = Duration(hours: 1);
+
 void updateFolderBase(
   String folder,
   StreamController<UpdateProgress> stream,
   bool ignoreCheckTime,
+) async {
+  // Cancelling the subscription has to stop the requests, not only the events.
+  var cancelled = false;
+  stream.onCancel = () {
+    cancelled = true;
+  };
+  await _checkFolder(folder, stream, ignoreCheckTime, () => cancelled);
+  stream.close();
+}
+
+Future<void> _checkFolder(
+  String folder,
+  StreamController<UpdateProgress> stream,
+  bool ignoreCheckTime,
+  bool Function() isCancelled,
 ) async {
   var comics = LocalFavoritesManager().getComicsWithUpdatesInfo(folder);
   int total = comics.length;
@@ -124,12 +156,52 @@ void updateFolderBase(
   current = 0;
   stream.add(UpdateProgress(total, current, errors, updated));
 
+  final guard = SourceFailureGuard();
+
+  bool isBlocked(FavoriteItemWithUpdateInfo comic) {
+    if (guard.isBlocked('${comic.type.value}')) return true;
+    final until = _pausedSources[comic.type.value];
+    return !ignoreCheckTime &&
+        until != null &&
+        until.isAfter(DateTime.now());
+  }
+
+  void report(FavoriteItemWithUpdateInfo comic, ComicUpdateResult result) {
+    current++;
+    if (result.updated) {
+      updated++;
+    }
+    if (result.errorMessage != null) {
+      errors++;
+    }
+    stream.add(
+      UpdateProgress(
+        total,
+        current,
+        errors,
+        updated,
+        comic,
+        result.errorMessage,
+      ),
+    );
+  }
+
+  final skipped = ComicUpdateResult(
+    false,
+    "Skipped after repeated failures from this source".tl,
+  );
+
   var channel = Channel<FavoriteItemWithUpdateInfo>(10);
 
   // Producer
   () async {
     var c = 0;
     for (var comic in comicsToUpdate) {
+      if (isCancelled()) break;
+      if (isBlocked(comic)) {
+        report(comic, skipped);
+        continue;
+      }
       await channel.push(comic);
       c++;
       // Throttle
@@ -153,24 +225,20 @@ void updateFolderBase(
         if (comic == null) {
           break;
         }
-        var result = await updateComic(comic, folder);
-        current++;
-        if (result.updated) {
-          updated++;
+        // Keep draining after a cancel so the producer is never left waiting.
+        if (isCancelled()) continue;
+        if (isBlocked(comic)) {
+          report(comic, skipped);
+          continue;
         }
-        if (result.errorMessage != null) {
-          errors++;
+        var result = await updateComic(comic, folder, isCancelled: isCancelled);
+        final sourceKey = '${comic.type.value}';
+        if (result.errorMessage == null) {
+          guard.succeeded(sourceKey);
+        } else if (guard.failed(sourceKey, result.errorMessage)) {
+          _pausedSources[comic.type.value] = DateTime.now().add(_sourcePause);
         }
-        stream.add(
-          UpdateProgress(
-            total,
-            current,
-            errors,
-            updated,
-            comic,
-            result.errorMessage,
-          ),
-        );
+        report(comic, result);
       }
     }();
     updateFutures.add(f);
@@ -181,8 +249,6 @@ void updateFolderBase(
   if (updated > 0) {
     LocalFavoritesManager().notifyChanges();
   }
-
-  stream.close();
 }
 
 Stream<UpdateProgress> updateFolder(String folder, bool ignoreCheckTime) {

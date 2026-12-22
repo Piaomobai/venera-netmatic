@@ -1,6 +1,9 @@
 import 'dart:async';
 
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:uuid/uuid.dart';
 import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/foundation/scheduler/schedule.dart';
@@ -72,6 +75,19 @@ class SchedulerEngine with ChangeNotifier {
   String? _activeMessage;
 
   bool _cancelRequested = false;
+
+  /// Android and iOS freeze or kill a backgrounded app without warning, so no
+  /// task is started there until the app is in front again.
+  @visibleForTesting
+  bool Function() isBackgrounded = _isMobileBackgrounded;
+
+  static bool _isMobileBackgrounded() {
+    if (!Platform.isAndroid && !Platform.isIOS) return false;
+    final state = SchedulerBinding.instance.lifecycleState;
+    return state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached;
+  }
 
   // ---------------------------------------------------------------------------
   // Read-only state
@@ -172,7 +188,10 @@ class SchedulerEngine with ChangeNotifier {
       _tasks = _store.loadTasks();
       if (recoverRuns) _recoverInterruptedRuns();
       if (markRunOnStart) _markRunOnStartTasksDue();
-      if (recoverRuns) _scheduleMissingNextRuns();
+      if (recoverRuns) {
+        _scheduleMissingNextRuns();
+        _repairUnreachableNextRuns();
+      }
       _started = true;
       if (startTimer) {
         _timer = Timer.periodic(tickInterval, (_) => _tick());
@@ -238,7 +257,10 @@ class SchedulerEngine with ChangeNotifier {
           task.copyWith(
             lastState: TaskRunState.cancelled,
             lastError: 'Interrupted by app shutdown',
-            nextRunAt: task.computeNextRun(now),
+            nextRunAt: task.enabled
+                ? task.computeNextRun(now, afterRun: true)
+                : null,
+            clearNextRunAt: !task.enabled,
           ),
           persist: true,
         );
@@ -256,13 +278,7 @@ class SchedulerEngine with ChangeNotifier {
   /// first check anyway, and re-running it here would duplicate the work.
   void _markRunOnStartTasksDue() {
     final now = DateTime.now();
-    final truncated = DateTime(
-      now.year,
-      now.month,
-      now.day,
-      now.hour,
-      now.minute,
-    );
+    final truncated = TaskDefinition.truncateToMinute(now);
     for (final task in List<TaskDefinition>.from(_tasks)) {
       if (!task.enabled || !task.runOnStart) {
         continue;
@@ -270,6 +286,11 @@ class SchedulerEngine with ChangeNotifier {
       final next = task.nextRunAt;
       if (next != null && !next.isAfter(now)) {
         continue; // already due; the normal catch-up will pick it up
+      }
+      final last = task.lastRunAt;
+      if (last != null &&
+          now.difference(last).abs() < ScheduleSpec.minimumInterval) {
+        continue; // restarting the app repeatedly must not repeat requests
       }
       _replace(task.copyWith(nextRunAt: truncated), persist: true);
     }
@@ -279,6 +300,26 @@ class SchedulerEngine with ChangeNotifier {
     final now = DateTime.now();
     for (final task in List<TaskDefinition>.from(_tasks)) {
       if (task.enabled && task.nextRunAt == null) {
+        _replace(
+          task.copyWith(nextRunAt: task.computeNextRun(now)),
+          persist: true,
+        );
+      }
+    }
+  }
+
+  /// A slot saved while the device clock was wrong can lie years ahead. No
+  /// schedule or retry can reach past the slot after this time tomorrow, so
+  /// anything later is replaced.
+  void _repairUnreachableNextRuns() {
+    final now = DateTime.now();
+    final tomorrow = now.add(const Duration(days: 1));
+    for (final task in List<TaskDefinition>.from(_tasks)) {
+      final next = task.nextRunAt;
+      if (!task.enabled || next == null || !next.isAfter(tomorrow)) {
+        continue;
+      }
+      if (next.isAfter(task.computeNextRun(tomorrow))) {
         _replace(
           task.copyWith(nextRunAt: task.computeNextRun(now)),
           persist: true,
@@ -375,6 +416,9 @@ class SchedulerEngine with ChangeNotifier {
   }
 
   void deleteTask(String id) {
+    if (_activeTaskId == id) {
+      requestCancel();
+    }
     _tasks.removeWhere((t) => t.id == id);
     _logs.remove(id);
     if (_store.isOpen) {
@@ -483,6 +527,7 @@ class SchedulerEngine with ChangeNotifier {
     if (maxTasks < 1) throw ArgumentError.value(maxTasks, 'maxTasks');
     _isBatchRunning = true;
     try {
+      _repairUnreachableNextRuns();
       final now = DateTime.now();
       final due =
           _tasks
@@ -542,6 +587,7 @@ class SchedulerEngine with ChangeNotifier {
     if (isBusy) {
       return;
     }
+    _repairUnreachableNextRuns();
     final now = DateTime.now();
     final due =
         _tasks
@@ -563,7 +609,7 @@ class SchedulerEngine with ChangeNotifier {
   }
 
   void _tick() {
-    if (!_started || isBusy) {
+    if (!_started || isBusy || isBackgrounded()) {
       return;
     }
     // Deliberately not awaited: the tick must not queue up. _isExecuting
@@ -585,7 +631,7 @@ class SchedulerEngine with ChangeNotifier {
           lastRunAt: startedAt,
           lastState: TaskRunState.failed,
           lastError: 'Unknown task type "${task.typeKey}"',
-          nextRunAt: task.computeNextRun(startedAt),
+          nextRunAt: task.computeNextRun(startedAt, afterRun: true),
         ),
         persist: true,
       );
@@ -632,12 +678,13 @@ class SchedulerEngine with ChangeNotifier {
       try {
         outcome = await runner.run(_buildContext(task));
         if (settle != null) outcome = await settle(task, outcome);
-      } on TaskCancelledException {
+      } on TaskCancelledException catch (e) {
         cancelled = true;
         outcome = TaskRunOutcome(
           success: false,
           error: 'Cancelled'.tl,
           message: 'Stopped by the user'.tl,
+          summary: e.summary,
         );
       } catch (e, s) {
         Log.error('Scheduler', 'Task "${task.name}" threw: $e', s);
@@ -676,17 +723,27 @@ class SchedulerEngine with ChangeNotifier {
         persistedTerminalState = true;
         return;
       }
-      final failures = outcome.success ? 0 : current.consecutiveFailures + 1;
+      // Stopping a run is not a failure of the task.
+      final failures = outcome.success
+          ? 0
+          : current.consecutiveFailures + (wasCancelled ? 0 : 1);
+      var summary = outcome.summary;
+      // `nextCursor` is where the runner got to, not a result of this run: a
+      // run that was stopped or threw must not send it back to the start.
+      final cursor = current.lastSummary?['nextCursor'];
+      if (!outcome.success && cursor != null && summary?['nextCursor'] == null) {
+        summary = {...?summary, 'nextCursor': cursor};
+      }
       var updated = current.copyWith(
         lastState: state,
         consecutiveFailures: failures,
         lastError: outcome.error,
-        lastSummary: outcome.summary,
-        clearLastSummary: outcome.summary == null,
+        lastSummary: summary,
+        clearLastSummary: summary == null,
       );
 
       DateTime? next;
-      if (!outcome.success && outcome.requestRetry) {
+      if (!outcome.success && !wasCancelled && outcome.requestRetry) {
         next = updated.computeRetryRun(finishedAt);
       }
       if (next == null) {
@@ -697,7 +754,9 @@ class SchedulerEngine with ChangeNotifier {
             pending != null &&
             pending.isAfter(finishedAt) &&
             updated.schedule.type != ScheduleType.interval;
-        next = keepPending ? pending : updated.computeNextRun(finishedAt);
+        next = keepPending
+            ? pending
+            : updated.computeNextRun(finishedAt, afterRun: true);
       }
       updated = updated.copyWith(
         nextRunAt: updated.enabled ? next : null,
@@ -723,7 +782,7 @@ class SchedulerEngine with ChangeNotifier {
               lastState: TaskRunState.failed,
               lastError: e.toString(),
               nextRunAt: current.enabled
-                  ? current.computeNextRun(DateTime.now())
+                  ? current.computeNextRun(DateTime.now(), afterRun: true)
                   : null,
               clearNextRunAt: !current.enabled,
             ),

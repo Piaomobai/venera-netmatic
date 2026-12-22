@@ -40,9 +40,40 @@ class Log {
 
   static IOSink? _file;
 
+  /// Size at which logs.txt is moved to logs.txt.old and started again, so a
+  /// long-running app cannot fill the disk.
+  @visibleForTesting
+  static int maxFileLength = 10 * 1024 * 1024;
+
+  static int _fileLength = 0;
+
+  static String _filePath = '';
+
+  static bool _rotating = false;
+
+  static void _writeToFile(String text) {
+    final sink = _file;
+    if (sink == null) return;
+    sink.write(text);
+    _fileLength += text.length;
+    if (_fileLength < maxFileLength) return;
+    // Entries logged while the file is being moved stay in memory only.
+    _file = null;
+    _rotating = true;
+    sink
+        .close()
+        .then((_) => File(_filePath).rename('$_filePath.old'))
+        .then<void>((_) {}, onError: (Object _) {})
+        .whenComplete(() {
+          _file = File(_filePath).openWrite();
+          _fileLength = 0;
+          _rotating = false;
+        });
+  }
+
   static void addLog(LogLevel level, String title, String content) {
     if (isMuted) return;
-    if (_file == null && App.isInitialized) {
+    if (_file == null && !_rotating && App.isInitialized) {
       Directory dir;
       if (App.isAndroid) {
         dir = Directory(App.externalStoragePath!);
@@ -50,6 +81,8 @@ class Log {
         dir = Directory(App.dataPath);
       }
       var file = dir.joinFile("logs.txt");
+      _filePath = file.path;
+      _fileLength = 0;
       _file = file.openWrite();
     }
 
@@ -75,9 +108,7 @@ class Log {
     }
 
     _logs.add(newLog);
-    if(_file != null) {
-      _file!.write(newLog.toString());
-    }
+    _writeToFile(newLog.toString());
     if (_logs.length > maxLogNumber) {
       var res = _logs.remove(
           _logs.firstWhereOrNull((element) => element.level == LogLevel.info));

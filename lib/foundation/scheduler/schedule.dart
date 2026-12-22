@@ -64,6 +64,10 @@ class ScheduleSpec {
   /// Guards against a user configuring a task that hammers comic sites.
   static const Duration minimumInterval = Duration(minutes: 5);
 
+  /// The longest interval the scheduler accepts. Far larger values overflow
+  /// date arithmetic.
+  static const Duration maximumInterval = Duration(days: 366);
+
   // ---------------------------------------------------------------------------
   // Constructors
   // ---------------------------------------------------------------------------
@@ -77,6 +81,11 @@ class ScheduleSpec {
       throw ArgumentError(
         'Interval must be at least ${minimumInterval.inMinutes} minutes, '
         'got ${interval.inMinutes} minutes',
+      );
+    }
+    if (interval > maximumInterval) {
+      throw ArgumentError(
+        'Interval must be at most ${maximumInterval.inDays} days',
       );
     }
     return ScheduleSpec._(type: ScheduleType.interval, interval: interval);
@@ -337,7 +346,10 @@ class ScheduleSpec {
       switch (type) {
         case ScheduleType.interval:
           final seconds = json['intervalSeconds'];
-          if (seconds is! num || seconds < 1) {
+          // Checked before building the Duration, which would overflow.
+          if (seconds is! num ||
+              seconds < 1 ||
+              seconds > maximumInterval.inSeconds) {
             return null;
           }
           return everyInterval(Duration(seconds: seconds.toInt()));
@@ -379,6 +391,9 @@ class ScheduleSpec {
         case 'interval':
           final seconds = json['intervalSeconds'];
           if (seconds is! num) return 'intervalSeconds must be a number';
+          if (seconds > maximumInterval.inSeconds) {
+            return 'Interval must be at most ${maximumInterval.inDays} days';
+          }
           everyInterval(Duration(seconds: seconds.toInt()));
         case 'cron':
           final expression = json['cronExpression'];

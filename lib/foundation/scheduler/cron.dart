@@ -21,9 +21,10 @@
 /// * `a,b,c`     — a list of any of the above
 /// * `@hourly`, `@daily`, `@midnight`, `@weekly`, `@monthly`, `@yearly`, `@annually`
 ///
-/// Day-of-month and day-of-week follow standard cron semantics: when BOTH are
-/// restricted (neither is `*`/`?`), a day matches if EITHER field matches.
-/// When only one is restricted, only that field constrains the day.
+/// Day-of-month and day-of-week follow Vixie cron: when BOTH are restricted
+/// (neither starts with `*`/`?`), a day matches if EITHER field matches.
+/// Otherwise both must match, so `0 0 */2 * MON` means Mondays that fall on an
+/// odd day of the month, not "every other day, and also every Monday".
 ///
 /// The algorithm here was validated against an independent brute-force oracle
 /// over ~13 million cases; see `test/cron_test.dart`, which re-runs that
@@ -38,10 +39,10 @@ class CronExpression {
   final List<int> months;
   final List<int> daysOfWeek;
 
-  /// Whether the day-of-month field constrains the schedule (i.e. is not `*`/`?`).
+  /// Whether the day-of-month field was written without a leading `*`/`?`.
   final bool dayOfMonthRestricted;
 
-  /// Whether the day-of-week field constrains the schedule (i.e. is not `*`/`?`).
+  /// Whether the day-of-week field was written without a leading `*`/`?`.
   final bool dayOfWeekRestricted;
 
   final Set<int> _minuteSet;
@@ -148,8 +149,8 @@ class CronExpression {
         'day-of-week',
         _normalizeDayOfWeek,
       ),
-      parts[2] != '*' && parts[2] != '?',
-      parts[4] != '*' && parts[4] != '?',
+      !_startsWithStar(parts[2]),
+      !_startsWithStar(parts[4]),
     );
   }
 
@@ -164,6 +165,9 @@ class CronExpression {
 
   /// Whether [expression] is a valid cron expression.
   static bool isValid(String expression) => tryParse(expression) != null;
+
+  static bool _startsWithStar(String field) =>
+      field.startsWith('*') || field.startsWith('?');
 
   /// Folds cron's day-of-week 7 onto 0, since both mean Sunday.
   static int _normalizeDayOfWeek(int value) => value == 7 ? 0 : value;
@@ -268,13 +272,8 @@ class CronExpression {
     if (dayOfMonthRestricted && dayOfWeekRestricted) {
       return dayOfMonthMatch || dayOfWeekMatch;
     }
-    if (dayOfMonthRestricted) {
-      return dayOfMonthMatch;
-    }
-    if (dayOfWeekRestricted) {
-      return dayOfWeekMatch;
-    }
-    return true;
+    // A plain `*` field holds every value, so this only narrows for `*/n`.
+    return dayOfMonthMatch && dayOfWeekMatch;
   }
 
   /// Whether [t] falls on a minute this expression matches.
@@ -313,7 +312,10 @@ class CronExpression {
         t = DateTime(t.year, t.month, t.day, t.hour + 1, 0);
         continue;
       }
-      if (!_minuteSet.contains(t.minute)) {
+      // While the clocks are turned back, a wall-clock time resolves to its
+      // first occurrence, which can be before [from]. Returning it would make a
+      // task due at once, over and over, for the whole repeated hour.
+      if (!_minuteSet.contains(t.minute) || !t.isAfter(from)) {
         t = DateTime(t.year, t.month, t.day, t.hour, t.minute + 1);
         continue;
       }
