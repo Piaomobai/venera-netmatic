@@ -42,6 +42,13 @@ void main() {
     expect(compactCount(29427931000, en), '29.4B');
   });
 
+  test('Chinese locales without a translation use English units', () {
+    for (final locale in const [Locale('zh'), Locale('zh', 'HK')]) {
+      expect(compactCount(4315, locale), '4315');
+      expect(compactCount(17947, locale), '17.9K');
+    }
+  });
+
   test('only Picacg leaderboard descriptions are rewritten', () {
     expect(picacgRankingLabel('picacg', '4315 views'), '4315 views');
     expect(picacgRankingLabel('picacg', '35230 views'), '35.2K views');
