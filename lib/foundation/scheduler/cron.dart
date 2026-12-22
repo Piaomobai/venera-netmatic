@@ -300,6 +300,11 @@ class CronExpression {
       if (t.year > limitYear) {
         return null;
       }
+      // Like Vixie cron, a slot inside the hour skipped by a daylight saving
+      // change runs as soon as the clocks have jumped, not a day later.
+      if (t.isAfter(from) && _matchesSkippedTime(t)) {
+        return t;
+      }
       if (!_monthSet.contains(t.month)) {
         t = DateTime(t.year, t.month + 1, 1, 0, 0);
         continue;
@@ -322,6 +327,21 @@ class CronExpression {
       return t;
     }
     return null;
+  }
+
+  /// Whether [t] is the first minute after the clocks were turned forward and
+  /// one of the wall-clock minutes that never happened matches.
+  bool _matchesSkippedTime(DateTime t) {
+    final gap =
+        t.timeZoneOffset -
+        t.subtract(const Duration(minutes: 1)).timeZoneOffset;
+    if (gap <= Duration.zero) return false;
+    // UTC has no gaps, so it can name the skipped wall-clock times.
+    final wall = DateTime.utc(t.year, t.month, t.day, t.hour, t.minute);
+    for (var minutes = gap.inMinutes; minutes > 0; minutes--) {
+      if (matches(wall.subtract(Duration(minutes: minutes)))) return true;
+    }
+    return false;
   }
 
   /// The number of minutes from [from] to the next matching minute, or null if

@@ -1,5 +1,5 @@
 import 'dart:typed_data';
-import 'package:venera_netmatic/network/app_dio.dart';
+import 'package:dio/dio.dart';
 
 class NetworkCache {
   final Uri uri;
@@ -95,10 +95,10 @@ class NetworkCacheManager implements Interceptor {
         return handler.next(options);
       }
     }
-    var time = DateTime.now();
-    var diff = time.difference(cache.time);
-    if (options.headers['cache-time'] == 'long' &&
-        diff < const Duration(hours: 6)) {
+    final age = DateTime.now().difference(cache.time);
+    final long = options.headers['cache-time'] == 'long';
+    if (age < const Duration(seconds: 5) ||
+        long && age < const Duration(hours: 6)) {
       return handler.resolve(
         Response(
           requestOptions: options,
@@ -108,37 +108,10 @@ class NetworkCacheManager implements Interceptor {
           statusCode: 200,
         ),
       );
-    } else if (diff < const Duration(seconds: 5)) {
-      return handler.resolve(
-        Response(
-          requestOptions: options,
-          data: cache.data,
-          headers: Headers.fromMap(cache.responseHeaders)
-            ..set('venera-cache', 'true'),
-          statusCode: 200,
-        ),
-      );
-    } else if (diff < const Duration(hours: 2)) {
-      var o = options.copyWith(method: "HEAD");
-      var dio = AppDio();
-      try {
-        var response = await dio.fetch(o);
-        if (response.statusCode == 200 &&
-            compareHeaders(cache.responseHeaders, response.headers.map)) {
-          return handler.resolve(
-            Response(
-              requestOptions: options,
-              data: cache.data,
-              headers: Headers.fromMap(cache.responseHeaders)
-                ..set('venera-cache', 'true'),
-              statusCode: 200,
-            ),
-          );
-        }
-      } catch (_) {
-        // Some sources reject HEAD. Retry the original GET below.
-      }
     }
+    // An expired entry is fetched again with a single GET. Asking with HEAD
+    // first often cost two requests per page, also right after a 429.
+    options.headers.remove('cache-time');
     removeCache(options.uri);
     handler.next(options);
   }

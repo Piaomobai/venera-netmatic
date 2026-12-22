@@ -5,10 +5,12 @@ import 'package:venera_netmatic/foundation/async_control.dart';
 import 'package:venera_netmatic/foundation/comic_type.dart';
 import 'package:venera_netmatic/foundation/favorites.dart';
 import 'package:venera_netmatic/foundation/log.dart';
+import 'package:venera_netmatic/foundation/res.dart';
 import 'package:venera_netmatic/foundation/scheduler/source_failure_guard.dart';
 import 'package:venera_netmatic/foundation/scheduler/store.dart';
 import 'package:venera_netmatic/foundation/scheduler/task.dart';
 import 'package:venera_netmatic/foundation/scheduler/tasks/comic_download_planner.dart';
+import 'package:venera_netmatic/utils/request_throttle.dart';
 import 'package:venera_netmatic/utils/translations.dart';
 
 /// Scans comic sources' ranking lists and reports comics that were not listed
@@ -224,6 +226,8 @@ class RankingMonitorRunner extends SchedulableRunner {
           option,
           pagesPerOption,
           logLabel: '${source.key}/$option',
+          sourceKey: source.key,
+          isCancelled: () => context.isCancelled,
           pageDelay: Duration(milliseconds: throttleMs),
           checkCancelled: context.throwIfCancelled,
           onPage: (page) => context.reportProgress(
@@ -543,9 +547,38 @@ class RankingMonitorRunner extends SchedulableRunner {
     void Function(int page)? onPage,
     Duration requestTimeout = const Duration(seconds: 60),
     Duration pageDelay = Duration.zero,
+    String? sourceKey,
+    bool Function()? isCancelled,
   }) async {
     final comics = <Comic>[];
     var pagesRead = 0;
+
+    // With a [sourceKey], pages share the per-source queue and rate limit
+    // cooldown with searches. Waiting there does not count against the timeout.
+    Future<Res<List<Comic>>> request(
+      Future<Res<List<Comic>>> Function() send,
+    ) async {
+      final res = await waitCancellable(
+        sourceKey == null
+            ? send()
+            : SourceRequestThrottle.instance.run(
+                sourceKey,
+                send,
+                maxRetries: 0,
+                requestTimeout: requestTimeout,
+                isCancelled: isCancelled,
+              ),
+        checkCancelled: () => checkCancelled?.call(),
+        // The throttle times the request itself; this only bounds the wait
+        // for the queue and a cooldown, which may take up to ten minutes.
+        timeout: sourceKey == null
+            ? requestTimeout
+            : requestTimeout + const Duration(minutes: 15),
+      );
+      checkCancelled?.call();
+      return res;
+    }
+
     try {
       final load = ranking.load;
       if (load != null) {
@@ -553,11 +586,7 @@ class RankingMonitorRunner extends SchedulableRunner {
           checkCancelled?.call();
           if (page > 1) await _pause(pageDelay, checkCancelled);
           onPage?.call(page);
-          final res = await waitCancellable(
-            load(option, page),
-            checkCancelled: () => checkCancelled?.call(),
-            timeout: requestTimeout,
-          );
+          final res = await request(() => load(option, page));
           pagesRead++;
           if (res.error) {
             return RankingOptionScan(
@@ -583,11 +612,7 @@ class RankingMonitorRunner extends SchedulableRunner {
           checkCancelled?.call();
           if (page > 0) await _pause(pageDelay, checkCancelled);
           onPage?.call(page + 1);
-          final res = await waitCancellable(
-            loadNext(option, cursor),
-            checkCancelled: () => checkCancelled?.call(),
-            timeout: requestTimeout,
-          );
+          final res = await request(() => loadNext(option, cursor));
           pagesRead++;
           if (res.error) {
             return RankingOptionScan(

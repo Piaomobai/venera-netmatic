@@ -1259,6 +1259,12 @@ class _SliverComicSourceState extends State<_SliverComicSource> {
             // The script's hook must not keep the account saved.
             Log.error("ComicSourcePage", "Logout failed: $e\n$s");
           }
+          // Otherwise requests keep sending the session cookies.
+          try {
+            SingleInstanceCookieJar.instance?.deleteForSource(source.key);
+          } catch (e, s) {
+            Log.error("ComicSourcePage", "Could not clear cookies: $e\n$s");
+          }
           NetworkCacheManager().clear();
           source.saveData();
           ComicSourceManager().notifyStateChange();
@@ -1466,6 +1472,7 @@ class _LoginPageState extends State<_LoginPage> {
           SingleInstanceCookieJar.instance?.saveFromResponse(
             Uri.parse(url),
             cookies,
+            sourceKey: widget.source.key,
           );
           success = true;
         } finally {
@@ -1537,6 +1544,7 @@ class _LoginPageState extends State<_LoginPage> {
           SingleInstanceCookieJar.instance?.saveFromResponse(
             Uri.parse(url),
             cookies,
+            sourceKey: widget.source.key,
           );
           var localStorageJson = await webview.evaluateJavascript(
             "JSON.stringify(window.localStorage);",

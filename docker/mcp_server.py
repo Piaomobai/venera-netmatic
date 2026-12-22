@@ -29,6 +29,7 @@ class Gateway:
         self.url = url.rstrip('/')
         self.token = token
         self.read_only = False
+        self.submitted = set()  # request IDs this process asked for
         # A system HTTP proxy cannot reach this machine's loopback, and would
         # be handed the token.
         local = urllib.parse.urlsplit(self.url).hostname in ('127.0.0.1', 'localhost', '::1')
@@ -55,7 +56,10 @@ class Gateway:
         try:
             if name == '__request__':
                 request_id, cancel = args
-                if cancel and self.read_only:
+                if cancel and self.read_only and request_id not in self.submitted:
+                    result = {'ok': False, 'code': 'read_only',
+                              'message': 'A read-only server may only cancel its own requests.'}
+                elif cancel and self.read_only:
                     result = self.call(f'/v1/requests/{request_id}')
                     if result.get('ok') and result['data'].get('command') not in READ_COMMANDS:
                         result = {'ok': False, 'code': 'read_only',
@@ -68,6 +72,8 @@ class Gateway:
                     result = self.call(f'/v1/requests/{request_id}?wait=20')
             else:
                 result = self.call(f'/v1/commands?wait={WAIT_SECONDS}', {'args': args})
+                if result.get('ok'):
+                    self.submitted.add(result['data'].get('id'))
         except (OSError, ValueError, http.client.HTTPException):
             return {'state': 'failed', 'result': {
                 'status': 'error', 'code': 'gateway_unavailable', 'retryable': True,

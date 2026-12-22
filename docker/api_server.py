@@ -3,6 +3,7 @@ This process has only the worker endpoint and API credentials, never the app
 volume. It also serves MCP (Streamable HTTP) on /mcp.
 """
 import argparse
+import hashlib
 import hmac
 import http.server
 import json
@@ -20,6 +21,7 @@ from ipc_client import call_worker, read_token
 import mcp_tools
 
 MAX_BODY = 256 * 1024
+MAX_TRACKED_OWNERS = 10000
 MAX_CONCURRENT_REQUESTS = 32
 MAX_KEEPALIVE_REQUESTS = 16
 MAX_WAIT_SECONDS = 60
@@ -186,7 +188,25 @@ class Gateway(http.server.BaseHTTPRequestHandler):
             self.reply(403, {'ok': False, 'code': 'origin_not_allowed'})
             return False
         self.profile = profile
+        self.caller = hashlib.sha256(
+            self.headers.get('Authorization', '').encode()).hexdigest()
         return True
+
+    def may_cancel(self, request_id):
+        """Refusal for a read-only token, or None when it may cancel.
+
+        It may only stop a read-only request that no other token is waiting
+        for: identical queries share one request, and the list shows everyone's
+        IDs. Ownership is forgotten when the gateway restarts.
+        """
+        item = self.worker({'op': 'get', 'id': request_id})
+        if not item.get('ok'):
+            return None  # the cancel itself reports why
+        if item['data'].get('command') not in READ_COMMANDS:
+            return 'This token is read-only.'
+        if self.server.owners.get(request_id) != {self.caller}:
+            return 'A read-only token may only cancel requests that it alone submitted.'
+        return None
 
     def handle(self):
         self._request_count = 0
@@ -241,6 +261,8 @@ class Gateway(http.server.BaseHTTPRequestHandler):
             result = self.worker(message, timeout=30)
         except (OSError, ValueError):
             return 503, {'ok': False, 'code': 'worker_unavailable'}, {'Retry-After': '5'}
+        if result.get('ok'):
+            self.server.remember_owner(result['data'].get('id'), self.caller)
         if result.get('ok') and wait:
             # The worker accepted the command. A failure while waiting must not
             # turn into a retryable 503, or a client would submit it twice;
@@ -362,11 +384,12 @@ class Gateway(http.server.BaseHTTPRequestHandler):
             request_id = path.split('/')[3]
             if self.profile.read_only:
                 try:
-                    item = self.worker({'op': 'get', 'id': request_id})
+                    refusal = self.may_cancel(request_id)
                 except (OSError, ValueError):
                     return self.reply(503, {'ok': False, 'code': 'worker_unavailable'})
-                if item.get('ok') and item['data'].get('command') not in READ_COMMANDS:
-                    return self.reply(403, {'ok': False, 'code': 'read_only'})
+                if refusal:
+                    return self.reply(403, {'ok': False, 'code': 'read_only',
+                                            'message': refusal})
             return self.rpc({'op': 'cancel', 'id': request_id})
         self.reply(404, {'ok': False, 'code': 'not_found'})
 
@@ -376,9 +399,9 @@ class Gateway(http.server.BaseHTTPRequestHandler):
             request_id, cancel = args
             op = {'op': 'cancel' if cancel else 'get', 'id': request_id}
             if cancel and self.profile.read_only:
-                item = self.worker({'op': 'get', 'id': request_id})
-                if item.get('ok') and item['data'].get('command') not in READ_COMMANDS:
-                    return _error_record('read_only', 'This token is read-only.')
+                refusal = self.may_cancel(request_id)
+                if refusal:
+                    return _error_record('read_only', refusal)
             result = self.worker(op)
             if not cancel and result.get('ok') and result['data'].get('state') not in TERMINAL:
                 try:
@@ -429,6 +452,20 @@ class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 32
     _concurrency = threading.BoundedSemaphore(MAX_CONCURRENT_REQUESTS)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.owners = {}  # request ID -> callers that submitted it
+        self._owners_lock = threading.Lock()
+
+    def remember_owner(self, request_id, caller):
+        if not isinstance(request_id, str):
+            return
+        with self._owners_lock:
+            # Sets are replaced, not mutated, so readers never see a change.
+            self.owners[request_id] = self.owners.pop(request_id, set()) | {caller}
+            while len(self.owners) > MAX_TRACKED_OWNERS:
+                del self.owners[next(iter(self.owners))]
 
     def get_request(self):
         connection, address = super().get_request()

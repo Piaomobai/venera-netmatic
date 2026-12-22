@@ -27,7 +27,14 @@ Future<ComicUpdateResult> updateComic(
         return ComicUpdateResult(false, "Comic source not found");
       }
       await comicSource.ensureInitialized();
-      var newInfo = (await comicSource.loadComicInfo!(c.id)).data;
+      // Shares the per-source queue and rate limit cooldown with searches.
+      var newInfo = (await SourceRequestThrottle.instance.run(
+        comicSource.key,
+        () => comicSource.loadComicInfo!(c.id),
+        maxRetries: 0,
+        requestTimeout: const Duration(minutes: 2),
+        isCancelled: isCancelled,
+      )).data;
 
       var newTags = <String>[];
       for (var entry in newInfo.tags.entries) {
@@ -73,6 +80,7 @@ Future<ComicUpdateResult> updateComic(
       retries--;
       // Asking again within seconds cannot lift a rate limit or fix a login.
       if (retries == 0 ||
+          (isCancelled?.call() ?? false) ||
           SourceRequestThrottle.isRateLimited(message) ||
           !SourceRequestThrottle.isRetryable(message)) {
         return ComicUpdateResult(false, message);
@@ -231,8 +239,17 @@ Future<void> _checkFolder(
           report(comic, skipped);
           continue;
         }
-        var result = await updateComic(comic, folder, isCancelled: isCancelled);
         final sourceKey = '${comic.type.value}';
+        // Also drops a request still queued behind the one that got the source
+        // blocked, instead of sending it after the cooldown.
+        bool dropped() => isCancelled() || guard.isBlocked(sourceKey);
+        var result = await updateComic(comic, folder, isCancelled: dropped);
+        if (result.errorMessage != null &&
+            result.errorMessage!.endsWith('Cancelled') &&
+            guard.isBlocked(sourceKey)) {
+          report(comic, skipped);
+          continue;
+        }
         if (result.errorMessage == null) {
           guard.succeeded(sourceKey);
         } else if (guard.failed(sourceKey, result.errorMessage)) {

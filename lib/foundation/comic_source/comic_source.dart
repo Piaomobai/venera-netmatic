@@ -260,6 +260,11 @@ class ComicSource {
 
   Future<void>? _initialization;
 
+  /// How long a failed `init` hook is not run again.
+  static Duration initRetryDelay = const Duration(seconds: 30);
+
+  (DateTime, Object, StackTrace)? _initFailure;
+
   /// Waits for the optional JavaScript `init()` hook exactly once.
   ///
   /// Source hooks are started when the source is registered with
@@ -275,15 +280,24 @@ class ComicSource {
     }
     final existing = _initialization;
     if (existing != null) return existing;
+    final failure = _initFailure;
+    if (failure != null &&
+        DateTime.now().difference(failure.$1) < initRetryDelay) {
+      return Future<void>.error(failure.$2, failure.$3);
+    }
     if (!_hasInitHook) return _initialization = Future<void>.value();
     final attempt = Future<void>.sync(
       () async => await JsEngine().runCode('ComicSource.sources.$key.init()'),
     );
     _initialization = attempt;
     // A failed hook (offline at start-up, a timeout, Cloudflare) must not
-    // disable the source until restart: the next caller runs it again.
-    attempt.catchError((Object _) {
-      if (identical(_initialization, attempt)) _initialization = null;
+    // disable the source until restart, but callers that arrive right after,
+    // such as a follow check asking once per comic, must not rerun it each.
+    attempt.catchError((Object error, StackTrace stack) {
+      if (identical(_initialization, attempt)) {
+        _initialization = null;
+        _initFailure = (DateTime.now(), error, stack);
+      }
     });
     return attempt;
   }
@@ -322,6 +336,8 @@ class ComicSource {
   }
 
   Future<void> saveData() {
+    // A login or settings change may be what `init` was missing.
+    _initFailure = null;
     if (accountMutationInProgress) return Future<void>.value();
     final contents = jsonEncode(data);
     final automatic =

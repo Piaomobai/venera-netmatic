@@ -261,6 +261,28 @@ void main() {
       expect(manager.loadErrors, isEmpty);
     });
 
+    test('a failed init is not rerun by every caller', () async {
+      await sourceFile('a.js').writeAsString(
+        script(
+          'a',
+          body:
+              'init() { this.calls = (this.calls || 0) + 1; '
+              'throw new Error("offline") }',
+        ),
+      );
+      await manager.reload();
+      final source = ComicSource.find('a')!;
+      int calls() =>
+          JsEngine().runCode('ComicSource.sources.a.calls') as int;
+      await expectLater(source.ensureInitialized(), throwsA(anything));
+      await expectLater(source.ensureInitialized(), throwsA(anything));
+      expect(calls(), 1);
+      // Saving data, as a login does, allows the next attempt at once.
+      await source.saveData();
+      await expectLater(source.ensureInitialized(), throwsA(anything));
+      expect(calls(), 2);
+    });
+
     test('a damaged data file does not take the source with it', () async {
       await sourceFile('a.js').writeAsString(script('a'));
       for (final damaged in ['', '{"account": ["u",', '[1]']) {

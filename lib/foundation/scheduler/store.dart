@@ -5,6 +5,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'schedule.dart';
 import 'task.dart';
+import 'package:venera_netmatic/foundation/log.dart';
 
 /// SQLite persistence for scheduled tasks and their run history.
 ///
@@ -51,6 +52,21 @@ class SchedulerStore {
     if (!directory.existsSync()) {
       directory.createSync(recursive: true);
     }
+    try {
+      _openDatabase(path);
+    } on SqliteException catch (e) {
+      // 11: SQLITE_CORRUPT, 26: SQLITE_NOTADB. Without a database, new tasks
+      // would look saved and be gone after a restart, so keep the damaged
+      // file and begin a new one.
+      if (e.resultCode != 11 && e.resultCode != 26) rethrow;
+      Log.error('Scheduler', 'Scheduler database is damaged: ${e.message}');
+      close();
+      File(path).renameSync('$path.corrupt');
+      _openDatabase(path);
+    }
+  }
+
+  void _openDatabase(String path) {
     _db = sqlite3.open(path);
     _path = path;
     _createSchema();

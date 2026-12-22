@@ -22,6 +22,7 @@ import 'package:venera_netmatic/foundation/scheduler/tasks/incremental_download.
 import 'package:venera_netmatic/foundation/scheduler/tasks/ranking_monitor.dart';
 import 'package:venera_netmatic/init.dart';
 import 'package:venera_netmatic/pages/scheduler/task_editor_page.dart';
+import 'package:venera_netmatic/utils/request_throttle.dart';
 import 'package:venera_netmatic/utils/translations.dart';
 
 class _Source implements ComicSource {
@@ -206,6 +207,36 @@ void main() {
     return folder;
   }
 
+  test('a rate limited ranking scan cools the source down for everyone', () async {
+    final throttle = SourceRequestThrottle.instance..resetForTesting();
+    addTearDown(throttle.resetForTesting);
+    final ranking = RankingData(
+      const {'day': 'Day'},
+      (option, page) async => const Res.error('HTTP 429'),
+      null,
+    );
+    final scan = await RankingMonitorRunner.scanOption(
+      ranking,
+      'day',
+      3,
+      sourceKey: 'limited',
+    );
+    expect(scan.error, contains('429'));
+    expect(throttle.cooldownRemaining('limited'), greaterThan(Duration.zero));
+  });
+
+  test('a damaged scheduler database is set aside', () async {
+    final directory = await Directory.systemTemp.createTemp('scheduler-db-');
+    addTearDown(() => directory.delete(recursive: true));
+    final path = '${directory.path}/scheduler.db';
+    File(path).writeAsStringSync('this is not a database ' * 100);
+    final store = SchedulerStore();
+    addTearDown(store.close);
+    store.open(path);
+    expect(store.loadTasks(), isEmpty);
+    expect(File('$path.corrupt').existsSync(), isTrue);
+  });
+
   group('schedules', () {
     test('next run is never in the past around a clock change', () {
       // Meaningful in a zone with daylight saving, e.g.
@@ -224,6 +255,25 @@ void main() {
             final next = _task().computeNextRun(now);
             expect(next.difference(now).inMinutes, inInclusiveRange(29, 30));
           }
+        }
+        checked = after;
+      }
+    });
+
+    test('a cron slot in the skipped hour runs once the clocks jump', () {
+      // Meaningful in a zone with daylight saving, like the test above.
+      var checked = DateTime.utc(2027);
+      while (checked.year == 2027) {
+        final after = checked.add(const Duration(minutes: 30));
+        final gap =
+            after.toLocal().timeZoneOffset - checked.toLocal().timeZoneOffset;
+        if (gap > Duration.zero) {
+          final wall = checked.add(checked.toLocal().timeZoneOffset);
+          final skippedHour = (wall.hour + (wall.minute + 30) ~/ 60) % 24;
+          final next = CronExpression.parse(
+            '15 $skippedHour * * *',
+          ).next(after.toLocal().subtract(const Duration(hours: 3)))!;
+          expect(next.toUtc(), after);
         }
         checked = after;
       }

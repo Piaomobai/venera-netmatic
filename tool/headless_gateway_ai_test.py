@@ -255,6 +255,34 @@ class GatewayAiTest(unittest.TestCase):
             self.assertEqual(detail['description'], 'About [hidden]')
             self.assertEqual(detail['comicId'], 'b')
 
+    def test_read_only_token_cancels_only_its_own_requests(self):
+        config = self.write_config({
+            'profiles': {'ro': {'readOnly': True}},
+            'tokens': [{'tokenFile': str(self.root / 'strict'), 'profile': 'ro'}],
+        })
+        with self.gateway('--config-file', str(config)) as base:
+            def submit(key, token=None):
+                extra = {'token': token} if token else {}
+                status, body, _ = self.call(
+                    base, '/v1/commands', {'args': ['search', 'src', 'slow']},
+                    headers={'Idempotency-Key': key}, **extra)
+                return body['data']['id']
+
+            def cancel(request_id, token=None):
+                status, body, _ = self.call(
+                    base, f'/v1/requests/{request_id}/cancel', {},
+                    *([token] if token else []))
+                return status
+
+            someone_else = submit('a')
+            self.assertEqual(cancel(someone_else, self.strict), 403)
+            own = submit('b', self.strict)
+            self.assertEqual(cancel(own, self.strict), 200)
+            shared = submit('c', self.strict)
+            self.assertEqual(submit('c'), shared)
+            self.assertEqual(cancel(shared, self.strict), 403)
+            self.assertEqual(cancel(shared), 200)
+
     def test_mcp_endpoint_lists_and_calls_tools(self):
         config = self.write_config({
             'profiles': {'ro': {'readOnly': True}},
@@ -390,6 +418,11 @@ class McpUnusualInputTest(unittest.TestCase):
 
         gateway = Gateway('http://127.0.0.1:1', 'token')
         gateway.read_only = True
+        # Not one of its own requests: refused without asking the gateway.
+        item = gateway.run('__request__', ['r2', True])
+        self.assertEqual(item['result']['code'], 'read_only')
+        self.assertEqual(paths, [])
+        gateway.submitted.add('r1')
         item = gateway.run('__request__', ['r1', True])
         self.assertEqual(item['result']['code'], 'read_only')
         self.assertEqual(paths, ['/v1/requests/r1'])

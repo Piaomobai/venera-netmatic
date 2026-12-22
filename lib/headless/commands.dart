@@ -13,6 +13,7 @@ import 'package:venera_netmatic/foundation/nas/nas_library.dart';
 import 'package:venera_netmatic/foundation/nas/nas_manager.dart';
 import 'package:venera_netmatic/foundation/nas/nas_remote_client.dart';
 import 'package:venera_netmatic/foundation/res.dart';
+import 'package:venera_netmatic/foundation/scheduler/source_failure_guard.dart';
 import 'package:venera_netmatic/foundation/scheduler/engine.dart';
 import 'package:venera_netmatic/foundation/scheduler/schedule.dart';
 import 'package:venera_netmatic/foundation/scheduler/task.dart';
@@ -992,11 +993,28 @@ class HeadlessCommands {
     }
     var errors = 0;
     var updated = 0;
+    final guard = SourceFailureGuard();
     for (var i = 0; i < comics.length; i++) {
       control.check();
-      final result = await network(updateComic(comics[i], folder));
-      if (result.errorMessage != null) errors++;
-      if (result.updated) updated++;
+      final sourceKey = '${comics[i].type.value}';
+      if (guard.isBlocked(sourceKey)) {
+        errors++;
+      } else {
+        final result = await network(
+          updateComic(
+            comics[i],
+            folder,
+            isCancelled: () => control.cancelled || control.timedOut,
+          ),
+        );
+        if (result.errorMessage == null) {
+          guard.succeeded(sourceKey);
+        } else {
+          guard.failed(sourceKey, result.errorMessage);
+          errors++;
+        }
+        if (result.updated) updated++;
+      }
       report({
         'current': i + 1,
         'total': comics.length,
@@ -1224,7 +1242,14 @@ class HeadlessCommands {
       throw CliException('invalid_arguments', error, exitCode: 2);
     }
     final nas = config['nasConnectionId'];
-    if (nas != null) connection(nas as String);
+    if (nas != null && nas is! String) {
+      throw const CliException(
+        'invalid_arguments',
+        'nasConnectionId must be a string.',
+        exitCode: 2,
+      );
+    }
+    if (nas is String) connection(nas);
     final scope = config['scope'] ?? IncrementalDownloadRunner.scopeFavorites;
     final folder = config['favoriteFolder'];
     if (checkFolder &&

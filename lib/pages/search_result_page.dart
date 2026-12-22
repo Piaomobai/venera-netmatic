@@ -202,7 +202,8 @@ class _SearchResultPageState extends State<SearchResultPage> {
       currentText: text,
       onSearch: search,
     );
-    options = widget.options ?? const [];
+    // A copy: the settings dialog edits this list in place.
+    options = [...?widget.options];
     validateOptions();
     appdata.addSearchHistory(text);
     suggestionsController = _SuggestionsController(controller, sourceKey);
