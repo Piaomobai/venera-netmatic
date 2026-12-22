@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'package:flutter_saf/flutter_saf.dart';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/local.dart';
+import 'package:venera_netmatic/utils/comic_files.dart';
 import 'package:venera_netmatic/utils/image.dart';
 import 'package:venera_netmatic/utils/io.dart';
 import 'package:zip_flutter/zip_flutter.dart';
@@ -33,22 +34,14 @@ Future<void> _createPdfFromComic({
   bool multiChapters = comic.chapters != null;
 
   void reorderFiles(List<FileSystemEntity> files) {
+    // One file that is not an image would make the whole export fail.
     files.removeWhere(
       (element) =>
           element is! File ||
-          element.name.startsWith('.') ||
+          !isComicImageFileName(element.name) ||
           element.name.toLowerCase().startsWith('cover.'),
     );
-    files.sort((a, b) {
-      var aName = (a as File).basenameWithoutExt;
-      var bName = (b as File).basenameWithoutExt;
-      var aNumber = int.tryParse(aName);
-      var bNumber = int.tryParse(bName);
-      if (aNumber != null && bNumber != null) {
-        return aNumber.compareTo(bNumber);
-      }
-      return a.name.compareTo(b.name);
-    });
+    files.sort((a, b) => compareComicPages(a.name, b.name));
   }
 
   if (!multiChapters) {
@@ -59,10 +52,8 @@ Future<void> _createPdfFromComic({
       images.add(file.path);
     }
   } else {
-    for (var chapter in comic.downloadedChapters) {
-      final chDir = Directory(
-        FilePath.join(baseDir, LocalManager.getChapterDirectoryName(chapter)),
-      );
+    for (var chapter in comic.downloadedChaptersInOrder) {
+      final chDir = LocalManager.chapterDirectory(baseDir, chapter);
       if (!chDir.existsSync()) continue;
       var files = chDir.listSync();
       reorderFiles(files);

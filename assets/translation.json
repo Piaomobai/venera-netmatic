@@ -1,5 +1,6 @@
 {
   "zh_CN": {
+    "Comic source @a is not installed. The task resumes after it is installed again.": "漫画源 @a 未安装。重新安装后任务会回到队列。",
     "Home": "主页",
     "Favorites": "收藏",
     "Explore": "发现",
@@ -152,6 +153,8 @@
     "Delete folder '@f' ?": "删除文件夹 '@f' ?",
     "Import from file": "从文件导入",
     "Failed to import": "导入失败",
+    "Failed to import @a files": "@a 个文件导入失败",
+    "This folder name is reserved": "该文件夹名称为保留名称",
     "Cache Limit": "缓存限制",
     "Set Cache Limit": "设置缓存限制",
     "Size in MB": "大小（MB）",
@@ -912,6 +915,7 @@
     "Whole local library": "整个本地书库"
   },
   "zh_TW": {
+    "Comic source @a is not installed. The task resumes after it is installed again.": "漫畫源 @a 未安裝。重新安裝後任務會回到佇列。",
     "Home": "首頁",
     "Favorites": "收藏",
     "Explore": "探索",
@@ -1063,6 +1067,8 @@
     "Delete folder '@f' ?": "刪除資料夾 '@f' ？",
     "Import from file": "從文件匯入",
     "Failed to import": "匯入失敗",
+    "Failed to import @a files": "@a 個檔案匯入失敗",
+    "This folder name is reserved": "該資料夾名稱為保留名稱",
     "Cache Limit": "快取限制",
     "Set Cache Limit": "設定快取限制",
     "Size in MB": "大小（MB）",

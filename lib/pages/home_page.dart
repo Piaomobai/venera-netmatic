@@ -434,18 +434,25 @@ class _LocalState extends State<_Local> {
                 ).paddingHorizontal(8),
               Row(
                 children: [
-                  if (LocalManager().downloadingTasks.isNotEmpty)
+                  if (LocalManager().downloadingTasks.isNotEmpty ||
+                      LocalManager().unavailableDownloads.isNotEmpty)
                     Button.outlined(
                       child: Row(
                         children: [
-                          if (LocalManager().downloadingTasks.first.isPaused)
+                          if (LocalManager()
+                                  .downloadingTasks
+                                  .firstOrNull
+                                  ?.isPaused ??
+                              true)
                             const Icon(Icons.pause_circle_outline, size: 18)
                           else
                             const _AnimatedDownloadingIcon(),
                           const SizedBox(width: 8),
                           Text(
                             "@a Tasks".tlParams({
-                              'a': LocalManager().downloadingTasks.length,
+                              'a':
+                                  LocalManager().downloadingTasks.length +
+                                  LocalManager().unavailableDownloads.length,
                             }),
                           ),
                         ],

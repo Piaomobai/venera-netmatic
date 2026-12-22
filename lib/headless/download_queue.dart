@@ -24,21 +24,15 @@ Map<String, dynamic> downloadFailure(String message) {
       'pauseSession': true,
     };
   }
-  if (text.contains('enospc') ||
-      text.contains('no space left') ||
-      text.contains('disk full')) {
+  if (isStorageFailure(text)) {
+    final readOnly =
+        text.contains('permission denied') ||
+        text.contains('read-only file system');
     return {
-      'code': 'storage_full',
-      'message': 'Download storage is full.',
-      'retryable': false,
-      'pauseSession': true,
-    };
-  }
-  if (text.contains('permission denied') ||
-      text.contains('read-only file system')) {
-    return {
-      'code': 'storage_unavailable',
-      'message': 'Download storage is not writable.',
+      'code': readOnly ? 'storage_unavailable' : 'storage_full',
+      'message': readOnly
+          ? 'Download storage is not writable.'
+          : 'Download storage is full.',
       'retryable': false,
       'pauseSession': true,
     };

@@ -12,6 +12,7 @@ import 'package:sqlite3/sqlite3.dart' as sql;
 import 'package:venera_netmatic/utils/ext.dart';
 import 'package:venera_netmatic/utils/translations.dart';
 import 'cbz.dart';
+import 'comic_files.dart';
 import 'io.dart';
 
 class ImportComic {
@@ -44,20 +45,31 @@ class ImportComic {
     if (dir != null) {
       var files = (await dir.list().toList()).whereType<File>().toList();
       const supportedExtensions = ['cbz', 'zip', '7z', 'cb7'];
-      files.removeWhere((e) => !supportedExtensions.contains(e.extension));
+      files.removeWhere(
+        (e) =>
+            e.name.startsWith('.') ||
+            !supportedExtensions.contains(e.extension.toLowerCase()),
+      );
+      files.sort((a, b) => compareNatural(a.name, b.name));
       Map<String?, List<LocalComic>> imported = {};
       var controller = showLoadingDialog(App.rootContext, allowCancel: false);
       var comics = <LocalComic>[];
+      var failed = 0;
       for (var file in files) {
         try {
           var comic = await CBZ.import(file);
           comics.add(comic);
         } catch (e, s) {
+          failed++;
           Log.error("Import Comic", e.toString(), s);
         }
       }
       if (comics.isEmpty) {
         App.rootContext.showMessage(message: "No valid comics found".tl);
+      } else if (failed > 0) {
+        App.rootContext.showMessage(
+          message: "Failed to import @a files".tlParams({'a': failed}),
+        );
       }
       imported[selectedFolder] = comics;
       controller.close();
@@ -119,7 +131,10 @@ class ImportComic {
                 "ASIAN PORN",
                 "NON-H",
                 "WESTERN",
-              ][(log(comic['CATEGORY'] as int) / ln2).floor()],
+              ][(log(max(comic['CATEGORY'] as int, 1)) / ln2).floor().clamp(
+                0,
+                9,
+              )],
             ],
             createTime: downloadTime,
           );
@@ -147,14 +162,19 @@ class ImportComic {
           break;
         }
         var folderName = tag == '' ? '(EhViewer)Default'.tl : '(EhViewer)$tag';
-        var comicList = db.select("""
+        var comicList = db
+            .select(
+              """
               SELECT * 
               FROM DOWNLOAD_DIRNAME DN
               LEFT JOIN DOWNLOADS DL
               ON DL.GID = DN.GID
-              WHERE DL.LABEL ${tag == '' ? 'IS NULL' : '= \'$tag\''} AND DL.STATE = 3
+              WHERE DL.LABEL ${tag == '' ? 'IS NULL' : '= ?'} AND DL.STATE = 3
               ORDER BY DL.TIME DESC
-            """).toList();
+            """,
+              [if (tag != '') tag],
+            )
+            .toList();
 
         var validComics = await validateComics(comicList);
         imported[folderName] = validComics;
@@ -263,16 +283,20 @@ class ImportComic {
     return registerComics(imported, false);
   }
 
-  static const _imageExtensions = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'jpe'];
-
   static Future<bool> _hasRootImage(Directory directory) async {
     await for (var entry in directory.list()) {
-      if (entry is File && _imageExtensions.contains(entry.extension)) {
+      if (entry is File && isComicImageFileName(entry.name)) {
         return true;
       }
     }
     return false;
   }
+
+  /// The image names directly inside [directory].
+  static Future<List<String>> _imageNames(Directory directory) async => [
+    await for (var entry in directory.list())
+      if (entry is File && isComicImageFileName(entry.name)) entry.name,
+  ];
 
   //Automatically search for cover image and chapters
   Future<LocalComic?> _checkSingleComic(
@@ -302,20 +326,28 @@ class ImportComic {
     var coverPath = ''; // relative path to the cover image
     var fileList = <String>[];
     await for (var entry in directory.list()) {
+      if (isHiddenComicEntry(entry.name)) continue;
       if (entry is Directory) {
-        hasChapters = true;
-        chapters.add(entry.name);
+        var hasImages = false;
         await for (var file in entry.list()) {
-          if (file is Directory) {
+          if (file is Directory && !isHiddenComicEntry(file.name)) {
             Log.info(
               "Import Comic",
               "Invalid Chapter: ${entry.name}\nA directory is found in the chapter directory.",
             );
             return null;
           }
+          if (file is File && isComicImageFileName(file.name)) {
+            hasImages = true;
+          }
+        }
+        // A folder without pages (notes, extras) is not a chapter.
+        if (hasImages) {
+          hasChapters = true;
+          chapters.add(entry.name);
         }
       } else if (entry is File) {
-        if (_imageExtensions.contains(entry.extension)) {
+        if (isComicImageFileName(entry.name)) {
           fileList.add(entry.name);
         }
       }
@@ -325,25 +357,22 @@ class ImportComic {
       return null;
     }
 
-    chapters.sort();
+    chapters.sort(compareNatural);
     if (fileList.isNotEmpty) {
-      fileList.sort();
+      fileList.sort(compareComicPages);
       coverPath =
-          fileList.firstWhereOrNull((l) => l.startsWith('cover')) ??
+          fileList.firstWhereOrNull(
+            (l) => l.toLowerCase().startsWith('cover'),
+          ) ??
           fileList.first;
     } else {
       // The cover is optional: use the first image of the first chapter.
       for (var chapter in chapters) {
-        var images = <String>[];
-        await for (var entry in Directory(
-          FilePath.join(directory.path, chapter),
-        ).list()) {
-          if (entry is File && _imageExtensions.contains(entry.extension)) {
-            images.add(entry.name);
-          }
-        }
+        final images = await _imageNames(
+          Directory(FilePath.join(directory.path, chapter)),
+        );
         if (images.isNotEmpty) {
-          images.sort();
+          images.sort(compareComicPages);
           coverPath = '$chapter/${images.first}';
           break;
         }

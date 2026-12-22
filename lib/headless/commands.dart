@@ -241,6 +241,18 @@ class HeadlessCommands {
     'jobId': jobs.pendingDownload(t.comicType.sourceKey, t.id),
   };
 
+  /// A queue entry that cannot run until its source is installed again.
+  Map<String, dynamic> unavailableItem(UnavailableDownload t) => {
+    'sourceKey': t.sourceKey,
+    'comicId': t.comicId,
+    'title': t.title,
+    'state': 'source_unavailable',
+    'progress': 0,
+    'paused': true,
+    'bytesPerSecond': 0,
+    'jobId': jobs.pendingDownload(t.sourceKey, t.comicId),
+  };
+
   Map<String, dynamic> jumpTarget(PageJumpTarget target) => {
     'sourceKey': target.sourceKey,
     'action': target.page,
@@ -594,7 +606,10 @@ class HeadlessCommands {
         return CliResult(job);
       case 'downloads list':
         return CliResult({
-          'tasks': local.downloadingTasks.map(queueItem).toList(),
+          'tasks': [
+            ...local.downloadingTasks.map(queueItem),
+            ...local.unavailableDownloads.map(unavailableItem),
+          ],
         });
       case 'downloads start':
       case 'downloads resume':
@@ -634,8 +649,16 @@ class HeadlessCommands {
         final matches = local.downloadingTasks
             .where((t) => t.comicType.sourceKey == args[0] && t.id == args[1])
             .toList();
-        if (matches.isEmpty) {
+        final unavailable = local.unavailableDownloads
+            .where((t) => t.sourceKey == args[0] && t.comicId == args[1])
+            .toList();
+        if (matches.isEmpty && unavailable.isEmpty) {
           throw const CliException('not_found', 'Download not found.');
+        }
+        for (final entry in unavailable) {
+          await local.removeUnavailableDownload(entry);
+          final id = jobs.pendingDownload(args[0], args[1]);
+          if (id != null) await jobs.update(id, 'cancelled');
         }
         for (final task in matches) {
           // Removing a stopped queue entry deliberately preserves comic files.

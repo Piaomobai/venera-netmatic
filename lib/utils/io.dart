@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -197,7 +198,45 @@ String sanitizeFileName(String fileName, {String? dir, int? maxLength}) {
   if (trimmedFileName.length > length) {
     trimmedFileName = trimmedFileName.substring(0, length);
   }
+  // Linux, Android, macOS and iOS limit a name to 255 bytes, which long CJK
+  // titles exceed well before 255 characters. Names that already fit stay as
+  // they are, so existing folders are still found.
+  if (utf8.encode(trimmedFileName).length > _maxNameBytes) {
+    // Room is left for an extension or a " (2)" suffix.
+    trimmedFileName = _truncateToBytes(trimmedFileName, _maxNameBytes - 15);
+  }
   return trimmedFileName;
+}
+
+const _maxNameBytes = 255;
+
+/// The longest prefix of whole characters that fits in [maxBytes] of UTF-8,
+/// without a trailing space or dot.
+String _truncateToBytes(String name, int maxBytes) {
+  final result = StringBuffer();
+  var size = 0;
+  for (final rune in name.runes) {
+    final char = String.fromCharCode(rune);
+    size += utf8.encode(char).length;
+    if (size > maxBytes) break;
+    result.write(char);
+  }
+  return result.toString().replaceFirst(RegExp(r'[\s.]+$'), '');
+}
+
+/// [name] sanitized and shortened as a whole, keeping its extension.
+String sanitizeFileNameWithExtension(String name) {
+  final dot = name.lastIndexOf('.');
+  if (dot <= 0 || name.length - dot > 10) return sanitizeFileName(name);
+  final extension = name.substring(dot);
+  var stem = sanitizeFileName(name.substring(0, dot));
+  if (utf8.encode('$stem$extension').length > _maxNameBytes) {
+    stem = _truncateToBytes(
+      stem,
+      _maxNameBytes - utf8.encode(extension).length,
+    );
+  }
+  return '$stem$extension';
 }
 
 /// Copy the **contents** of the source directory to the destination directory.
@@ -236,12 +275,20 @@ String findValidDirectoryName(
   String directory, {
   bool Function(String path)? isReserved,
 }) {
-  var name = sanitizeFileName(directory);
+  final base = sanitizeFileName(directory);
+  var name = base;
   var dir = Directory("$path/$name");
   var i = 1;
   while (dir.existsSync() &&
       (dir.listSync().isNotEmpty || (isReserved?.call(dir.path) ?? false))) {
-    name = sanitizeFileName("$directory($i)");
+    // Shorten the base, never the number, or every candidate would be equal.
+    final suffix = "($i)";
+    var stem = base;
+    if (stem.length + suffix.length > _maxNameBytes ||
+        utf8.encode('$stem$suffix').length > _maxNameBytes) {
+      stem = _truncateToBytes(stem, _maxNameBytes - 15);
+    }
+    name = '$stem$suffix';
     dir = Directory("$path/$name");
     i++;
   }
@@ -352,7 +399,7 @@ Future<FileSelectResult?> selectFile({required List<String> ext}) async {
       if (xFile == null) return null;
       file = FileSelectResult(xFile.path);
     }
-    if (!ext.contains(file.path.split(".").last)) {
+    if (!ext.contains(file.path.split(".").last.toLowerCase())) {
       App.rootContext.showMessage(
         message: "Invalid file type: ${file.path.split(".").last}",
       );
@@ -391,6 +438,7 @@ Future<void> saveFile({
   if (data == null && file == null) {
     throw Exception("data and file cannot be null at the same time");
   }
+  filename = sanitizeFileNameWithExtension(filename);
   IO._isSelectingFiles = true;
   try {
     if (data != null) {
@@ -461,6 +509,7 @@ class Share {
     required String filename,
     required String mime,
   }) {
+    filename = sanitizeFileNameWithExtension(filename);
     if (!App.isWindows) {
       s.SharePlus.instance.share(
         s.ShareParams(

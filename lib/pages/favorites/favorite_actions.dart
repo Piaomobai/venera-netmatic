@@ -66,14 +66,15 @@ Future<void> newFolder() async {
 }
 
 String? validateFolderName(String newFolderName) {
-  var folders = LocalFavoritesManager().folderNames;
   if (newFolderName.isEmpty) {
     return "Folder name cannot be empty".tl;
   } else if (newFolderName.length > 50) {
     return "Folder name is too long".tl;
   } else if (newFolderName.contains('"')) {
     return "Folder name cannot contain double quotes".tl;
-  } else if (folders.contains(newFolderName)) {
+  } else if (LocalFavoritesManager.isReservedFolderName(newFolderName)) {
+    return "This folder name is reserved".tl;
+  } else if (LocalFavoritesManager().isFolderNameTaken(newFolderName)) {
     return "Folder already exists".tl;
   }
   return null;

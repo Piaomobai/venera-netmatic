@@ -7,6 +7,7 @@ import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/comic_type.dart';
 import 'package:venera_netmatic/foundation/local.dart';
 import 'package:venera_netmatic/network/download.dart';
+import 'package:venera_netmatic/utils/comic_files.dart';
 import 'package:venera_netmatic/utils/ext.dart';
 import 'package:venera_netmatic/utils/file_type.dart';
 import 'package:venera_netmatic/utils/io.dart';
@@ -30,8 +31,8 @@ class ComicMetaData {
 
   ComicMetaData.fromJson(Map<String, dynamic> json)
     : title = json['title'],
-      author = json['author'],
-      tags = List<String>.from(json['tags']),
+      author = json['author'] ?? '',
+      tags = List<String>.from(json['tags'] ?? const []),
       chapters = json['chapters'] == null
           ? null
           : List<ComicChapter>.from(
@@ -118,6 +119,33 @@ abstract class CBZ {
     }
   }
 
+  static List<FileSystemEntity> _visibleEntries(Directory directory) =>
+      directory
+          .listSync(followLinks: false)
+          .where((entry) => !isHiddenComicEntry(entry.name))
+          .toList();
+
+  /// The images in [directory] in reading order.
+  static List<File> _images(Directory directory, {bool recursive = false}) {
+    final files = <File>[];
+    final folders = <Directory>[];
+    for (final entry in _visibleEntries(directory)) {
+      if (entry is File && isComicImageFileName(entry.name)) {
+        files.add(entry);
+      } else if (entry is Directory) {
+        folders.add(entry);
+      }
+    }
+    files.sort((a, b) => compareComicPages(a.name, b.name));
+    if (recursive) {
+      folders.sort((a, b) => compareNatural(a.name, b.name));
+      for (final folder in folders) {
+        files.addAll(_images(folder, recursive: true));
+      }
+    }
+    return files;
+  }
+
   static Future<LocalComic> import(File file) async {
     final rootCache = Directory(
       FilePath.join(
@@ -130,9 +158,11 @@ abstract class CBZ {
     try {
       await extractArchive(file, rootCache);
       var contentDir = rootCache;
-      var f = rootCache.listSync();
-      if (f.length == 1 && f.first is Directory) {
-        contentDir = f.first as Directory;
+      // Unwrap `Title/Title/...`, ignoring what archivers add on their own.
+      while (true) {
+        final entries = _visibleEntries(contentDir);
+        if (entries.length != 1 || entries.first is! Directory) break;
+        contentDir = entries.first as Directory;
       }
       var metaDataFile = File(FilePath.join(contentDir.path, 'metadata.json'));
       ComicMetaData? metaData;
@@ -144,42 +174,59 @@ abstract class CBZ {
         } catch (_) {}
       }
       final dot = file.name.lastIndexOf('.');
-      metaData ??= ComicMetaData(
-        title: dot > 0 ? file.name.substring(0, dot) : file.name,
-        author: "",
-        tags: [],
-      );
+      final fileTitle = dot > 0 ? file.name.substring(0, dot) : file.name;
+      metaData ??= ComicMetaData(title: fileTitle, author: "", tags: []);
+      if (metaData.title.replaceAll(RegExp(r'[\s.]'), '').isEmpty) {
+        metaData = ComicMetaData(
+          title: fileTitle,
+          author: metaData.author,
+          tags: metaData.tags,
+          chapters: metaData.chapters,
+        );
+      }
       var old = LocalManager().findByName(metaData.title);
       if (old != null) {
         throw Exception('Comic with name ${metaData.title} already exists');
       }
-      var files = contentDir.listSync().whereType<File>().toList();
-      files.removeWhere((e) {
-        var ext = e.path.split('.').last.toLowerCase();
-        return !['jpg', 'jpeg', 'png', 'webp', 'gif', 'jpe'].contains(ext);
-      });
-      if (files.isEmpty) {
-        throw Exception('No images found in the archive');
-      }
-      files.sort((a, b) {
-        var aName = a.basenameWithoutExt;
-        var bName = b.basenameWithoutExt;
-        var aIndex = int.tryParse(aName);
-        var bIndex = int.tryParse(bName);
-        if (aIndex != null && bIndex != null) {
-          return aIndex.compareTo(bIndex);
-        } else {
-          return a.path.compareTo(b.path);
-        }
-      });
+      var files = _images(contentDir);
       var coverFile = files.firstWhereOrNull(
         (element) => element.name.toLowerCase().startsWith('cover.'),
       );
-      if (coverFile != null) {
-        files.remove(coverFile);
-      } else {
-        coverFile = files.first;
+      if (coverFile != null) files.remove(coverFile);
+      // Without metadata, a folder per chapter (`Chapter 1/001.jpg`) is the
+      // usual layout when there are no pages at the top level.
+      if (files.isEmpty && metaData.chapters == null) {
+        final chapterDirs =
+            _visibleEntries(contentDir).whereType<Directory>().toList()
+              ..sort((a, b) => compareNatural(a.name, b.name));
+        final chapters = <ComicChapter>[];
+        for (final directory in chapterDirs) {
+          final pages = _images(directory, recursive: true);
+          if (pages.isEmpty) continue;
+          chapters.add(
+            ComicChapter(
+              title: directory.name,
+              start: files.length + 1,
+              end: files.length + pages.length,
+            ),
+          );
+          files.addAll(pages);
+        }
+        if (chapters.isNotEmpty) {
+          metaData = ComicMetaData(
+            title: metaData.title,
+            author: metaData.author,
+            tags: metaData.tags,
+            chapters: chapters,
+          );
+        }
       }
+      coverFile ??= files.firstOrNull;
+      if (coverFile == null) {
+        throw Exception('No images found in the archive');
+      }
+      // An archive holding only a cover still has that one page.
+      if (files.isEmpty) files = [coverFile];
       Map<String, String>? cpMap;
       final dirName = findValidDirectoryName(
         LocalManager().path,
@@ -296,7 +343,7 @@ abstract class CBZ {
       } else {
         chapters = [];
         var allImages = <String>[];
-        for (var c in comic.downloadedChapters) {
+        for (var c in comic.downloadedChaptersInOrder) {
           var chapterName = comic.chapters![c] ?? c;
           var images = await LocalManager().getImages(
             comic.id,

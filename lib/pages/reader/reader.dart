@@ -219,10 +219,20 @@ class _ReaderState extends State<Reader>
     if (chapter < 1) {
       chapter = 1;
     }
-    if (widget.initialChapterGroup != null) {
-      for (int i = 0; i < (widget.initialChapterGroup! - 1); i++) {
+    // The saved position may come from an older version of the chapter list.
+    if (widget.initialChapterGroup != null &&
+        (widget.chapters?.isGrouped ?? false)) {
+      for (
+        int i = 0;
+        i < math.min(widget.initialChapterGroup! - 1,
+            widget.chapters!.groupCount);
+        i++
+      ) {
         chapter += widget.chapters!.getGroupByIndex(i).length;
       }
+    }
+    if (chapter > maxChapter && maxChapter > 0) {
+      chapter = maxChapter;
     }
     if (widget.initialPage != null) {
       page = widget.initialPage!;
@@ -647,6 +657,8 @@ abstract mixin class _ReaderLocation {
 
   bool get isLoading;
 
+  set isLoading(bool value);
+
   String get cid;
 
   ComicType get type;
@@ -685,6 +697,8 @@ abstract mixin class _ReaderLocation {
   int _animationCount = 0;
 
   bool toPage(int page) {
+    // While a chapter loads or shows an error there are no pages to turn to.
+    if (isLoading || _imageViewController == null) return false;
     if (_validatePage(page)) {
       if (page == this.page && page != 1 && page != totalPages) {
         return false;
@@ -713,6 +727,10 @@ abstract mixin class _ReaderLocation {
 
   bool get isPageAnimating => _animationCount > 0;
 
+  List<String>? get images;
+
+  set images(List<String>? value);
+
   bool _validateChapter(int chapter) {
     return chapter >= 1 && chapter <= maxChapter;
   }
@@ -730,6 +748,17 @@ abstract mixin class _ReaderLocation {
 
   bool toChapter(int c, {bool toLastPage = false}) {
     if (_validateChapter(c) && !isLoading) {
+      if (c == chapter) {
+        // Already there (chapter list): go back to its first page.
+        _jumpToLastPageOnLoad = false;
+        toPage(1);
+        return true;
+      }
+      // The pages and view of the previous chapter must not be used for the
+      // new one while it loads (or if it fails to load).
+      images = null;
+      _imageViewController = null;
+      isLoading = true;
       chapter = c;
       page = 1;
       _jumpToLastPageOnLoad = toLastPage;
@@ -752,8 +781,12 @@ abstract mixin class _ReaderLocation {
         'autoPageTurningInterval',
       );
       autoPageTurningTimer = Timer.periodic(Duration(seconds: interval), (_) {
-        if (page == maxPage) {
-          autoPageTurningTimer!.cancel();
+        // Wait for a chapter that is still loading.
+        if (isLoading) return;
+        if (page >= maxPage) {
+          autoPageTurningTimer?.cancel();
+          autoPageTurningTimer = null;
+          update();
         }
         toNextPage();
       });
