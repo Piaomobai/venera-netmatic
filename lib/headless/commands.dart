@@ -1191,9 +1191,11 @@ class HeadlessCommands {
     }
     final schedule = ScheduleSpec.fromJson(json);
     if (schedule == null) {
-      throw const CliException(
+      final reason = ScheduleSpec.jsonError(json);
+      throw CliException(
         'invalid_arguments',
-        'Invalid schedule. Examples: {"type":"interval","intervalSeconds":3600}, '
+        'Invalid schedule${reason == null ? '' : ': $reason'}. Examples: '
+            '{"type":"interval","intervalSeconds":3600}, '
             '{"type":"daily","hour":3,"minute":0}.',
         exitCode: 2,
       );

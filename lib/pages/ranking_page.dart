@@ -1,6 +1,5 @@
 import "package:flutter/material.dart";
 import "package:venera_netmatic/components/components.dart";
-import "package:venera_netmatic/components/picacg_ranking.dart";
 import "package:venera_netmatic/foundation/app.dart";
 import "package:venera_netmatic/foundation/comic_source/comic_source.dart";
 import "package:venera_netmatic/utils/translations.dart";
@@ -15,16 +14,16 @@ class RankingPage extends StatefulWidget {
 }
 
 class _RankingPageState extends State<RankingPage> {
-  late final String sourceKey;
   late final CategoryComicsData data;
+  late final String sourceKey;
   late final Map<String, String> options;
   late String optionValue;
 
   void findData() {
     for (final source in ComicSource.all()) {
       if (source.categoryData?.key == widget.categoryKey) {
-        sourceKey = source.key;
         data = source.categoryComicsData!;
+        sourceKey = source.key;
         options = data.rankingData!.options;
         optionValue = options.keys.first;
         return;
@@ -47,23 +46,25 @@ class _RankingPageState extends State<RankingPage> {
       appBar: Appbar(
         title: Text("Ranking".tl),
       ),
-      body: PicacgRanking.wrap(
-        sourceKey,
-        'Picacg $optionValue',
-        ComicList(
-          key: Key(optionValue),
-          errorLeading: SizedBox(height: topPadding),
-          leadingSliver:
-              buildOptions().sliverPadding(EdgeInsets.only(top: topPadding)),
-          loadPage: data.rankingData!.load == null
-              ? null
-              : (i) => data.rankingData!.load!(optionValue, i),
-          loadNext: data.rankingData!.loadWithNext == null
-              ? null
-              : (i) => data.rankingData!.loadWithNext!(optionValue, i),
-        ),
+      body: ComicList(
+        key: Key(optionValue),
+        errorLeading: SizedBox(height: topPadding),
+        leadingSliver:
+            buildOptions().sliverPadding(EdgeInsets.only(top: topPadding)),
+        loadPage: data.rankingData!.load == null
+            ? null
+            : (i) => data.rankingData!.load!(optionValue, i),
+        loadNext: data.rankingData!.loadWithNext == null
+            ? null
+            : (i) => data.rankingData!.loadWithNext!(optionValue, i),
       ),
     );
+  }
+
+  /// The source's own translation, or the app's when it has none.
+  String optionText(String text) {
+    final translated = text.ts(sourceKey);
+    return translated == text ? text.tl : translated;
   }
 
   Widget buildOptionItem(String text, String value, BuildContext context) {
@@ -86,7 +87,7 @@ class _RankingPageState extends State<RankingPage> {
       runSpacing: 8,
       children: [
         for (var option in options.entries)
-          buildOptionItem(option.value.tl, option.key, context)
+          buildOptionItem(optionText(option.value), option.key, context)
       ],
     ));
     return SliverToBoxAdapter(

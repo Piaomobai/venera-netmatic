@@ -178,12 +178,27 @@ class NasLockLostError extends StateError {
 /// Lets a running writer confirm it still owns the lock. Call [check] before
 /// each file and [verify] right before committing shared metadata.
 class NasWriteLease {
-  NasWriteLease._(this._client, this._metadataRoot, this._lockId);
+  NasWriteLease._(
+    this._client,
+    this._metadataRoot,
+    this._lockId,
+    this._settleFor,
+  );
 
   final NasRemoteClient _client;
   final String _metadataRoot;
   final String? _lockId;
+
+  /// How long an unclear lock may take to settle before it counts as lost.
+  final Duration _settleFor;
   var _lost = false;
+
+  /// The running heartbeat, which never completes with an error.
+  Future<void>? _beating;
+
+  /// The last holder update failed part-way and may have moved it aside.
+  var _interrupted = false;
+  late final Future<void> Function() _beat;
 
   bool get lost => _lost;
 
@@ -202,12 +217,90 @@ class NasWriteLease {
   Future<void> verify() async {
     check();
     // Unlike readNasLock, a failed listing is an error here, not "unlocked".
-    final state = await _readLockState(_client, _metadataRoot);
+    final state = await _readSettled(_client);
+    check();
     if (state.unreadable) {
       throw StateError('Could not read the NAS write lock at $_lock.');
     }
     if (!state.mine(_lockId)) _markLost();
     check();
+  }
+
+  /// FTP and SMB cannot rename over an existing file, so this device's own
+  /// heartbeat moves the holder file aside for a moment. A holder that is
+  /// missing or unreadable is therefore read again before it means anything;
+  /// a released lock or another lock id is conclusive at once.
+  Future<_LockState> _readSettled(
+    NasRemoteClient client, {
+    bool inBeat = false,
+  }) async {
+    final poll = _settleFor ~/ 10;
+    var waited = Duration.zero;
+    while (true) {
+      final state = await _readLockState(client, _metadataRoot);
+      if (_lost || !state.unclear(_lockId)) return state;
+      if (!inBeat) {
+        final running = _beating;
+        if (running != null) {
+          await running;
+          continue;
+        }
+        if (_interrupted) {
+          await _beat();
+          if (!_interrupted) continue;
+        }
+      }
+      if (waited >= _settleFor) return state;
+      await Future<void>.delayed(poll);
+      waited += poll;
+    }
+  }
+
+  /// Refreshes the holder file. An update that was cut off can leave only the
+  /// backup of our own holder. Another device deletes the holder instead of
+  /// moving it, so that backup proves nobody took over and the holder can be
+  /// written again.
+  Future<void> _refresh(NasRemoteClient client, NasLockInfo me) async {
+    var state = await _readLockState(client, _metadataRoot);
+    var backups = const <String>[];
+    if (state.unclear(_lockId)) {
+      if (_interrupted) backups = await _ownBackups(client);
+      if (backups.isEmpty) state = await _readSettled(client, inBeat: true);
+    }
+    if (backups.isEmpty) {
+      // An unreadable holder is retried next time, never overwritten.
+      if (state.unreadable) return;
+      if (!state.mine(_lockId)) {
+        _markLost();
+        return;
+      }
+    }
+    _interrupted = true;
+    await _writeHolder(client, _metadataRoot, me.refreshed(DateTime.now()));
+    _interrupted = false;
+    for (final path in backups) {
+      try {
+        await _locking(client).deleteFile(path);
+      } catch (_) {}
+    }
+  }
+
+  Future<List<String>> _ownBackups(NasRemoteClient client) async {
+    final prefix =
+        '${_lockInfoPath(_metadataRoot).split('/').last}$_backupMark';
+    final found = <String>[];
+    for (final entry in await client.listDirectory(_metadataRoot)) {
+      final name = entry.name.split('/').last;
+      if (entry.isDirectory || !name.startsWith(prefix)) continue;
+      final path = joinRemotePath([_metadataRoot, name]);
+      final bytes = await client.readBytes(path);
+      if (bytes == null) continue;
+      try {
+        final info = NasLockInfo.fromJson(jsonDecode(utf8.decode(bytes)));
+        if (_lockId != null && info.lockId == _lockId) found.add(path);
+      } catch (_) {}
+    }
+    return found;
   }
 }
 
@@ -225,6 +318,10 @@ class _LockState {
   /// so a missing holder also means this writer lost the lock.
   bool mine(String? lockId) =>
       locked && holder != null && holder!.lockId == lockId;
+
+  /// The lock directory exists but does not say who holds it.
+  bool unclear(String? lockId) =>
+      locked && !mine(lockId) && holder?.lockId == null;
 }
 
 /// Throws when the listing fails, so callers never mistake a network error
@@ -323,7 +420,14 @@ Future<NasLockInfo?> readNasLock(
     (entry) => entry.isDirectory && entry.name.split('/').last == 'write.lock',
   );
   if (!locked) return null;
-  return _readHolder(client, metadataRoot);
+  // The holder file is briefly missing while its writer refreshes it over FTP
+  // or SMB. Do not report a live lock as one that needs a manual unlock.
+  var holder = await _readHolder(client, metadataRoot);
+  for (var n = 0; n < 3 && holder.lastActive == null; n++) {
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    holder = await _readHolder(client, metadataRoot);
+  }
+  return holder;
 }
 
 /// Lists [path], or returns null when its parent lists fine without it.
@@ -377,6 +481,11 @@ Future<bool> forceRemoveNasLock(
 /// Writer clocks can be wrong: a heartbeat that never changes for the stale
 /// period of local time is stale even if its timestamp looks recent.
 final _heartbeatFirstSeen = <String, DateTime>{};
+
+/// Locks this process could not release, usually because the connection was
+/// gone. Their writers have ended, so the next upload may clear them at once
+/// instead of waiting for them to expire.
+final _abandonedLocks = <String>{};
 
 bool _looksStale(NasLockInfo lock, Duration staleAfter) {
   if (lock.lockId == null) return false;
@@ -454,6 +563,15 @@ Future<T> withNasWriter<T>(
         ).catchError((_) => null);
         if (current == null) Error.throwWithStackTrace(error, stack);
       }
+    } else if (_abandonedLocks.contains(current.lockId)) {
+      final id = current.lockId;
+      try {
+        await locking.deleteFile(_lockInfoPath(metadataRoot));
+        await locking.removeEmpty(lock);
+        await locking.createExclusive(lock);
+        acquired = true;
+        _abandonedLocks.remove(id);
+      } catch (_) {}
     } else {
       try {
         current = await _takeOverStaleLock(
@@ -498,8 +616,13 @@ Future<T> withNasWriter<T>(
 
   // Refresh the lock while writing, from a separate connection. A writer that
   // finds another lock id has been taken over after losing contact.
-  final lease = NasWriteLease._(client, metadataRoot, me.lockId);
-  var beating = false;
+  final lease = NasWriteLease._(
+    client,
+    metadataRoot,
+    me.lockId,
+    heartbeat ~/ 6,
+  );
+  var released = false;
   NasRemoteClient? beatClient;
   Future<void> dropBeatClient() async {
     final dead = beatClient;
@@ -511,60 +634,64 @@ Future<T> withNasWriter<T>(
     }
   }
 
-  final timer = Timer.periodic(heartbeat, (_) async {
-    if (beating || lease.lost) return;
-    beating = true;
+  Future<void> beatOnce() async {
     try {
-      if (beatClient == null) {
-        final spawned = locking.spawn();
-        await spawned.connect();
-        beatClient = spawned;
+      var current = beatClient;
+      if (current == null) {
+        current = locking.spawn();
+        await current.connect();
+        beatClient = current;
       }
-      final state = await _readLockState(beatClient!, metadataRoot);
-      // An unreadable holder is retried next time, never overwritten.
-      if (state.unreadable) return;
-      if (!state.mine(me.lockId)) {
-        lease._markLost();
-        return;
-      }
-      await _writeHolder(
-        beatClient!,
-        metadataRoot,
-        me.refreshed(DateTime.now()),
-      );
+      if (released) return;
+      await lease._refresh(current, me);
     } catch (_) {
       // A missed beat is retried next time on a new connection, because an
       // FTP or SMB control connection may have dropped. Ten in a row let
       // others take over.
       await dropBeatClient();
-    } finally {
-      beating = false;
     }
+  }
+
+  lease._beat = () =>
+      lease._beating ??= beatOnce().whenComplete(() => lease._beating = null);
+  final timer = Timer.periodic(heartbeat, (_) {
+    if (lease._beating == null && !lease.lost) unawaited(lease._beat());
   });
   Future<void> stopHeartbeat() async {
     timer.cancel();
     // A beat uses client timeouts, but never let a stuck one hold the lock.
-    final deadline = DateTime.now().add(const Duration(minutes: 3));
-    while (beating && DateTime.now().isBefore(deadline)) {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
-    await dropBeatClient();
+    await lease._beating?.timeout(
+      const Duration(minutes: 3),
+      onTimeout: () => lease._beating = null,
+    );
+  }
+
+  void abandon() {
+    final id = me.lockId;
+    if (id != null) _abandonedLocks.add(id);
   }
 
   // Remove the holder file while the lock is still ours, so it can never
   // delete the details of a device that acquires the lock next. If the lock
   // directory then cannot be removed, write the holder back with a fresh
   // heartbeat so the leftover lock still expires on its own.
-  Future<void> release() async {
+  Future<void> release({bool reachable = true}) async {
+    released = true;
     try {
       await locking.deleteFile(_lockInfoPath(metadataRoot));
     } catch (_) {
+      // Without a connection every further step only waits for a timeout.
+      if (!reachable) {
+        abandon();
+        return;
+      }
       // A stale holder file is ignored once the lock directory is gone.
     }
     try {
       await locking.removeEmpty(lock);
     } catch (error) {
       var expires = false;
+      abandon();
       try {
         await _writeHolder(client, metadataRoot, me.refreshed(DateTime.now()));
         expires = true;
@@ -580,13 +707,17 @@ Future<T> withNasWriter<T>(
   }
 
   // Never release a lock another device has taken over. A failed read keeps
-  // the earlier behaviour of releasing our own lock.
-  Future<void> confirmOwnership() async {
+  // the earlier behaviour of releasing our own lock. Returns whether the NAS
+  // answered.
+  Future<bool> confirmOwnership() async {
     try {
       await lease.verify();
+      return true;
     } on NasLockLostError {
       rethrow;
-    } catch (_) {}
+    } catch (_) {
+      return false;
+    }
   }
 
   T result;
@@ -594,12 +725,14 @@ Future<T> withNasWriter<T>(
     result = await write(lease);
   } catch (_) {
     await stopHeartbeat();
+    var reachable = false;
     try {
-      await confirmOwnership();
+      reachable = await confirmOwnership();
     } catch (_) {}
+    await dropBeatClient();
     if (!lease.lost) {
       try {
-        await release();
+        await release(reachable: reachable);
       } catch (_) {
         // Report the write failure, not the follow-up release failure.
       }
@@ -607,7 +740,11 @@ Future<T> withNasWriter<T>(
     rethrow;
   }
   await stopHeartbeat();
-  await confirmOwnership();
+  try {
+    await confirmOwnership();
+  } finally {
+    await dropBeatClient();
+  }
   await release();
   return result;
 }
@@ -626,6 +763,8 @@ String _parentOf(String path) {
   return slash < 0 ? '' : normalized.substring(0, slash);
 }
 
+const _backupMark = '.venera-backup-';
+
 String _temporaryUploadPath(String path) =>
     '$path.venera-uploading-${DateTime.now().microsecondsSinceEpoch}';
 
@@ -641,8 +780,7 @@ Future<void> replaceRemoteFileKeepingBackup({
   required Future<void> Function(String from, String to) rename,
   required Future<void> Function(String path) delete,
 }) async {
-  final backup =
-      '$target.venera-backup-${DateTime.now().microsecondsSinceEpoch}';
+  final backup = '$target$_backupMark${DateTime.now().microsecondsSinceEpoch}';
   var hasBackup = false;
   try {
     final hadTarget = await exists(target);
@@ -876,10 +1014,97 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
   NasRemoteClient spawn() => _FtpNasClient(connection);
 
   final NasConnection connection;
-  late final FTPConnect _client;
+  late FTPConnect _client;
+
+  /// The control connection dropped or a reply timed out. A late reply would
+  /// then answer the next command, so the connection must not be used again.
+  var _broken = false;
+  var _closed = false;
+
+  /// Reconnecting failed. Every further command would only wait for another
+  /// timeout, which used to keep a failed upload running for minutes.
+  Object? _gone;
+
+  /// Runs one step on a usable connection. The step that notices a broken
+  /// connection fails; later ones, such as cleaning up and releasing the
+  /// write lock, get one new connection.
+  Future<T> _run<T>(Future<T> Function(FTPConnect client) step) async {
+    if (_gone != null) throw StateError('FTP connection lost. $_gone');
+    if (_broken) {
+      try {
+        await _open();
+      } catch (error) {
+        _gone = error;
+        rethrow;
+      }
+    }
+    try {
+      return await step(_client);
+    } on FTPConnectException catch (error) {
+      // The library reports refused commands with the server's reply. Its
+      // other errors mean that no usable reply arrived.
+      if (!_refusals.contains(error.message.trim())) _drop();
+      rethrow;
+    } catch (_) {
+      _drop();
+      rethrow;
+    }
+  }
+
+  /// The library has no timeout while data flows, so a NAS that freezes in the
+  /// middle of a transfer would keep it waiting forever.
+  static const _stallAfter = Duration(minutes: 2);
+
+  /// Runs a data transfer that fails once [alive] was not called for
+  /// [_stallAfter].
+  Future<T> _transfer<T>(
+    Future<T> Function(FTPConnect client, void Function() alive) step,
+  ) => _run((client) {
+    final done = Completer<T>();
+    Timer? timer;
+    void alive() {
+      timer?.cancel();
+      if (done.isCompleted) return;
+      timer = Timer(_stallAfter, () {
+        if (done.isCompleted) return;
+        done.completeError(
+          TimeoutException('The FTP transfer made no progress', _stallAfter),
+        );
+      });
+    }
+
+    alive();
+    step(client, alive)
+        .then(
+          (value) {
+            if (!done.isCompleted) done.complete(value);
+          },
+          onError: (Object error, StackTrace stack) {
+            if (!done.isCompleted) done.completeError(error, stack);
+          },
+        )
+        .whenComplete(() => timer?.cancel());
+    return done.future;
+  });
+
+  static const _refusals = {
+    'Connection refused.',
+    'Transfer Error.',
+    'Could not start Passive Mode',
+  };
+
+  void _drop() {
+    if (_broken) return;
+    _broken = true;
+    // Not awaited: it says goodbye and waits for an answer until a timeout.
+    unawaited(_client.disconnect().then((_) {}, onError: (_) {}));
+  }
 
   @override
-  Future<void> connect() async {
+  Future<void> connect() => _open();
+
+  Future<void> _open() async {
+    if (_closed) throw StateError('FTP client is closed');
     if (connection.protocol == NasProtocol.ftps &&
         appdata.settings['ignoreBadCertificate'] != true) {
       await _verifyFtpsCertificate(connection.host, connection.effectivePort);
@@ -895,6 +1120,7 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
       timeout: 30,
     );
     if (!await _client.connect()) throw Exception('FTP connection failed');
+    _broken = false;
   }
 
   static Future<void> _verifyFtpsCertificate(String host, int port) async {
@@ -942,26 +1168,27 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
 
   @override
   Future<void> close() async {
-    await _client.disconnect();
+    _closed = true;
+    if (!_broken) await _client.disconnect();
   }
 
   @override
   Future<void> createExclusive(String path) async {
-    if (!await _client.makeDirectory(_ftpPath(path))) {
+    if (!await _run((c) => c.makeDirectory(_ftpPath(path)))) {
       throw StateError('MKD rejected by NAS');
     }
   }
 
   @override
   Future<void> removeEmpty(String path) async {
-    if (!await _client.deleteEmptyDirectory(_ftpPath(path))) {
+    if (!await _run((c) => c.deleteEmptyDirectory(_ftpPath(path)))) {
       throw StateError('Could not release NAS write lock at $path');
     }
   }
 
   @override
   Future<void> deleteFile(String path) async {
-    if (!await _client.deleteFile(_ftpPath(path))) {
+    if (!await _run((c) => c.deleteFile(_ftpPath(path)))) {
       throw StateError('Could not delete NAS file at $path');
     }
   }
@@ -975,7 +1202,7 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
       if (part.isEmpty) continue;
       current = '$current/$part';
       if (_directories.contains(current)) continue;
-      if (!await _client.createFolderIfNotExist(current)) {
+      if (!await _run((c) => c.createFolderIfNotExist(current))) {
         throw Exception('Could not create FTP directory: $current');
       }
       _directories.add(current);
@@ -985,8 +1212,7 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
   @override
   Future<int?> fileSize(String path) async {
     try {
-      final size = await _client.sizeFile(_ftpPath(path));
-      return size < 0 ? null : size;
+      return await _size(_ftpPath(path));
     } catch (_) {
       return null;
     }
@@ -995,7 +1221,10 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
   @override
   Future<Uint8List?> readBytes(String path) async {
     try {
-      return await _client.downloadToBytes(_ftpPath(path));
+      return await _transfer(
+        (c, alive) =>
+            c.downloadToBytes(_ftpPath(path), onProgress: (_, _, _) => alive()),
+      );
     } catch (_) {
       return null;
     }
@@ -1003,7 +1232,9 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
 
   @override
   Future<List<NasRemoteEntry>> listDirectory(String path) async {
-    final entries = await _client.listDirectoryContent(_ftpPath(path));
+    final entries = await _transfer(
+      (c, _) => c.listDirectoryContent(_ftpPath(path)),
+    );
     return entries
         .where((entry) => entry.name != '.' && entry.name != '..')
         .map(
@@ -1028,12 +1259,15 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
     final temporary = _ftpPath(_temporaryUploadPath(path));
     final target = _ftpPath(path);
     try {
-      final ok = await _client.uploadFile(
-        file,
-        sRemoteName: temporary,
-        onProgress: onProgress == null
-            ? null
-            : (_, sent, total) => onProgress(sent, total),
+      final ok = await _transfer(
+        (c, alive) => c.uploadFile(
+          file,
+          sRemoteName: temporary,
+          onProgress: (_, sent, total) {
+            alive();
+            onProgress?.call(sent, total);
+          },
+        ),
       );
       if (!ok) throw Exception('FTP upload failed: $path');
       await replaceRemoteFileKeepingBackup(
@@ -1041,17 +1275,13 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
         temporary: temporary,
         target: target,
         preservePrevious: preservePrevious,
-        exists: _client.existFile,
-        rename: (from, to) async {
-          if (!await _client.rename(from, to)) {
-            throw StateError('FTP rename failed: $from -> $to');
-          }
-        },
-        delete: _client.deleteFile,
+        exists: (remote) async => await _size(remote) != null,
+        rename: _rename,
+        delete: (remote) => _run((c) => c.deleteFile(remote)),
       );
     } catch (_) {
       try {
-        await _client.deleteFile(temporary);
+        await _run((c) => c.deleteFile(temporary));
       } catch (_) {}
       rethrow;
     }
@@ -1068,33 +1298,52 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
     final temporary = _ftpPath(_temporaryUploadPath(path));
     final target = _ftpPath(path);
     try {
-      final ok = await _client.uploadData(
-        data,
-        temporary,
-        onProgress: onProgress == null
-            ? null
-            : (_, sent, total) => onProgress(sent, total),
+      final ok = await _transfer(
+        (c, alive) => c.uploadData(
+          data,
+          temporary,
+          onProgress: (_, sent, total) {
+            alive();
+            onProgress?.call(sent, total);
+          },
+        ),
       );
       if (!ok) throw Exception('FTP upload failed: $path');
       await replaceRemoteFileKeepingBackup(
         beforeCommit: beforeCommit,
         temporary: temporary,
         target: target,
-        exists: _client.existFile,
-        rename: (from, to) async {
-          if (!await _client.rename(from, to)) {
-            throw StateError('FTP rename failed: $from -> $to');
-          }
-        },
-        delete: _client.deleteFile,
+        exists: (remote) async => await _size(remote) != null,
+        rename: _rename,
+        delete: (remote) => _run((c) => c.deleteFile(remote)),
       );
     } catch (_) {
       try {
-        await _client.deleteFile(temporary);
+        await _run((c) => c.deleteFile(temporary));
       } catch (_) {}
       rethrow;
     }
   }
+
+  Future<void> _rename(String from, String to) async {
+    if (!await _run((c) => c.rename(from, to))) {
+      throw StateError('FTP rename failed: $from -> $to');
+    }
+  }
+
+  /// Like the library's sizeFile, which also reports a lost connection as a
+  /// missing file. An existing target would then look absent.
+  Future<int?> _size(String path) => _run((c) async {
+    var reply = await c.sendCustomCommand('SIZE $path');
+    if (!reply.isSuccessCode()) {
+      // Some servers refuse SIZE in ASCII mode.
+      await c.setTransferType(TransferType.binary);
+      reply = await c.sendCustomCommand('SIZE $path');
+      await c.setTransferType(TransferType.auto);
+    }
+    if (!reply.isSuccessCode()) return null;
+    return int.tryParse(reply.message.replaceAll('213 ', '').trim());
+  });
 
   String _ftpPath(String path) => '/${normalizeRemotePath(path)}';
 }

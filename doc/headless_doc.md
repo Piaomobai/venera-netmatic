@@ -200,6 +200,17 @@ AI 可通过 `POST /v1/commands` 提交 `{"args":["tags","search","picacg","Tags
 
 HTTP 网关写法相同，例如 `{"args":["search","picacg","关键词","--with-description"]}`。本地书库、收藏和历史列表不受影响。标签筛选仍按原规则进行：漫画没有标签时会比对简介，只是简介不出现在输出中。
 
+### Picacg 榜单显示观看数
+
+Picacg 的榜单接口对多数漫画返回 0 赞，其余数字也可能过时，准确的点赞数只在详情接口中。为避免逐本请求详情而触发访问频率限制，日榜、周榜、月榜改用榜单自带的观看数，即该榜单统计周期内的观看次数，也是排名依据。
+
+- App 的榜单卡片显示“4315 次观看”，一万以上缩写为“1.7 万次观看”。
+- `ranking get picacg H24 --with-description`（以及 `D7`、`D30`）的 `description` 返回未缩写的数字，例如 `4315 views`。
+- 榜单没有给出观看数时，`description` 为空字符串，App 不显示数字。
+- 需要准确的点赞数时，用 `comic get picacg <comicId>` 读取详情。
+
+Picacg 的搜索、分类、最新和随机列表仍返回点赞数，其他漫画源不受影响。
+
 ## 下载队列
 
 ```bash

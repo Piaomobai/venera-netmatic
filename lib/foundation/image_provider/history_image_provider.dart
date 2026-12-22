@@ -19,18 +19,23 @@ class HistoryImageProvider
   @override
   Future<Uint8List> load(chunkEvents, checkStop) async {
     var url = history.cover;
-    if (!url.contains('/')) {
+    // Local comics store a path relative to their folder. Without a cover of
+    // its own the comic uses its first page, such as `Chapter 1/0.jpg`.
+    if (!url.contains('://') && !url.startsWith('//')) {
       var localComic = LocalManager().find(history.id, history.type);
       if (localComic != null) {
         return localComic.coverFile.readAsBytes();
       }
       var comicSource =
           history.type.comicSource ?? (throw "Comic source not found.");
-      var comic = await comicSource.loadComicInfo!(history.id);
-      checkStop();
-      url = comic.data.cover;
-      history.cover = url;
-      HistoryManager().addHistory(history);
+      // A source with its own thumbnail loader may use such a path itself.
+      if (!url.contains('/') || comicSource.getThumbnailLoadingConfig == null) {
+        var comic = await comicSource.loadComicInfo!(history.id);
+        checkStop();
+        url = comic.data.cover;
+        history.cover = url;
+        HistoryManager().addHistory(history);
+      }
     }
     await for (var progress in ImageDownloader.loadThumbnail(
       url,

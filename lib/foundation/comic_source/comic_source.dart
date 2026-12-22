@@ -24,6 +24,7 @@ import 'package:venera_netmatic/utils/translations.dart';
 
 import '../js_engine.dart';
 import '../log.dart';
+import 'picacg_ranking.dart';
 
 part 'category.dart';
 

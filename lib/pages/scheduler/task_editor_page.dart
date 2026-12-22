@@ -414,7 +414,7 @@ class _TaskEditorPageState extends State<TaskEditorPage> {
             for (var day = 0; day < 7; day++)
               OptionChip(
                 key: Key('weekday-$day'),
-                text: _weekdayLabels[day],
+                text: _weekdayLabels[day].tl,
                 isSelected: _weekdays.contains(day),
                 onTap: () => setState(() {
                   if (!_weekdays.remove(day)) {
@@ -719,10 +719,7 @@ class _TaskEditorPageState extends State<TaskEditorPage> {
       _section('Scope'.tl, Icons.folder_outlined),
       _select(
         'Which comics to check'.tl,
-        [
-          IncrementalDownloadRunner.scopeFavorites,
-          IncrementalDownloadRunner.scopeLibrary,
-        ],
+        ['Local favorites folder'.tl, 'Whole local library'.tl],
         _scope == IncrementalDownloadRunner.scopeLibrary ? 1 : 0,
         (index) => setState(() {
           _scope = index == 1

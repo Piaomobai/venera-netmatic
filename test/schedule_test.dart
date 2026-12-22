@@ -3,6 +3,20 @@ import 'package:venera_netmatic/foundation/scheduler/schedule.dart';
 import 'package:venera_netmatic/foundation/scheduler/task.dart';
 
 void main() {
+  test('jsonError explains why a schedule cannot be parsed', () {
+    expect(
+      ScheduleSpec.jsonError({'type': 'interval', 'intervalSeconds': 60}),
+      contains('at least 5 minutes'),
+    );
+    expect(ScheduleSpec.jsonError({'type': 'daily', 'hour': 25, 'minute': 0}),
+        isNotNull);
+    expect(ScheduleSpec.jsonError({'type': 'daily'}), isNotNull);
+    expect(
+      ScheduleSpec.jsonError({'type': 'interval', 'intervalSeconds': 3600}),
+      isNull,
+    );
+  });
+
   group('ScheduleSpec interval', () {
     test('rejects intervals below the floor', () {
       expect(

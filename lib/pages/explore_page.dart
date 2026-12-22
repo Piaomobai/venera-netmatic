@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:venera_netmatic/components/components.dart';
-import 'package:venera_netmatic/components/picacg_ranking.dart';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
@@ -296,7 +295,7 @@ class _SingleExplorePageState extends AutomaticGlobalState<_SingleExplorePage>
         },
       );
     } else if (data.loadPage != null || data.loadNext != null) {
-      final list = ComicList(
+      return ComicList(
         enablePageStorage: true,
         loadPage: data.loadPage,
         loadNext: data.loadNext,
@@ -306,7 +305,6 @@ class _SingleExplorePageState extends AutomaticGlobalState<_SingleExplorePage>
           refreshHandler = c;
         },
       );
-      return PicacgRanking.wrap(comicSourceKey, data.title, list);
     } else if (data.loadMixed != null) {
       return _MixedExplorePage(
         data,
