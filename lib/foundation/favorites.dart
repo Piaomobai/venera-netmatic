@@ -288,12 +288,7 @@ class LocalFavoritesManager with ChangeNotifier, Init {
     for (var folder in folderNames) {
       counts[folder] = count(folder);
     }
-    final gen = _generation;
-    _initHashedIds(folderNames, _dbPath).then((value) {
-      if (gen != _generation) return;
-      _hashedIds = value;
-      notifyListeners();
-    });
+    refreshHashedIds();
   }
 
   void refreshHashedIds() {
@@ -302,6 +297,9 @@ class LocalFavoritesManager with ChangeNotifier, Init {
       if (gen != _generation) return;
       _hashedIds = value;
       notifyListeners();
+    }, onError: (Object e, StackTrace s) {
+      // The database was closed or replaced while it was being read.
+      if (gen == _generation) Log.error('Favorites', e, s);
     });
   }
 

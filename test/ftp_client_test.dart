@@ -21,7 +21,10 @@ class _FtpServer {
 
   static Future<_FtpServer> start() async {
     final server = _FtpServer._(await ServerSocket.bind('127.0.0.1', 0));
-    server._socket.listen(server._serve);
+    // A client that gives up resets the connection.
+    server._socket.listen(
+      (control) => server._serve(control).catchError((_) {}),
+    );
     return server;
   }
 
