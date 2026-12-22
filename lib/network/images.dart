@@ -114,9 +114,10 @@ abstract class ImageDownloader {
     );
   }
 
-  /// A server that answers with an error page and status 200 must not get
-  /// that page cached as the image, or saved into a download.
+  /// A server that answers with an error page or nothing and status 200 must
+  /// not get that cached as the image, or saved into a download.
   static void _checkNotWebPage(Uint8List data) {
+    if (data.isEmpty) throw "Error: Empty response body.";
     final head = data.length > 512 ? data.sublist(0, 512) : data;
     var i = 0;
     while (i < head.length &&
@@ -239,6 +240,7 @@ abstract class ImageDownloader {
           reason: cancelToken!.cancelError?.message,
         );
       }
+      _checkNotWebPage(data);
       await CacheManager().writeCache(cacheKey, data);
       yield ImageDownloadProgress(
         currentBytes: data.length,

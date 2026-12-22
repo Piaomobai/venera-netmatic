@@ -416,7 +416,7 @@ class RemoteLibraryHttp {
 
   Future<dynamic> getJson(String url, {Map<String, String>? headers}) async {
     final response = await request<String>(url, headers: headers);
-    return _decode(response.data);
+    return decode(response.data);
   }
 
   Future<dynamic> postJson(
@@ -430,7 +430,7 @@ class RemoteLibraryHttp {
       data: jsonEncode(body),
       headers: headers,
     );
-    return _decode(response.data);
+    return decode(response.data);
   }
 
   Future<String> getText(String url) async {
@@ -438,9 +438,11 @@ class RemoteLibraryHttp {
     return response.data ?? '';
   }
 
+  /// [timeout] limits how long the server may stay silent, not how long the
+  /// whole transfer takes.
   Future<List<int>> getBytes(
     String url, {
-    Duration timeout = const Duration(minutes: 10),
+    Duration timeout = const Duration(minutes: 2),
     CancelToken? cancelToken,
   }) async {
     final response = await request<List<int>>(
@@ -457,7 +459,7 @@ class RemoteLibraryHttp {
   Future<void> downloadToFile(
     String url,
     File file, {
-    Duration timeout = const Duration(minutes: 10),
+    Duration timeout = const Duration(minutes: 2),
     bool Function(String? contentType)? accept,
   }) async {
     final response = await request<ResponseBody>(
@@ -482,12 +484,22 @@ class RemoteLibraryHttp {
     try {
       await sink.addStream(body.stream);
       await sink.flush();
-    } finally {
       await sink.close();
+    } catch (e) {
+      // Closing after a failed stream throws again and would hide the cause.
+      try {
+        await sink.close();
+      } catch (_) {}
+      if (e is FileSystemException) rethrow;
+      throw RemoteLibraryException(
+        'The download from ${Uri.parse(url).host} was interrupted: '
+        '${redactUrls('$e')}',
+      );
     }
   }
 
-  dynamic _decode(String? body) {
+  /// The JSON value of [body], or null when it is empty.
+  dynamic decode(String? body) {
     if (body == null || body.trim().isEmpty) return null;
     try {
       return jsonDecode(body);

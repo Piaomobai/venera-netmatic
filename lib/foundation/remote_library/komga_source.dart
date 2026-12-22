@@ -212,6 +212,7 @@ class KomgaLibraryClient extends RemoteLibraryClient {
       }
       final pages = await http.getJson(api('books/$bookId/pages'));
       if (pages is! List) return const Res.error('Unexpected response');
+      if (pages.isEmpty) return const Res.error('This book has no pages');
       return Res([
         for (final page in pages)
           if (page is Map) api('books/$bookId/pages/${page['number']}'),
