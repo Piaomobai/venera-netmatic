@@ -778,6 +778,8 @@ class HeadlessCommands {
               'skippedFiles': r.skippedFiles,
               'uploadedBytes': r.totalBytes,
             };
+          } on NasPartialSyncError catch (error) {
+            throw CliException('nas_partial', error.message);
           } on NasLockBusyError catch (error) {
             // Another device is writing: wait for it, or for its lock to
             // expire. Locks from older clients never expire on their own.

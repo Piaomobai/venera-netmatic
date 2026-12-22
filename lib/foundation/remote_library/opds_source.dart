@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
+import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/foundation/res.dart';
 import 'package:venera_netmatic/utils/cbz.dart';
 import 'package:venera_netmatic/utils/translations.dart';
@@ -80,6 +81,7 @@ class OpdsLibraryClient extends RemoteLibraryClient {
   OpdsLibraryClient(super.connection);
 
   static const _maxFeedPages = 30;
+  static const _maxPages = 100000;
   String? _searchTemplate;
   bool _searchResolved = false;
   late final _archives = RemoteArchiveCache(http);
@@ -203,9 +205,24 @@ class OpdsLibraryClient extends RemoteLibraryClient {
       final categories = <String>{};
       OpdsFeed? first;
       final visited = <String>{};
+      var incomplete = false;
       for (var i = 0; i < _maxFeedPages; i++) {
         if (!visited.add(url)) break;
-        final feed = await fetchFeed(url);
+        OpdsFeed feed;
+        try {
+          feed = await fetchFeed(url);
+        } catch (_) {
+          if (first == null) rethrow;
+          // A later page: try once more, then show what was loaded rather
+          // than nothing. Only the end of the list is missing.
+          try {
+            feed = await fetchFeed(url);
+          } catch (e) {
+            Log.warning('Remote library', 'Cannot load a catalog page: $e');
+            incomplete = true;
+            break;
+          }
+        }
         first ??= feed;
         for (final entry in feed.entries) {
           final ref = OpdsBookRef.fromEntry(entry);
@@ -235,7 +252,12 @@ class OpdsLibraryClient extends RemoteLibraryClient {
           'title': first.title,
           'subtitle': authors.join(', '),
           'cover': cover,
-          'description': first.subtitle.isEmpty ? null : first.subtitle,
+          'description': incomplete
+              ? '${'Some pages of this catalog could not be loaded, so the list is incomplete. Refresh to try again.'.tl}'
+                    '${first.subtitle.isEmpty ? '' : '\n${first.subtitle}'}'
+              : first.subtitle.isEmpty
+              ? null
+              : first.subtitle,
           'tags': {
             if (authors.isNotEmpty) 'Author': authors.toList(),
             if (categories.isNotEmpty) 'Tags': categories.toList(),
@@ -261,6 +283,10 @@ class OpdsLibraryClient extends RemoteLibraryClient {
         );
       }
       final pse = book.pseTemplate;
+      if ((book.pageCount ?? 0) > _maxPages) {
+        // Building a list this long would exhaust the memory.
+        return const Res.error('The server reports an invalid page count');
+      }
       if (pse != null && (book.pageCount ?? 0) > 0) {
         return Res([
           for (var i = 0; i < book.pageCount!; i++)
@@ -427,13 +453,17 @@ class RemoteArchiveCache {
         if (await dir.exists()) await dir.delete(recursive: true);
         await dir.create(recursive: true);
         final archive = File('${dir.path}.download');
-        await http.downloadToFile(
-          url,
-          archive,
-          accept: (type) => isReadableArchive(type ?? '', url),
-        );
         try {
+          await http.downloadToFile(
+            url,
+            archive,
+            accept: (type) => isReadableArchive(type ?? '', url),
+          );
           await CBZ.extractArchive(archive, dir);
+        } catch (_) {
+          // An unfinished book would take up a place in the cache.
+          await dir.delete(recursive: true).catchError((_) => dir);
+          rethrow;
         } finally {
           await archive.delete().catchError((_) => archive);
         }
@@ -441,7 +471,13 @@ class RemoteArchiveCache {
         await _evict(dir);
         return dir;
       } finally {
-        unawaited(Future(() => _pending.remove(hash)));
+        // The block body matters: returning the removed future would report a
+        // failed download a second time, as an uncaught error.
+        unawaited(
+          Future(() {
+            _pending.remove(hash);
+          }),
+        );
       }
     });
   }
@@ -459,6 +495,11 @@ class RemoteArchiveCache {
         ..sort((a, b) => used(b).compareTo(used(a)));
       for (final dir in dirs.skip(_keep)) {
         if (dir.path != keep.path) await dir.delete(recursive: true);
+      }
+      // Left behind when the app was closed during a download.
+      final stale = DateTime.now().subtract(const Duration(days: 1));
+      for (final file in _root().listSync().whereType<File>()) {
+        if (file.lastModifiedSync().isBefore(stale)) await file.delete();
       }
     } catch (_) {
       // Cache cleanup is best effort.

@@ -33,19 +33,8 @@ Future<Map<String, NasDigest>?> readNasManifest(
   NasRemoteClient client,
   NasConnection connection,
 ) async {
-  final path = _manifestPath(connection);
-  final bytes = await client.readBytes(path);
-  if (bytes == null) {
-    final entries = await client.listDirectory(
-      joinRemotePath([connection.remotePath, '_venera']),
-    );
-    if (entries.any(
-      (entry) => entry.name.split('/').last == 'sync-manifest.json',
-    )) {
-      throw StateError('Could not read the existing NAS sync manifest');
-    }
-    return null;
-  }
+  final bytes = await readNasMetadata(client, _manifestPath(connection));
+  if (bytes == null) return null;
   final decoded = jsonDecode(utf8.decode(bytes));
   if (decoded is! Map || decoded['format'] != 1 || decoded['files'] is! Map) {
     throw const FormatException('Invalid NAS sync manifest');

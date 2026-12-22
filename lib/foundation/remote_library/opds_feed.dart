@@ -252,7 +252,16 @@ class OpdsFeed {
       placeholders[marker] = m.group(0)!;
       return marker;
     });
-    var resolved = base.resolve(protected).toString();
+    var uri = base.resolve(protected);
+    // A reverse proxy that does not forward the scheme makes the server link
+    // to itself over http, where the credentials are not sent.
+    if (base.scheme == 'https' &&
+        uri.scheme == 'http' &&
+        uri.host == base.host &&
+        (uri.port == 80 || uri.port == base.port)) {
+      uri = uri.replace(scheme: 'https', port: base.port);
+    }
+    var resolved = uri.toString();
     placeholders.forEach((marker, value) {
       resolved = resolved.replaceAll(marker, value);
     });

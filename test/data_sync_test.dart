@@ -165,16 +165,15 @@ void main() {
       expect((await sync.uploadData()).error, isTrue);
       expect(appdata.settings['dataVersion'], 0);
       client.fail = false;
-      client.afterMove = () {
-        client.remote['123-1-00000000-0000-0000-0000-000000000000.venera'] =
+      for (final revision in ['0', '1']) {
+        client.remote['123-1-$revision${'0' * 7}-0000-0000-0000-${'0' * 12}'
+                '.venera'] =
             Uint8List(0);
-      };
-      expect((await sync.uploadData()).error, isTrue);
-      expect(appdata.settings['dataVersion'], 0);
-      expect(client.remote.length, 2);
+      }
       expect((await sync.downloadData()).error, isTrue);
       expect((await sync.uploadData()).error, isTrue);
-      expect(client.writes, 2);
+      expect(client.remote.length, 2);
+      expect(client.writes, 1);
     },
   );
 
@@ -267,4 +266,68 @@ void main() {
       );
     },
   );
+
+  test('restoring an old backup does not rewind the sync version', () async {
+    appdata.settings['dataVersion'] = 3;
+    appdata.settings['dataRevision'] = 'old';
+    appdata.searchHistory = ['before'];
+    final backup = await exportAppData(false);
+    appdata.settings['dataVersion'] = 9;
+    appdata.settings['dataRevision'] = 'current';
+    appdata.searchHistory = ['after'];
+
+    await importAppData(backup);
+
+    expect(appdata.searchHistory, ['before']);
+    // Otherwise the next launch downloads version 9 over the restored data.
+    expect(appdata.settings['dataVersion'], 9);
+    expect(appdata.settings['dataRevision'], 'current');
+  });
+
+  test('a fresh device takes the version of an imported backup', () async {
+    appdata.settings['dataVersion'] = 4;
+    appdata.settings['dataRevision'] = 'four';
+    final backup = await exportAppData(false);
+    appdata.settings['dataVersion'] = 0;
+    appdata.settings['dataRevision'] = '';
+
+    await importAppData(backup);
+
+    expect(appdata.settings['dataVersion'], 4);
+    expect(appdata.settings['dataRevision'], 'four');
+  });
+
+  test('a download keeps the settings made for this device only', () async {
+    final previous = appdata.settings['deviceSpecificSettings'];
+    final id = appdata.settings['deviceId'];
+    addTearDown(() {
+      appdata.settings['deviceSpecificSettings'] = previous;
+      appdata.settings['deviceId'] = id;
+    });
+    appdata.settings['deviceId'] = 'this-device';
+    appdata.settings['deviceSpecificSettings'] = <String, dynamic>{
+      'other-device': {'enabled': true, 'readerMode': 'a'},
+    };
+    appdata.settings['dataVersion'] = 1;
+    final backup = await exportAppData(true);
+    appdata.settings['deviceSpecificSettings'] = <String, dynamic>{
+      'this-device': {'enabled': true, 'readerMode': 'mine'},
+    };
+    appdata.settings['dataVersion'] = 0;
+
+    await importAppData(backup, true);
+
+    final settings = appdata.settings['deviceSpecificSettings'] as Map;
+    expect(settings['this-device'], {'enabled': true, 'readerMode': 'mine'});
+    expect(settings['other-device'], {'enabled': true, 'readerMode': 'a'});
+  });
+
+  test('two devices uploading at once do not block later syncs', () async {
+    // Another device commits the same version while this one uploads.
+    const rival = '123-1-00000000-0000-0000-0000-000000000000.venera';
+    client.afterMove = () => client.remote[rival] = Uint8List(0);
+    expect((await sync.uploadData()).error, isTrue);
+    expect(appdata.settings['dataVersion'], 0);
+    expect(client.remote.keys, [rival]);
+  });
 }

@@ -120,7 +120,7 @@ class KavitaLibraryClient extends RemoteLibraryClient {
             'limitTo': 0,
           }),
         );
-        final list = jsonDecode(response.data ?? '[]');
+        final list = http.decode(response.data);
         if (list is! List) return const Res.error('Unexpected response');
         int? totalPages;
         final pagination = response.headers.value('pagination');

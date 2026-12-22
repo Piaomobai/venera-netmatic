@@ -329,7 +329,7 @@ class _NasLibraryPageState extends State<NasLibraryPage> {
             const SizedBox(height: 16),
             Text('Could not load the NAS library'.tl, style: ts.s16),
             const SizedBox(height: 8),
-            SelectableText(_error.toString(), textAlign: TextAlign.center),
+            SelectableText(nasErrorText(_error!), textAlign: TextAlign.center),
             const SizedBox(height: 12),
             OutlinedButton.icon(
               onPressed: _refresh,
@@ -538,7 +538,9 @@ class _NasComicDetailPageState extends State<NasComicDetailPage> {
       Log.error('NAS', 'Failed to download comic from NAS: $error', stack);
       if (mounted) {
         context.showMessage(
-          message: 'NAS download failed: @a'.tlParams({'a': error.toString()}),
+          message: 'NAS download failed: @a'.tlParams({
+            'a': nasErrorText(error),
+          }),
         );
       }
     } finally {

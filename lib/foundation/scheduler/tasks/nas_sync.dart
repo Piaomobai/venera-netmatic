@@ -99,7 +99,8 @@ class NasSyncRunner extends SchedulableRunner {
       return TaskRunOutcome(
         success: false,
         error: e.toString(),
-        requestRetry: true,
+        // Retrying cannot repair the comics a full sync had to skip.
+        requestRetry: e is! NasPartialSyncError,
       );
     } finally {
       manager.removeListener(reportNasProgress);

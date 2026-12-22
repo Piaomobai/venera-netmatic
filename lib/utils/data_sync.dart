@@ -34,7 +34,8 @@ class DataSync with ChangeNotifier {
   @visibleForTesting
   DataSync.forTesting(Client client)
     : _client = client,
-      _move = ((client, from, to) => client.rename(from, to, false));
+      _move = ((client, from, to) => client.rename(from, to, false)),
+      _put = ((client, name, data) => client.write(name, data));
 
   Client? _client;
 
@@ -42,6 +43,16 @@ class DataSync with ChangeNotifier {
   /// destination twice, which breaks base URLs that contain `%`.
   Future<void> Function(Client client, String from, String to) _move =
       (client, from, to) => webDavMove(client, from, to, overwrite: false);
+
+  /// See [webDavPut]: the client's own write gives up on servers that do not
+  /// answer OPTIONS with 200 for a file that does not exist yet.
+  Future<void> Function(Client client, String name, Uint8List data) _put =
+      (client, name, data) => webDavPut(
+        client,
+        '/$name',
+        () => Stream.value(data),
+        data.length,
+      );
   int _generation = 0;
 
   /// Invalidates queued automatic work, including work for another endpoint.
@@ -181,13 +192,18 @@ class DataSync with ChangeNotifier {
     return operation;
   }
 
-  static Future<List<_Backup>> _list(Client client) async {
+  /// The backups on the server, newest first.
+  static Future<List<_Backup>> _read(Client client) async {
     final files = await client.readDir('/');
-    final backups = [
+    return [
       for (final file in files)
         if (file.isDir != true)
           if (_Backup.parse(file.name) case final backup?) backup,
     ]..sort((a, b) => b.version.compareTo(a.version));
+  }
+
+  static Future<List<_Backup>> _list(Client client) async {
+    final backups = await _read(client);
     if (backups.isNotEmpty) {
       final latest = backups.first;
       final local = appdata.settings['dataVersion'] as int;
@@ -220,7 +236,7 @@ class DataSync with ChangeNotifier {
       }
       if (!allowed()) return false;
       try {
-        await client.write(temporary, bytes);
+        await _put(client, temporary, bytes);
         if (!allowed()) {
           // Auto sync was turned off meanwhile: do not leave the partial
           // upload behind on the server.
@@ -239,6 +255,19 @@ class DataSync with ChangeNotifier {
           } catch (_) {}
         }
         rethrow;
+      }
+      final committed = await _read(client);
+      // Another device uploaded the same version meanwhile. Keeping both
+      // would block every later sync of every device, so withdraw this one.
+      // Only the own file is removed.
+      if (committed.any(
+        (backup) => backup.version == nextVersion && backup.name != name,
+      )) {
+        await client.remove(name);
+        throw StateError(
+          'Another device uploaded to WebDAV at the same time. Download its '
+          'backup, then upload again.',
+        );
       }
       final confirmed = await _list(client);
       if (confirmed.isEmpty || confirmed.first.name != name || !allowed()) {

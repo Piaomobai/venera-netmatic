@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart' show ResponseType;
 import 'package:webdav_client/webdav_client.dart' as webdav;
 
 /// Percent-encodes each segment of a remote WebDAV path. The client parses
@@ -20,6 +21,61 @@ String encodeWebDavPath(String path, {bool directory = false}) {
 String webDavDestination(webdav.Client client, String path) {
   final base = client.uri.replaceFirst(RegExp(r'/+$'), '');
   return Uri.parse('$base/${path.replaceFirst(RegExp(r'^/+'), '')}').toString();
+}
+
+/// Uploads to [path] (already encoded), whose parent collection exists.
+///
+/// The client's own write refuses to send the PUT unless a preceding OPTIONS
+/// on the not yet existing file succeeds, but WsgiDAV answers 404 below
+/// folders with non-ASCII names and some proxies answer 204. The OPTIONS is
+/// still sent, so that an expired Digest nonce is renewed before the body is
+/// streamed, but its status is not a reason to give up.
+Future<void> webDavPut(
+  webdav.Client client,
+  String path,
+  Stream<List<int>> Function() body,
+  int length, {
+  void Function(int sent, int total)? onProgress,
+}) async {
+  for (var attempt = 0; ; attempt++) {
+    await client.c.wdOptions(client, path);
+    final response = await client.c.req(
+      client,
+      'PUT',
+      path,
+      data: body(),
+      optionsHandler: (options) {
+        options.headers?['content-length'] = length;
+        options.headers?['content-type'] = 'application/octet-stream';
+      },
+      onSendProgress: onProgress,
+    );
+    final status = response.statusCode;
+    if (status == 200 || status == 201 || status == 204) return;
+    if (status == 409 && attempt == 0) {
+      final slash = path.lastIndexOf('/');
+      if (slash > 0) {
+        await client.mkdirAll(path.substring(0, slash + 1));
+        continue;
+      }
+    }
+    throw StateError('WebDAV PUT returned $status for $path');
+  }
+}
+
+/// Reads the file at [path] (already encoded) without the OPTIONS request the
+/// client insists on, see [webDavPut].
+Future<List<int>> webDavGet(webdav.Client client, String path) async {
+  final response = await client.c.req(
+    client,
+    'GET',
+    path,
+    optionsHandler: (options) => options.responseType = ResponseType.bytes,
+  );
+  if (response.statusCode != 200) {
+    throw StateError('WebDAV GET returned ${response.statusCode} for $path');
+  }
+  return response.data as List<int>;
 }
 
 /// Moves [from] to [to] (both already encoded). A missing parent is created

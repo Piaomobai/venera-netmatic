@@ -5,12 +5,15 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:dart_smb2/dart_smb2.dart';
-import 'package:ftpconnect/ftpconnect.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/utils/webdav_paths.dart';
 import 'package:webdav_client/webdav_client.dart' as webdav;
 
+import 'ftp_client.dart';
 import 'nas_connection.dart';
+import 'smb_guard.dart';
 
 typedef NasProgress = void Function(int sent, int total);
 
@@ -439,13 +442,16 @@ Future<List<NasRemoteEntry>?> _listIfExists(
     return await client.listDirectory(path);
   } catch (error, stack) {
     final normalized = normalizeRemotePath(path);
+    if (normalized.isEmpty) rethrow;
     final name = normalized.split('/').last;
-    List<NasRemoteEntry> siblings;
+    final List<NasRemoteEntry>? siblings;
     try {
-      siblings = await client.listDirectory(_parentOf(normalized));
+      // A new library may not even have its parent folder yet.
+      siblings = await _listIfExists(client, _parentOf(normalized));
     } catch (_) {
       Error.throwWithStackTrace(error, stack);
     }
+    if (siblings == null) return null;
     if (siblings.any((entry) => entry.name.split('/').last == name)) {
       Error.throwWithStackTrace(error, stack);
     }
@@ -482,10 +488,102 @@ Future<bool> forceRemoveNasLock(
 /// period of local time is stale even if its timestamp looks recent.
 final _heartbeatFirstSeen = <String, DateTime>{};
 
-/// Locks this process could not release, usually because the connection was
-/// gone. Their writers have ended, so the next upload may clear them at once
-/// instead of waiting for them to expire.
-final _abandonedLocks = <String>{};
+/// Tells which NAS locks belong to writers of this device that have ended, so
+/// the next upload may clear them at once instead of waiting for them to
+/// expire.
+///
+/// A running writer keeps a local marker file locked. The operating system
+/// drops that file lock when the process ends for any reason, so a marker
+/// that can be locked again was left behind by a writer that no longer runs.
+@visibleForTesting
+class NasLockMarkers {
+  NasLockMarkers._();
+
+  /// Replaced by tests. The default is inside the application data folder,
+  /// which is not part of backups or data synchronization.
+  static Directory? Function() directory = () {
+    try {
+      return Directory('${App.dataPath}${Platform.pathSeparator}nas_locks');
+    } catch (_) {
+      return null; // The data folder is not set up.
+    }
+  };
+
+  /// Open file locks of this process, which the operating system would grant
+  /// to this process a second time.
+  static final _held = <String, RandomAccessFile?>{};
+
+  /// Writers of this process that ended without releasing their lock.
+  static final _abandoned = <String>{};
+
+  static final _validId = RegExp(r'^[A-Za-z0-9-]+$');
+
+  static File? _file(String id) {
+    final folder = directory();
+    if (folder == null || !_validId.hasMatch(id)) return null;
+    return File('${folder.path}${Platform.pathSeparator}$id');
+  }
+
+  /// Distinguishes a copy of the data folder used on another machine.
+  static String _owner(File file) =>
+      '${Platform.localHostname}\n${file.absolute.path}';
+
+  static Future<void> hold(String id) async {
+    _held[id] = null;
+    RandomAccessFile? handle;
+    try {
+      final file = _file(id);
+      if (file == null) return;
+      await file.parent.create(recursive: true);
+      await file.writeAsString(_owner(file), flush: true);
+      handle = await file.open(mode: FileMode.append);
+      await handle.lock(FileLock.exclusive);
+      _held[id] = handle;
+    } catch (_) {
+      // Without a marker the lock only expires as it always did.
+      await handle?.close().catchError((_) {});
+    }
+  }
+
+  /// The writer ended but its NAS lock may still exist.
+  static Future<void> abandon(String id) async {
+    _abandoned.add(id);
+    await _held.remove(id)?.close().catchError((_) {});
+  }
+
+  /// Removes the marker of a NAS lock that no longer exists. Does nothing
+  /// for a writer that was abandoned.
+  static Future<void> release(String id) async {
+    if (!_held.containsKey(id)) return;
+    await _held.remove(id)?.close().catchError((_) {});
+    await forget(id);
+  }
+
+  static Future<void> forget(String id) async {
+    _abandoned.remove(id);
+    try {
+      await _file(id)?.delete();
+    } catch (_) {}
+  }
+
+  static Future<bool> isLeftover(String id) async {
+    if (_held.containsKey(id)) return false;
+    if (_abandoned.contains(id)) return true;
+    RandomAccessFile? handle;
+    try {
+      final file = _file(id);
+      if (file == null || !await file.exists()) return false;
+      if (await file.readAsString() != _owner(file)) return false;
+      handle = await file.open(mode: FileMode.append);
+      await handle.lock(FileLock.exclusive);
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      await handle?.close().catchError((_) {});
+    }
+  }
+}
 
 bool _looksStale(NasLockInfo lock, Duration staleAfter) {
   if (lock.lockId == null) return false;
@@ -563,14 +661,14 @@ Future<T> withNasWriter<T>(
         ).catchError((_) => null);
         if (current == null) Error.throwWithStackTrace(error, stack);
       }
-    } else if (_abandonedLocks.contains(current.lockId)) {
-      final id = current.lockId;
+    } else if (current.lockId != null &&
+        await NasLockMarkers.isLeftover(current.lockId!)) {
       try {
         await locking.deleteFile(_lockInfoPath(metadataRoot));
         await locking.removeEmpty(lock);
         await locking.createExclusive(lock);
         acquired = true;
-        _abandonedLocks.remove(id);
+        await NasLockMarkers.forget(current.lockId!);
       } catch (_) {}
     } else {
       try {
@@ -599,6 +697,10 @@ Future<T> withNasWriter<T>(
       );
     }
   }
+  // Marked before the holder is written, so that a process ending at any
+  // later point can be recognized.
+  final lockId = me.lockId;
+  if (lockId != null) await NasLockMarkers.hold(lockId);
   // The holder file proves ownership to the heartbeat and lets the lock
   // expire, so a lock without one must not be kept.
   try {
@@ -611,6 +713,7 @@ Future<T> withNasWriter<T>(
     try {
       await locking.removeEmpty(lock);
     } catch (_) {}
+    if (lockId != null) await NasLockMarkers.release(lockId);
     throw StateError('Could not record the NAS write lock holder. $error');
   }
 
@@ -666,9 +769,8 @@ Future<T> withNasWriter<T>(
     );
   }
 
-  void abandon() {
-    final id = me.lockId;
-    if (id != null) _abandonedLocks.add(id);
+  Future<void> abandon() async {
+    if (lockId != null) await NasLockMarkers.abandon(lockId);
   }
 
   // Remove the holder file while the lock is still ours, so it can never
@@ -682,7 +784,7 @@ Future<T> withNasWriter<T>(
     } catch (_) {
       // Without a connection every further step only waits for a timeout.
       if (!reachable) {
-        abandon();
+        await abandon();
         return;
       }
       // A stale holder file is ignored once the lock directory is gone.
@@ -691,7 +793,7 @@ Future<T> withNasWriter<T>(
       await locking.removeEmpty(lock);
     } catch (error) {
       var expires = false;
-      abandon();
+      await abandon();
       try {
         await _writeHolder(client, metadataRoot, me.refreshed(DateTime.now()));
         expires = true;
@@ -720,42 +822,192 @@ Future<T> withNasWriter<T>(
     }
   }
 
-  T result;
   try {
-    result = await write(lease);
-  } catch (_) {
-    await stopHeartbeat();
-    var reachable = false;
+    T result;
     try {
-      reachable = await confirmOwnership();
-    } catch (_) {}
-    await dropBeatClient();
-    if (!lease.lost) {
+      result = await write(lease);
+    } catch (_) {
+      await stopHeartbeat();
+      var reachable = false;
       try {
-        await release(reachable: reachable);
-      } catch (_) {
-        // Report the write failure, not the follow-up release failure.
+        reachable = await confirmOwnership();
+      } catch (_) {}
+      await dropBeatClient();
+      if (!lease.lost) {
+        try {
+          await release(reachable: reachable);
+        } catch (_) {
+          // Report the write failure, not the follow-up release failure.
+        }
       }
+      rethrow;
     }
-    rethrow;
-  }
-  await stopHeartbeat();
-  try {
-    await confirmOwnership();
+    await stopHeartbeat();
+    try {
+      await confirmOwnership();
+    } finally {
+      await dropBeatClient();
+    }
+    await release();
+    return result;
   } finally {
-    await dropBeatClient();
+    // Released, or taken over by another device.
+    if (lockId != null) await NasLockMarkers.release(lockId);
   }
-  await release();
-  return result;
 }
 
-NasRemoteClient createNasRemoteClient(NasConnection connection) {
-  return switch (connection.protocol) {
-    NasProtocol.webdav => _WebDavNasClient(connection),
-    NasProtocol.ftp || NasProtocol.ftps => _FtpNasClient(connection),
-    NasProtocol.smb => _SmbNasClient(connection),
-  };
+/// SMB does not allow these characters in names. macOS and Linux store them
+/// as private-use characters (the "Services for Mac" mapping), so the files
+/// keep their real names when browsed from those systems. Every protocol
+/// stores them this way: one NAS is often used over SMB at home and over
+/// WebDAV elsewhere, and both must find the same files.
+const _reservedNames = {
+  '"': '\uf020',
+  '*': '\uf021',
+  '<': '\uf023',
+  '>': '\uf024',
+  '?': '\uf025',
+  '|': '\uf027',
+};
+final _reservedChars = RegExp(r'["*<>?|\x01-\x1f]');
+final _mappedChars = RegExp('[\uf001-\uf025\uf027]');
+
+/// The name stored on the server for [path].
+@visibleForTesting
+String portableRemotePath(String path) =>
+    normalizeRemotePath(path).replaceAllMapped(_reservedChars, (match) {
+      final char = match[0]!;
+      return _reservedNames[char] ??
+          String.fromCharCode(0xf000 + char.codeUnitAt(0));
+    });
+
+/// The real name of an entry listed by a server.
+@visibleForTesting
+String portableLocalName(String name) =>
+    name.replaceAllMapped(_mappedChars, (match) {
+      final code = match[0]!.codeUnitAt(0);
+      if (code <= 0xf01f) return String.fromCharCode(code - 0xf000);
+      for (final entry in _reservedNames.entries) {
+        if (entry.value == match[0]) return entry.key;
+      }
+      return match[0]!;
+    });
+
+/// Applies the stored names (see [portableRemotePath]) to a protocol client.
+/// Files that an earlier version stored under their real names are still found
+/// where the protocol can express those names.
+@visibleForTesting
+class PortableNamesNasClient
+    implements NasRemoteClient, NasExclusiveDirectories {
+  PortableNamesNasClient(this._inner);
+
+  final NasRemoteClient _inner;
+
+  NasExclusiveDirectories get _locks => _inner as NasExclusiveDirectories;
+
+  @override
+  NasRemoteClient spawn() => PortableNamesNasClient(_locks.spawn());
+
+  @override
+  Future<void> connect() => _inner.connect();
+
+  @override
+  Future<void> close() => _inner.close();
+
+  @override
+  Future<void> ensureDirectory(String path) =>
+      _inner.ensureDirectory(portableRemotePath(path));
+
+  /// Runs [read] on the stored name, then on the real one when they differ.
+  Future<T?> _either<T>(String path, Future<T?> Function(String) read) async {
+    final stored = portableRemotePath(path);
+    final found = await read(stored);
+    final real = normalizeRemotePath(path);
+    return found != null || stored == real ? found : await read(real);
+  }
+
+  @override
+  Future<int?> fileSize(String path) => _either(path, _inner.fileSize);
+
+  @override
+  Future<Uint8List?> readBytes(String path) => _either(path, _inner.readBytes);
+
+  @override
+  Future<List<NasRemoteEntry>> listDirectory(String path) async {
+    final stored = portableRemotePath(path);
+    final real = normalizeRemotePath(path);
+    final entries = <String, NasRemoteEntry>{};
+    (Object, StackTrace)? failure;
+    var listed = false;
+    for (final directory in {stored, real}) {
+      try {
+        for (final entry in await _inner.listDirectory(directory)) {
+          final name = portableLocalName(entry.name);
+          entries.putIfAbsent(
+            name,
+            () => NasRemoteEntry(
+              name: name,
+              isDirectory: entry.isDirectory,
+              size: entry.size,
+            ),
+          );
+        }
+        listed = true;
+      } catch (error, stack) {
+        failure ??= (error, stack);
+      }
+    }
+    if (!listed) Error.throwWithStackTrace(failure!.$1, failure.$2);
+    return entries.values.toList();
+  }
+
+  @override
+  Future<void> uploadFile(
+    File file,
+    String path, {
+    NasProgress? onProgress,
+    Future<void> Function()? beforeCommit,
+    bool preservePrevious = false,
+  }) => _inner.uploadFile(
+    file,
+    portableRemotePath(path),
+    onProgress: onProgress,
+    beforeCommit: beforeCommit,
+    preservePrevious: preservePrevious,
+  );
+
+  @override
+  Future<void> uploadBytes(
+    Uint8List data,
+    String path, {
+    NasProgress? onProgress,
+    Future<void> Function()? beforeCommit,
+  }) => _inner.uploadBytes(
+    data,
+    portableRemotePath(path),
+    onProgress: onProgress,
+    beforeCommit: beforeCommit,
+  );
+
+  @override
+  Future<void> createExclusive(String path) =>
+      _locks.createExclusive(portableRemotePath(path));
+
+  @override
+  Future<void> removeEmpty(String path) =>
+      _locks.removeEmpty(portableRemotePath(path));
+
+  @override
+  Future<void> deleteFile(String path) =>
+      _locks.deleteFile(portableRemotePath(path));
 }
+
+NasRemoteClient createNasRemoteClient(NasConnection connection) =>
+    PortableNamesNasClient(switch (connection.protocol) {
+      NasProtocol.webdav => _WebDavNasClient(connection),
+      NasProtocol.ftp || NasProtocol.ftps => _FtpNasClient(connection),
+      NasProtocol.smb => _SmbNasClient(connection),
+    });
 
 String _parentOf(String path) {
   final normalized = normalizeRemotePath(path);
@@ -765,8 +1017,73 @@ String _parentOf(String path) {
 
 const _backupMark = '.venera-backup-';
 
+/// Reads a shared metadata file. FTP and SMB cannot replace a file in one
+/// step (see [replaceRemoteFileKeepingBackup]), so an interruption between the
+/// two renames leaves only the previous version under its backup name. Reading
+/// that keeps the next writer from treating the library as new and dropping
+/// the comics of other devices.
+///
+/// null means the file does not exist. A file that exists but cannot be read
+/// is an error.
+Future<Uint8List?> readNasMetadata(NasRemoteClient client, String path) async {
+  final bytes = await client.readBytes(path);
+  if (bytes != null) return bytes;
+  final directory = _parentOf(path);
+  final name = normalizeRemotePath(path).split('/').last;
+  final entries = await _listIfExists(client, directory);
+  if (entries == null) return null;
+  final names = [
+    for (final entry in entries)
+      if (!entry.isDirectory) entry.name.split('/').last,
+  ];
+  if (names.contains(name)) {
+    throw StateError('The existing NAS file $path could not be read');
+  }
+  // The timestamps have the same length, so the newest one sorts last.
+  final backups =
+      names.where((entry) => entry.startsWith('$name$_backupMark')).toList()
+        ..sort();
+  if (backups.isEmpty) return null;
+  final backup = await client.readBytes(
+    joinRemotePath([directory, backups.last]),
+  );
+  if (backup == null) {
+    throw StateError('The NAS backup of $path could not be read');
+  }
+  return backup;
+}
+
 String _temporaryUploadPath(String path) =>
     '$path.venera-uploading-${DateTime.now().microsecondsSinceEpoch}';
+
+final _uploadLeftover = RegExp(r'\.venera-uploading-\d+$');
+
+/// Deletes the temporary files of uploads that were cut off. Only call this
+/// while holding the write lock, so that no other upload can be using them.
+/// [entries] is the listing of [directory].
+Future<void> removeNasUploadLeftovers(
+  NasRemoteClient client,
+  String directory,
+  Iterable<NasRemoteEntry> entries,
+) async {
+  if (client is! NasExclusiveDirectories) return;
+  for (final entry in entries) {
+    final name = entry.name.split('/').last;
+    // The lock holder has its own writer, the heartbeat.
+    if (entry.isDirectory ||
+        name.startsWith('write.lock') ||
+        !_uploadLeftover.hasMatch(name)) {
+      continue;
+    }
+    try {
+      await (client as NasExclusiveDirectories).deleteFile(
+        joinRemotePath([directory, name]),
+      );
+    } catch (_) {
+      // Tried again by the next upload.
+    }
+  }
+}
 
 /// Keeps the previous remote file available until the new upload has been
 /// promoted. Protocols that cannot rename over an existing target use this
@@ -848,6 +1165,14 @@ class _WebDavNasClient implements NasRemoteClient, NasExclusiveDirectories {
       ..setConnectTimeout(30000)
       ..setSendTimeout(_minSendTimeout.inMilliseconds)
       ..setReceiveTimeout(120000);
+    // Negotiate authentication with a request that has no body. A server that
+    // answers 401 without reading the PROPFIND body can reset the connection
+    // while it is still being sent, which fails with "Broken pipe".
+    try {
+      await _client.ping();
+    } catch (_) {
+      // Some servers reject OPTIONS; the listing below reports real errors.
+    }
     await _client.readDir('/');
   }
 
@@ -921,7 +1246,7 @@ class _WebDavNasClient implements NasRemoteClient, NasExclusiveDirectories {
   @override
   Future<Uint8List?> readBytes(String path) async {
     try {
-      return Uint8List.fromList(await _client.read(_path(path)));
+      return Uint8List.fromList(await webDavGet(_client, _path(path)));
     } catch (_) {
       return null;
     }
@@ -956,10 +1281,13 @@ class _WebDavNasClient implements NasRemoteClient, NasExclusiveDirectories {
     await ensureDirectory(_parentOf(path));
     final temporary = _temporaryUploadPath(path);
     try {
-      _sendTimeoutFor(await file.length());
-      await _client.writeFromFile(
-        file.path,
+      final length = await file.length();
+      _sendTimeoutFor(length);
+      await webDavPut(
+        _client,
         _path(temporary),
+        file.openRead,
+        length,
         onProgress: onProgress,
       );
       if (preservePrevious) {
@@ -995,7 +1323,13 @@ class _WebDavNasClient implements NasRemoteClient, NasExclusiveDirectories {
     final temporary = _temporaryUploadPath(path);
     try {
       _sendTimeoutFor(data.length);
-      await _client.write(_path(temporary), data, onProgress: onProgress);
+      await webDavPut(
+        _client,
+        _path(temporary),
+        () => Stream.value(data),
+        data.length,
+        onProgress: onProgress,
+      );
       if (beforeCommit != null) await beforeCommit();
       await _rename(_path(temporary), _path(path), true);
     } catch (_) {
@@ -1014,7 +1348,7 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
   NasRemoteClient spawn() => _FtpNasClient(connection);
 
   final NasConnection connection;
-  late FTPConnect _client;
+  late FtpClient _client;
 
   /// The control connection dropped or a reply timed out. A late reply would
   /// then answer the next command, so the connection must not be used again.
@@ -1028,7 +1362,7 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
   /// Runs one step on a usable connection. The step that notices a broken
   /// connection fails; later ones, such as cleaning up and releasing the
   /// write lock, get one new connection.
-  Future<T> _run<T>(Future<T> Function(FTPConnect client) step) async {
+  Future<T> _run<T>(Future<T> Function(FtpClient client) step) async {
     if (_gone != null) throw StateError('FTP connection lost. $_gone');
     if (_broken) {
       try {
@@ -1040,10 +1374,8 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
     }
     try {
       return await step(_client);
-    } on FTPConnectException catch (error) {
-      // The library reports refused commands with the server's reply. Its
-      // other errors mean that no usable reply arrived.
-      if (!_refusals.contains(error.message.trim())) _drop();
+    } on FtpReplyException {
+      // The server refused the command; the connection is still in step.
       rethrow;
     } catch (_) {
       _drop();
@@ -1051,53 +1383,10 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
     }
   }
 
-  /// The library has no timeout while data flows, so a NAS that freezes in the
-  /// middle of a transfer would keep it waiting forever.
-  static const _stallAfter = Duration(minutes: 2);
-
-  /// Runs a data transfer that fails once [alive] was not called for
-  /// [_stallAfter].
-  Future<T> _transfer<T>(
-    Future<T> Function(FTPConnect client, void Function() alive) step,
-  ) => _run((client) {
-    final done = Completer<T>();
-    Timer? timer;
-    void alive() {
-      timer?.cancel();
-      if (done.isCompleted) return;
-      timer = Timer(_stallAfter, () {
-        if (done.isCompleted) return;
-        done.completeError(
-          TimeoutException('The FTP transfer made no progress', _stallAfter),
-        );
-      });
-    }
-
-    alive();
-    step(client, alive)
-        .then(
-          (value) {
-            if (!done.isCompleted) done.complete(value);
-          },
-          onError: (Object error, StackTrace stack) {
-            if (!done.isCompleted) done.completeError(error, stack);
-          },
-        )
-        .whenComplete(() => timer?.cancel());
-    return done.future;
-  });
-
-  static const _refusals = {
-    'Connection refused.',
-    'Transfer Error.',
-    'Could not start Passive Mode',
-  };
-
   void _drop() {
     if (_broken) return;
     _broken = true;
-    // Not awaited: it says goodbye and waits for an answer until a timeout.
-    unawaited(_client.disconnect().then((_) {}, onError: (_) {}));
+    _client.destroy();
   }
 
   @override
@@ -1105,93 +1394,34 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
 
   Future<void> _open() async {
     if (_closed) throw StateError('FTP client is closed');
-    if (connection.protocol == NasProtocol.ftps &&
-        appdata.settings['ignoreBadCertificate'] != true) {
-      await _verifyFtpsCertificate(connection.host, connection.effectivePort);
-    }
-    _client = FTPConnect(
-      connection.host,
+    _client = FtpClient(
+      host: connection.host,
       port: connection.effectivePort,
-      user: connection.username,
-      pass: connection.password,
-      securityType: connection.protocol == NasProtocol.ftps
-          ? SecurityType.ftpes
-          : SecurityType.ftp,
-      timeout: 30,
+      username: connection.username,
+      password: connection.password,
+      secure: connection.protocol == NasProtocol.ftps,
+      allowBadCertificate: appdata.settings['ignoreBadCertificate'] == true,
     );
-    if (!await _client.connect()) throw Exception('FTP connection failed');
+    await _client.connect();
     _broken = false;
-  }
-
-  static Future<void> _verifyFtpsCertificate(String host, int port) async {
-    final socket = await Socket.connect(
-      host,
-      port,
-      timeout: const Duration(seconds: 15),
-    );
-    Socket? activeSocket = socket;
-    try {
-      final iterator = StreamIterator(
-        socket
-            .cast<List<int>>()
-            .transform(utf8.decoder)
-            .transform(const LineSplitter()),
-      );
-      Future<String> readReply(String expectedPrefix) async {
-        while (await iterator.moveNext().timeout(const Duration(seconds: 15))) {
-          final line = iterator.current;
-          if (line.length >= 4 && RegExp(r'^\d{3} ').hasMatch(line)) {
-            if (!line.startsWith(expectedPrefix)) {
-              throw TlsException('Unexpected FTPS handshake reply: $line');
-            }
-            return line;
-          }
-        }
-        throw const TlsException(
-          'FTPS server closed connection during TLS setup',
-        );
-      }
-
-      await readReply('220 ');
-      socket.write('AUTH TLS\r\n');
-      await socket.flush();
-      await readReply('234 ');
-      final secure = await SecureSocket.secure(
-        socket,
-        host: host,
-      ).timeout(const Duration(seconds: 15));
-      activeSocket = secure;
-    } finally {
-      activeSocket?.destroy();
-    }
   }
 
   @override
   Future<void> close() async {
     _closed = true;
-    if (!_broken) await _client.disconnect();
+    if (!_broken) await _client.close();
   }
 
   @override
-  Future<void> createExclusive(String path) async {
-    if (!await _run((c) => c.makeDirectory(_ftpPath(path)))) {
-      throw StateError('MKD rejected by NAS');
-    }
-  }
+  Future<void> createExclusive(String path) =>
+      _run((c) => c.makeDirectory(_ftpPath(path)));
 
   @override
-  Future<void> removeEmpty(String path) async {
-    if (!await _run((c) => c.deleteEmptyDirectory(_ftpPath(path)))) {
-      throw StateError('Could not release NAS write lock at $path');
-    }
-  }
+  Future<void> removeEmpty(String path) =>
+      _run((c) => c.removeDirectory(_ftpPath(path)));
 
   @override
-  Future<void> deleteFile(String path) async {
-    if (!await _run((c) => c.deleteFile(_ftpPath(path)))) {
-      throw StateError('Could not delete NAS file at $path');
-    }
-  }
+  Future<void> deleteFile(String path) => _run((c) => c.delete(_ftpPath(path)));
 
   final _directories = <String>{};
 
@@ -1202,9 +1432,15 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
       if (part.isEmpty) continue;
       current = '$current/$part';
       if (_directories.contains(current)) continue;
-      if (!await _run((c) => c.createFolderIfNotExist(current))) {
-        throw Exception('Could not create FTP directory: $current');
-      }
+      await _run((c) async {
+        if (await c.directoryExists(current)) return;
+        try {
+          await c.makeDirectory(current);
+        } on FtpReplyException {
+          // Another device may have created it in between.
+          if (!await c.directoryExists(current)) rethrow;
+        }
+      });
       _directories.add(current);
     }
   }
@@ -1221,10 +1457,7 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
   @override
   Future<Uint8List?> readBytes(String path) async {
     try {
-      return await _transfer(
-        (c, alive) =>
-            c.downloadToBytes(_ftpPath(path), onProgress: (_, _, _) => alive()),
-      );
+      return await _run((c) => c.download(_ftpPath(path)));
     } catch (_) {
       return null;
     }
@@ -1232,215 +1465,8 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
 
   @override
   Future<List<NasRemoteEntry>> listDirectory(String path) async {
-    final entries = await _transfer(
-      (c, _) => c.listDirectoryContent(_ftpPath(path)),
-    );
+    final entries = await _run((c) => c.list(_ftpPath(path)));
     return entries
-        .where((entry) => entry.name != '.' && entry.name != '..')
-        .map(
-          (entry) => NasRemoteEntry(
-            name: entry.name,
-            isDirectory: entry.type.name == 'dir',
-            size: entry.size,
-          ),
-        )
-        .toList();
-  }
-
-  @override
-  Future<void> uploadFile(
-    File file,
-    String path, {
-    NasProgress? onProgress,
-    Future<void> Function()? beforeCommit,
-    bool preservePrevious = false,
-  }) async {
-    await ensureDirectory(_parentOf(path));
-    final temporary = _ftpPath(_temporaryUploadPath(path));
-    final target = _ftpPath(path);
-    try {
-      final ok = await _transfer(
-        (c, alive) => c.uploadFile(
-          file,
-          sRemoteName: temporary,
-          onProgress: (_, sent, total) {
-            alive();
-            onProgress?.call(sent, total);
-          },
-        ),
-      );
-      if (!ok) throw Exception('FTP upload failed: $path');
-      await replaceRemoteFileKeepingBackup(
-        beforeCommit: beforeCommit,
-        temporary: temporary,
-        target: target,
-        preservePrevious: preservePrevious,
-        exists: (remote) async => await _size(remote) != null,
-        rename: _rename,
-        delete: (remote) => _run((c) => c.deleteFile(remote)),
-      );
-    } catch (_) {
-      try {
-        await _run((c) => c.deleteFile(temporary));
-      } catch (_) {}
-      rethrow;
-    }
-  }
-
-  @override
-  Future<void> uploadBytes(
-    Uint8List data,
-    String path, {
-    NasProgress? onProgress,
-    Future<void> Function()? beforeCommit,
-  }) async {
-    await ensureDirectory(_parentOf(path));
-    final temporary = _ftpPath(_temporaryUploadPath(path));
-    final target = _ftpPath(path);
-    try {
-      final ok = await _transfer(
-        (c, alive) => c.uploadData(
-          data,
-          temporary,
-          onProgress: (_, sent, total) {
-            alive();
-            onProgress?.call(sent, total);
-          },
-        ),
-      );
-      if (!ok) throw Exception('FTP upload failed: $path');
-      await replaceRemoteFileKeepingBackup(
-        beforeCommit: beforeCommit,
-        temporary: temporary,
-        target: target,
-        exists: (remote) async => await _size(remote) != null,
-        rename: _rename,
-        delete: (remote) => _run((c) => c.deleteFile(remote)),
-      );
-    } catch (_) {
-      try {
-        await _run((c) => c.deleteFile(temporary));
-      } catch (_) {}
-      rethrow;
-    }
-  }
-
-  Future<void> _rename(String from, String to) async {
-    if (!await _run((c) => c.rename(from, to))) {
-      throw StateError('FTP rename failed: $from -> $to');
-    }
-  }
-
-  /// Like the library's sizeFile, which also reports a lost connection as a
-  /// missing file. An existing target would then look absent.
-  Future<int?> _size(String path) => _run((c) async {
-    var reply = await c.sendCustomCommand('SIZE $path');
-    if (!reply.isSuccessCode()) {
-      // Some servers refuse SIZE in ASCII mode.
-      await c.setTransferType(TransferType.binary);
-      reply = await c.sendCustomCommand('SIZE $path');
-      await c.setTransferType(TransferType.auto);
-    }
-    if (!reply.isSuccessCode()) return null;
-    return int.tryParse(reply.message.replaceAll('213 ', '').trim());
-  });
-
-  String _ftpPath(String path) => '/${normalizeRemotePath(path)}';
-}
-
-class _SmbNasClient implements NasRemoteClient, NasExclusiveDirectories {
-  _SmbNasClient(this.connection);
-
-  @override
-  NasRemoteClient spawn() => _SmbNasClient(connection);
-
-  final NasConnection connection;
-  Smb2Pool? _pool;
-
-  Smb2Pool get pool =>
-      _pool ?? (throw StateError('SMB client is not connected'));
-
-  @override
-  Future<void> connect() async {
-    var targetHost = connection.host;
-    if (connection.port != null && connection.port != 445) {
-      if (targetHost.contains(':') && !targetHost.startsWith('[')) {
-        // Bare IPv6 address literal
-        targetHost = '[$targetHost]:${connection.port}';
-      } else if (!targetHost.contains(':')) {
-        targetHost = '$targetHost:${connection.port}';
-      }
-    }
-    _pool = await Smb2Pool.connect(
-      host: targetHost,
-      share: connection.share,
-      user: connection.username,
-      password: connection.password,
-      domain: connection.domain,
-      workers: 1,
-      timeoutSeconds: 30,
-      seal: connection.smbEncryption,
-      signing: true,
-      version: connection.smbEncryption ? Smb2Version.any3 : Smb2Version.any,
-    );
-    await pool.echo();
-  }
-
-  @override
-  Future<void> close() async {
-    await _pool?.disconnect();
-    _pool = null;
-  }
-
-  @override
-  Future<void> createExclusive(String path) =>
-      pool.mkdir(normalizeRemotePath(path));
-
-  @override
-  Future<void> removeEmpty(String path) =>
-      pool.rmdir(normalizeRemotePath(path));
-
-  @override
-  Future<void> deleteFile(String path) =>
-      pool.deleteFile(normalizeRemotePath(path));
-
-  final _directories = <String>{};
-
-  @override
-  Future<void> ensureDirectory(String path) async {
-    var current = '';
-    for (final part in normalizeRemotePath(path).split('/')) {
-      if (part.isEmpty) continue;
-      current = current.isEmpty ? part : '$current/$part';
-      if (_directories.contains(current)) continue;
-      if (!await pool.exists(current)) await pool.mkdir(current);
-      _directories.add(current);
-    }
-  }
-
-  @override
-  Future<int?> fileSize(String path) async {
-    try {
-      return await pool.fileSize(normalizeRemotePath(path));
-    } catch (_) {
-      return null;
-    }
-  }
-
-  @override
-  Future<Uint8List?> readBytes(String path) async {
-    try {
-      return await pool.readFile(normalizeRemotePath(path));
-    } catch (_) {
-      return null;
-    }
-  }
-
-  @override
-  Future<List<NasRemoteEntry>> listDirectory(String path) async {
-    final entries = await pool.listDirectory(normalizeRemotePath(path));
-    return entries
-        .where((entry) => entry.name != '.' && entry.name != '..')
         .map(
           (entry) => NasRemoteEntry(
             name: entry.name,
@@ -1459,31 +1485,263 @@ class _SmbNasClient implements NasRemoteClient, NasExclusiveDirectories {
     Future<void> Function()? beforeCommit,
     bool preservePrevious = false,
   }) async {
+    final length = await file.length();
+    await _upload(
+      file.openRead,
+      length,
+      path,
+      onProgress: onProgress,
+      beforeCommit: beforeCommit,
+      preservePrevious: preservePrevious,
+    );
+  }
+
+  @override
+  Future<void> uploadBytes(
+    Uint8List data,
+    String path, {
+    NasProgress? onProgress,
+    Future<void> Function()? beforeCommit,
+  }) => _upload(
+    () => Stream.value(data),
+    data.length,
+    path,
+    onProgress: onProgress,
+    beforeCommit: beforeCommit,
+  );
+
+  Future<void> _upload(
+    Stream<List<int>> Function() body,
+    int length,
+    String path, {
+    NasProgress? onProgress,
+    Future<void> Function()? beforeCommit,
+    bool preservePrevious = false,
+  }) async {
     await ensureDirectory(_parentOf(path));
-    final target = normalizeRemotePath(path);
-    final temporary = normalizeRemotePath(_temporaryUploadPath(path));
-    var sent = 0;
-    final total = await file.length();
-    final stream = file.openRead().map((chunk) {
-      sent += chunk.length;
-      onProgress?.call(sent, total);
-      return Uint8List.fromList(chunk);
-    });
+    final temporary = _ftpPath(_temporaryUploadPath(path));
     try {
-      await pool.streamWrite(temporary, stream);
+      await _run(
+        (c) => c.upload(temporary, body(), length, onProgress: onProgress),
+      );
       await replaceRemoteFileKeepingBackup(
         beforeCommit: beforeCommit,
         temporary: temporary,
-        target: target,
+        target: _ftpPath(path),
         preservePrevious: preservePrevious,
-        exists: pool.exists,
-        rename: pool.rename,
-        delete: pool.deleteFile,
+        exists: (remote) async => await _size(remote) != null,
+        rename: (from, to) => _run((c) => c.rename(from, to)),
+        delete: (remote) => _run((c) => c.delete(remote)),
       );
     } catch (_) {
       try {
-        if (await pool.exists(temporary)) await pool.deleteFile(temporary);
+        await _run((c) => c.delete(temporary));
       } catch (_) {}
+      rethrow;
+    }
+  }
+
+  /// A lost connection must not look like a missing file: an existing target
+  /// would then be treated as absent.
+  Future<int?> _size(String path) => _run((c) => c.size(path));
+
+  String _ftpPath(String path) => '/${normalizeRemotePath(path)}';
+}
+
+class _SmbNasClient implements NasRemoteClient, NasExclusiveDirectories {
+  _SmbNasClient(this.connection);
+
+  @override
+  NasRemoteClient spawn() => _SmbNasClient(connection);
+
+  final NasConnection connection;
+
+  NasCallGuard<Smb2Pool>? _guard;
+
+  /// Long enough for one whole file over a slow network.
+  static const _transferLimit = Duration(minutes: 2);
+  static const _minBytesPerSecond = 32 * 1024;
+
+  NasCallGuard<Smb2Pool> get _smb =>
+      _guard ?? (throw StateError('SMB client is not connected'));
+
+  Future<T> _run<T>(
+    Future<T> Function(Smb2Pool pool) step, {
+    Duration limit = const Duration(minutes: 1),
+  }) => _smb.run((pool, _) => step(pool), limit: limit);
+
+  @override
+  Future<void> connect() async {
+    var targetHost = connection.host;
+    if (connection.port != null && connection.port != 445) {
+      if (targetHost.contains(':') && !targetHost.startsWith('[')) {
+        // Bare IPv6 address literal
+        targetHost = '[$targetHost]:${connection.port}';
+      } else if (!targetHost.contains(':')) {
+        targetHost = '$targetHost:${connection.port}';
+      }
+    }
+    final guard = NasCallGuard<Smb2Pool>(
+      () async {
+        final pool = await Smb2Pool.connect(
+          host: targetHost,
+          share: connection.share,
+          user: connection.username,
+          password: connection.password,
+          domain: connection.domain,
+          workers: 1,
+          timeoutSeconds: 30,
+          seal: connection.smbEncryption,
+          signing: true,
+          version: connection.smbEncryption
+              ? Smb2Version.any3
+              : Smb2Version.any,
+        );
+        await pool.echo();
+        return pool;
+      },
+      (pool) => pool.disconnect(),
+      isConnectionError: (error) =>
+          error is Smb2Exception && error.isConnectionError,
+    );
+    await guard.open();
+    _guard = guard;
+  }
+
+  @override
+  Future<void> close() async {
+    await _guard?.close();
+    _guard = null;
+  }
+
+  @override
+  Future<void> createExclusive(String path) =>
+      _run((pool) => pool.mkdir(normalizeRemotePath(path)));
+
+  @override
+  Future<void> removeEmpty(String path) =>
+      _run((pool) => pool.rmdir(normalizeRemotePath(path)));
+
+  @override
+  Future<void> deleteFile(String path) =>
+      _run((pool) => pool.deleteFile(normalizeRemotePath(path)));
+
+  final _directories = <String>{};
+
+  Future<bool> _exists(String path) => _run((pool) => pool.exists(path));
+
+  @override
+  Future<void> ensureDirectory(String path) async {
+    var current = '';
+    for (final part in normalizeRemotePath(path).split('/')) {
+      if (part.isEmpty) continue;
+      current = current.isEmpty ? part : '$current/$part';
+      if (_directories.contains(current)) continue;
+      if (!await _exists(current)) {
+        try {
+          await _run((pool) => pool.mkdir(current));
+        } catch (_) {
+          // Another device may have created it in between.
+          if (!await _exists(current)) rethrow;
+        }
+      }
+      _directories.add(current);
+    }
+  }
+
+  @override
+  Future<int?> fileSize(String path) async {
+    try {
+      return await _run((pool) => pool.fileSize(normalizeRemotePath(path)));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<Uint8List?> readBytes(String path) async {
+    try {
+      return await _run(
+        (pool) => pool.readFile(normalizeRemotePath(path)),
+        limit: _transferLimit,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<List<NasRemoteEntry>> listDirectory(String path) async {
+    final entries = await _run(
+      (pool) => pool.listDirectory(normalizeRemotePath(path)),
+      limit: _transferLimit,
+    );
+    return entries
+        .where((entry) => entry.name != '.' && entry.name != '..')
+        .map(
+          (entry) => NasRemoteEntry(
+            name: entry.name,
+            isDirectory: entry.isDirectory,
+            size: entry.size,
+          ),
+        )
+        .toList();
+  }
+
+  Future<void> _commit(
+    String temporary,
+    String target,
+    Future<void> Function()? beforeCommit, {
+    bool preservePrevious = false,
+  }) => replaceRemoteFileKeepingBackup(
+    beforeCommit: beforeCommit,
+    temporary: temporary,
+    target: target,
+    preservePrevious: preservePrevious,
+    exists: _exists,
+    rename: (from, to) => _run((pool) => pool.rename(from, to)),
+    delete: (path) => _run((pool) => pool.deleteFile(path)),
+  );
+
+  Future<void> _discard(String temporary) async {
+    try {
+      if (await _exists(temporary)) {
+        await _run((pool) => pool.deleteFile(temporary));
+      }
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> uploadFile(
+    File file,
+    String path, {
+    NasProgress? onProgress,
+    Future<void> Function()? beforeCommit,
+    bool preservePrevious = false,
+  }) async {
+    await ensureDirectory(_parentOf(path));
+    final target = normalizeRemotePath(path);
+    final temporary = normalizeRemotePath(_temporaryUploadPath(path));
+    final total = await file.length();
+    try {
+      await _smb.run((pool, alive) {
+        var sent = 0;
+        final stream = file.openRead().map((chunk) {
+          alive();
+          sent += chunk.length;
+          onProgress?.call(sent, total);
+          return Uint8List.fromList(chunk);
+        });
+        return pool.streamWrite(temporary, stream);
+      }, limit: _transferLimit);
+      await _commit(
+        temporary,
+        target,
+        beforeCommit,
+        preservePrevious: preservePrevious,
+      );
+    } catch (_) {
+      await _discard(temporary);
       rethrow;
     }
   }
@@ -1499,20 +1757,16 @@ class _SmbNasClient implements NasRemoteClient, NasExclusiveDirectories {
     final target = normalizeRemotePath(path);
     final temporary = normalizeRemotePath(_temporaryUploadPath(path));
     try {
-      await pool.writeFile(temporary, data);
-      await replaceRemoteFileKeepingBackup(
-        beforeCommit: beforeCommit,
-        temporary: temporary,
-        target: target,
-        exists: pool.exists,
-        rename: pool.rename,
-        delete: pool.deleteFile,
+      await _run(
+        (pool) => pool.writeFile(temporary, data),
+        limit:
+            _transferLimit +
+            Duration(seconds: data.length ~/ _minBytesPerSecond),
       );
+      await _commit(temporary, target, beforeCommit);
       onProgress?.call(data.length, data.length);
     } catch (_) {
-      try {
-        if (await pool.exists(temporary)) await pool.deleteFile(temporary);
-      } catch (_) {}
+      await _discard(temporary);
       rethrow;
     }
   }

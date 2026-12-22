@@ -95,6 +95,11 @@ Future<Uint8List> _bytes(HttpClientResponse response) async {
 }
 
 void main() {
+  test('characters XML cannot contain are left out of titles', () {
+    expect(xmlSafeText('a\u0001b\u000bc\ufffed😀\n'), 'abcd😀\n');
+    expect(comicInfoXml(title: 'x\u0002y'), contains('<Title>xy</Title>'));
+  });
+
   Log.isMuted = true;
 
   test(
