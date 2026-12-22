@@ -388,6 +388,43 @@ void main() {
     );
   });
 
+  test('chapter folders with reserved characters use their NAS name', () async {
+    final comic = LocalComic(
+      id: '14',
+      title: 'reserved chapters',
+      subtitle: '',
+      tags: const [],
+      directory: 'reserved-chapters',
+      chapters: const ComicChapters({'Why?': 'Why?', 'b': 'b'}),
+      cover: 'Why?/1.jpg',
+      comicType: ComicType.local,
+      downloadedChapters: const ['Why?', 'b'],
+      createdAt: DateTime.utc(2026),
+    );
+    for (final chapter in ['Why?', 'b']) {
+      final file = File('${comic.baseDir}/$chapter/1.jpg');
+      await file.parent.create(recursive: true);
+      await file.writeAsString(chapter);
+    }
+    await LocalManager().add(comic);
+    addTearDown(() => LocalManager().remove(comic.id, comic.comicType));
+
+    await manager.uploadComicDirectory(_target.id, comic);
+    expect(
+      remote.files.keys,
+      containsAll([
+        'Venera/library/reserved-chapters/Why_/1.jpg',
+        'Venera/library/reserved-chapters/b/1.jpg',
+      ]),
+    );
+    final index = jsonDecode(utf8.decode(remote.files[_index]!));
+    final record = (index['comics'] as List).singleWhere(
+      (c) => c['title'] == comic.title,
+    );
+    expect(record['cover'], 'Why_/1.jpg');
+    expect(record['downloadedChapters'], ['Why?', 'b']);
+  }, skip: Platform.isWindows);
+
   test('an interrupted replacement does not empty the library', () async {
     final first = await localBook('cut-first', '21');
     final second = await localBook('cut-second', '22');

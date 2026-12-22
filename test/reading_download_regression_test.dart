@@ -47,6 +47,7 @@ class _Source implements ComicSource {
     requests[id] = (requests[id] ?? 0) + 1;
     if (id.startsWith('slow')) await Completer<void>().future;
     if (id.startsWith('full')) return const Res.error('No space left on device');
+    if (id.startsWith('limited')) return const Res.error('HTTP 429');
     if (id.startsWith('bad')) return const Res(<String>[]);
     return Res(pages[ep ?? ''] ?? const []);
   };
@@ -293,6 +294,38 @@ void main() {
       expect(local.downloadingTasks, hasLength(2));
       expect(source.requests['bad-a'], lessThanOrEqualTo(2));
       expect(source.requests['bad-b'], 1);
+    });
+
+    test('a rate limited source is left alone, others go on', () async {
+      final other = _Source('other_fixture')
+        ..pages = {
+          '': ['1'],
+        };
+      ComicSourceManager().add(other);
+      addTearDown(() => ComicSourceManager().remove(other.key));
+      final limited = [for (var i = 0; i < 4; i++) task('limited-$i')];
+      for (final entry in limited.take(2)) {
+        await local.addTask(entry);
+      }
+      await local.addTask(
+        ImagesDownloadTask(
+          source: other,
+          comicId: 'elsewhere',
+          comic: _details('elsewhere'),
+        ),
+      );
+      for (final entry in limited.skip(2)) {
+        await local.addTask(entry);
+      }
+      final otherType = ComicType(other.key.hashCode);
+      await waitFor(() => local.find('elsewhere', otherType) != null);
+      await waitFor(
+        () => limited.any((t) => t.isError) && limited.every((t) => t.isPaused || t.isError),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(local.downloadingTasks, unorderedEquals(limited));
+      // At most the first one and one more try after the other book.
+      expect(source.requests.keys.length, lessThanOrEqualTo(2));
     });
 
     test('a full disk keeps the queue stopped', () async {

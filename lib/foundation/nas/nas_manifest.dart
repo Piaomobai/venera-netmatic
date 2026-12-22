@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:venera_netmatic/utils/comic_files.dart';
+
 import 'nas_connection.dart';
 import 'nas_remote_client.dart';
 
@@ -11,17 +13,7 @@ bool isNasPage(String path) {
   return !name.startsWith('.') &&
       !name.startsWith('cover.') &&
       name.contains('.') &&
-      const {
-        'jpg',
-        'jpeg',
-        'jpe',
-        'png',
-        'webp',
-        'gif',
-        'bmp',
-        'avif',
-        'heic',
-      }.contains(name.split('.').last);
+      comicImageExtensions.contains(name.split('.').last);
 }
 
 String _manifestPath(NasConnection connection) =>

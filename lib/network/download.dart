@@ -25,6 +25,7 @@ import 'package:venera_netmatic/utils/comic_files.dart';
 import 'package:venera_netmatic/utils/ext.dart';
 import 'package:venera_netmatic/utils/file_type.dart';
 import 'package:venera_netmatic/utils/io.dart';
+import 'package:venera_netmatic/utils/request_throttle.dart';
 import 'package:path/path.dart' as path_util;
 
 import 'file_downloader.dart';
@@ -114,6 +115,24 @@ bool isStorageFailure(String message) {
     '磁碟空間不足',
     'permission denied',
     'read-only file system',
+  ].any(text.contains);
+}
+
+const _nasUploadFailed = 'NAS upload failed: ';
+
+/// Whether [message] says the comic source rate limits this device or wants
+/// the user to log in or pass a check, so its other comics would fail too.
+bool isSourceRefusal(String message) {
+  if (message.startsWith(_nasUploadFailed)) return false;
+  if (SourceRequestThrottle.isRateLimited(message)) return true;
+  final text = message.toLowerCase();
+  return const [
+    'cloudflare',
+    'login',
+    'not logged in',
+    '登录',
+    '登入',
+    'unauthorized',
   ].any(text.contains);
 }
 
@@ -749,7 +768,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
       return true;
     } catch (e, s) {
       Log.error('NAS', 'Failed to upload downloaded comic: $e', s);
-      _setError('NAS upload failed: ${nasErrorText(e)}');
+      _setError('$_nasUploadFailed${nasErrorText(e)}');
       return false;
     }
   }
@@ -1344,7 +1363,7 @@ class ArchiveDownloadTask extends DownloadTask {
       return true;
     } catch (e, s) {
       Log.error('NAS', 'Failed to upload downloaded archive: $e', s);
-      _setError('NAS upload failed: ${nasErrorText(e)}');
+      _setError('$_nasUploadFailed${nasErrorText(e)}');
       return false;
     }
   }

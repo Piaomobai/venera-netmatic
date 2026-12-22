@@ -821,11 +821,15 @@ class LocalManager with ChangeNotifier {
 
   Future<void> completeTask(DownloadTask task) async {
     await add(task.toLocalComic());
+    _refusedUntil.remove(task.comicType);
     downloadingTasks.remove(task);
     notifyListeners();
     await saveCurrentDownloadingTasks();
     if (task is ImagesDownloadTask) await task.deleteCheckpoint();
-    if (autoStartDownloads) downloadingTasks.firstOrNull?.resume();
+    if (!autoStartDownloads) return;
+    // With only refusing sources left, the first task gets another try.
+    final next = downloadingTasks.indexWhere((t) => !_isRefusing(t.comicType));
+    _resumeAt(next < 0 ? 0 : next);
   }
 
   void removeTask(DownloadTask task, {bool startNext = false}) {
@@ -847,24 +851,43 @@ class LocalManager with ChangeNotifier {
   void onTaskFailed(DownloadTask task) {
     // The headless worker advances its own queue.
     if (!autoStartDownloads || isStorageFailure(task.message)) return;
+    if (isSourceRefusal(task.message)) {
+      _refusedUntil[task.comicType] = DateTime.now().add(refusalPause);
+    }
     scheduleMicrotask(() {
-      if (isQueueHead(task) && task.isError) _startNextRunnable();
+      if (isQueueHead(task) && task.isError) _startNextRunnable(avoidRefusing: true);
     });
   }
 
-  /// Resumes the first task that has not failed; failed ones in front of it
-  /// move to the back of the queue.
-  void _startNextRunnable() {
-    final next = downloadingTasks.indexWhere((task) => !task.isError);
-    if (next < 0) return;
+  /// Sources that rate limited a download or asked for a login. Passing on to
+  /// their other comics would only send more requests that are refused.
+  final _refusedUntil = <ComicType, DateTime>{};
+
+  static const refusalPause = Duration(minutes: 5);
+
+  bool _isRefusing(ComicType type) =>
+      _refusedUntil[type]?.isAfter(DateTime.now()) ?? false;
+
+  /// Resumes the first task that has not failed; the ones in front of it move
+  /// to the back of the queue. [avoidRefusing] also passes over sources that
+  /// are refusing requests.
+  void _startNextRunnable({bool avoidRefusing = false}) {
+    final next = downloadingTasks.indexWhere(
+      (task) =>
+          !task.isError && !(avoidRefusing && _isRefusing(task.comicType)),
+    );
+    if (next >= 0) _resumeAt(next);
+  }
+
+  void _resumeAt(int next) {
     if (next > 0) {
-      final failed = downloadingTasks.sublist(0, next);
+      final passedOver = downloadingTasks.sublist(0, next);
       downloadingTasks.removeRange(0, next);
-      downloadingTasks.addAll(failed);
+      downloadingTasks.addAll(passedOver);
       notifyListeners();
       saveCurrentDownloadingTasks().ignore();
     }
-    downloadingTasks.first.resume();
+    downloadingTasks.firstOrNull?.resume();
   }
 
   void moveToFirst(DownloadTask task) {

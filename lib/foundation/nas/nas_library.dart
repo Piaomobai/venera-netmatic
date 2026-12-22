@@ -8,6 +8,7 @@ import 'package:venera_netmatic/foundation/comic_type.dart';
 import 'package:venera_netmatic/foundation/history.dart';
 import 'package:venera_netmatic/foundation/local.dart';
 import 'package:venera_netmatic/foundation/log.dart';
+import 'package:venera_netmatic/utils/comic_files.dart';
 import 'package:venera_netmatic/utils/io.dart';
 
 import 'nas_connection.dart';
@@ -521,7 +522,7 @@ class NasLibraryService {
             )
             .map((entry) => entry.name)
             .toList()
-          ..sort(_compareImageNames);
+          ..sort(compareComicPages);
     return names
         .map((name) => joinRemotePath([relativeDirectory, name]))
         .toList();
@@ -583,14 +584,6 @@ class NasLibraryService {
       sourceKey: comic.resolvedSourceKey,
     );
     return directory.path;
-  }
-
-  int _compareImageNames(String a, String b) {
-    int? number(String value) => int.tryParse(value.split('.').first);
-    final aNumber = number(a);
-    final bNumber = number(b);
-    if (aNumber != null && bNumber != null) return aNumber.compareTo(bNumber);
-    return a.compareTo(b);
   }
 
   Future<T> _withClient<T>(

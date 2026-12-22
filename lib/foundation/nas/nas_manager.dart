@@ -719,14 +719,32 @@ class NasManager with ChangeNotifier {
                 directory = byIdentity[identity] ?? directory;
               }
             }
+            // An imported folder may keep a chapter name such as `Why?`. The
+            // NAS library looks every chapter up under its safe name.
+            final chapterDirs = {
+              for (final id in item.chapters?.ids ?? const <String>[])
+                LocalManager.chapterDirectory(item.baseDir, id).name:
+                    LocalManager.getChapterDirectoryName(id),
+            };
+            String remoteRelative(String relative) {
+              final parts = relative.replaceAll('\\', '/').split('/');
+              if (parts.length > 1) {
+                parts[0] = chapterDirs[parts[0]] ?? parts[0];
+              }
+              return normalizeRemotePath(parts.join('/'));
+            }
+
+            final cover = item.cover.isEmpty ? '' : remoteRelative(item.cover);
             final paths = <String>{};
             final pageDirs = <String>{};
             final targets = <File, String>{};
             for (final file in comicFiles) {
-              final relative = normalizeRemotePath(
+              final relative = remoteRelative(
                 FilePath.relativeTo(item.baseDir, file.path),
               );
-              paths.add(relative);
+              if (!paths.add(relative)) {
+                throw StateError('Two files are stored as "$relative"');
+              }
               targets[file] = joinRemotePath([directory, relative]);
               if (isNasPage(relative)) {
                 if (sizes[file]! <= 0) {
@@ -749,8 +767,7 @@ class NasManager with ChangeNotifier {
                           )
                           .toList() ??
                       <String>[];
-            if ((item.cover.isNotEmpty &&
-                    !paths.contains(normalizeRemotePath(item.cover))) ||
+            if ((cover.isNotEmpty && !paths.contains(cover)) ||
                 (item.chapters == null
                     ? !pageDirs.contains('')
                     : chapters.isEmpty ||
@@ -778,7 +795,7 @@ class NasManager with ChangeNotifier {
                 tags: item.tags,
                 directory: directory,
                 chapters: item.chapters,
-                cover: item.cover,
+                cover: cover,
                 comicType: item.comicType,
                 originalSourceKey: item.originalSourceKey,
                 downloadedChapters: chapters,

@@ -11,6 +11,7 @@ const comicImageExtensions = {
   'gif',
   'bmp',
   'avif',
+  'heic',
 };
 
 /// Files some systems and archivers add on their own, such as `.DS_Store`,
