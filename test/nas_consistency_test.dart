@@ -134,6 +134,55 @@ class _RejectingNas extends _MemoryNas {
       throw StateError('MKCOL 403');
 }
 
+/// Can lose its connection, also between the two renames of a holder update.
+class _RenamingNas extends _MemoryNas {
+  bool offline = false;
+  bool cutOffNextHolder = false;
+
+  void _online() {
+    if (offline) throw const SocketException('offline');
+  }
+
+  @override
+  Future<List<NasRemoteEntry>> listDirectory(String path) async {
+    _online();
+    return super.listDirectory(path);
+  }
+
+  @override
+  Future<void> deleteFile(String path) async {
+    _online();
+    return super.deleteFile(path);
+  }
+
+  @override
+  Future<void> removeEmpty(String path) async {
+    _online();
+    return super.removeEmpty(path);
+  }
+
+  @override
+  Future<void> uploadBytes(
+    Uint8List data,
+    String path, {
+    NasProgress? onProgress,
+    Future<void> Function()? beforeCommit,
+  }) async {
+    _online();
+    if (cutOffNextHolder && path.endsWith('write.lock.json')) {
+      cutOffNextHolder = false;
+      files['$path.venera-backup-1'] = files.remove(path)!;
+      throw const SocketException('cut off');
+    }
+    return super.uploadBytes(
+      data,
+      path,
+      onProgress: onProgress,
+      beforeCommit: beforeCommit,
+    );
+  }
+}
+
 LocalComic book(String dir, {String id = '1', String? chapter}) => LocalComic(
   id: id,
   title: dir,
@@ -833,6 +882,143 @@ void main() {
       ),
       throwsA(isA<NasLockLostError>()),
     );
+  });
+
+  /// The holder file as an FTP or SMB heartbeat leaves it between its two
+  /// renames.
+  const holderFile = 'meta/write.lock.json';
+  const movedHolder = '$holderFile.venera-backup-1';
+
+  test(
+    'a holder moved aside by the own heartbeat is not a lost lock',
+    () async {
+      await withNasWriter(
+        remote,
+        'meta',
+        heartbeat: const Duration(minutes: 1) ~/ 100,
+        (lease) async {
+          final mine = remote.files.remove(holderFile)!;
+          Timer(const Duration(milliseconds: 30), () {
+            remote.files[holderFile] = mine;
+          });
+          await lease.verify();
+          expect(lease.lost, isFalse);
+        },
+      );
+      expect(remote.locked, isEmpty);
+      expect(remote.files, isEmpty);
+    },
+  );
+
+  test('a holder that stays missing still counts as lost', () async {
+    await expectLater(
+      withNasWriter(
+        remote,
+        'meta',
+        heartbeat: const Duration(milliseconds: 600),
+        (lease) async {
+          remote.files.remove(holderFile);
+          await lease.verify();
+        },
+      ),
+      throwsA(isA<NasLockLostError>()),
+    );
+    expect(remote.locked, contains('meta/write.lock'));
+  });
+
+  test('another lock id is reported at once, without waiting', () async {
+    final watch = Stopwatch()..start();
+    await expectLater(
+      withNasWriter(remote, 'meta', (lease) async {
+        remote.put(
+          holderFile,
+          NasLockInfo(lockId: 'other', heartbeatAt: DateTime.now()).toJson(),
+        );
+        await lease.verify();
+      }),
+      throwsA(isA<NasLockLostError>()),
+    );
+    expect(watch.elapsed, lessThan(const Duration(seconds: 1)));
+  });
+
+  test('a heartbeat cut off between its renames restores the holder', () async {
+    final flaky = _RenamingNas();
+    await withNasWriter(
+      flaky,
+      'meta',
+      heartbeat: const Duration(milliseconds: 60),
+      (lease) async {
+        flaky.cutOffNextHolder = true;
+        while (!flaky.files.containsKey(movedHolder)) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        expect(flaky.files.containsKey(holderFile), isFalse);
+        await lease.verify();
+        expect(flaky.files.containsKey(holderFile), isTrue);
+        expect(flaky.files.containsKey(movedHolder), isFalse);
+      },
+    );
+    expect(flaky.locked, isEmpty);
+    expect(flaky.files, isEmpty);
+  });
+
+  test('a cut-off heartbeat does not hide a deleted holder', () async {
+    final flaky = _RenamingNas();
+    await expectLater(
+      withNasWriter(
+        flaky,
+        'meta',
+        heartbeat: const Duration(milliseconds: 60),
+        (lease) async {
+          flaky.cutOffNextHolder = true;
+          while (!flaky.files.containsKey(movedHolder)) {
+            await Future<void>.delayed(const Duration(milliseconds: 5));
+          }
+          // Without our own backup nothing proves that we still own it.
+          flaky.files.remove(movedHolder);
+          await lease.verify();
+        },
+      ),
+      throwsA(isA<NasLockLostError>()),
+    );
+  });
+
+  test('an upload can be retried at once after the connection drops', () async {
+    final flaky = _RenamingNas();
+    await expectLater(
+      withNasWriter(flaky, 'meta', (_) async {
+        flaky.offline = true;
+        throw const SocketException('gone');
+      }),
+      throwsA(isA<SocketException>()),
+    );
+    flaky.offline = false;
+    expect((await readNasLock(flaky, 'meta'))?.lockId, isNotNull);
+    var ran = false;
+    await withNasWriter(flaky, 'meta', (_) async => ran = true);
+    expect(ran, isTrue);
+    expect(flaky.locked, isEmpty);
+    // Someone else's lock is still respected.
+    flaky.locked.add('meta/write.lock');
+    flaky.put(
+      holderFile,
+      NasLockInfo(lockId: 'other', heartbeatAt: DateTime.now()).toJson(),
+    );
+    await expectLater(
+      withNasWriter(flaky, 'meta', (_) async {}),
+      throwsA(isA<NasLockBusyError>()),
+    );
+  });
+
+  test('a lock read during a heartbeat keeps its holder', () async {
+    remote.locked.add('meta/write.lock');
+    Timer(const Duration(milliseconds: 100), () {
+      remote.put(
+        holderFile,
+        NasLockInfo(lockId: 'busy', heartbeatAt: DateTime.now()).toJson(),
+      );
+    });
+    expect((await readNasLock(remote, 'meta'))?.lockId, 'busy');
   });
 
   test('WebDAV paths encode reserved characters per segment', () {
