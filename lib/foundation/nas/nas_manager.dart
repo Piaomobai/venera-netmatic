@@ -654,6 +654,15 @@ class NasManager with ChangeNotifier {
       try {
         result = await withNasWriter(client, metadataRoot, (lease) async {
           checkCancelled?.call();
+          try {
+            await removeNasUploadLeftovers(
+              client,
+              metadataRoot,
+              await client.listDirectory(metadataRoot),
+            );
+          } catch (_) {
+            // Cleaning up must not stop the upload.
+          }
           final previous = await _readRemoteLibraryIndex(client, metadataRoot);
           final legacy = <String, Map>{};
           final remoteDirs = <String, String>{};
@@ -841,14 +850,17 @@ class NasManager with ChangeNotifier {
             }
           }
           if (grouped.isEmpty && skippedComics.isNotEmpty) {
-            throw NasPartialSyncError({
-              for (final entry in skippedComics.entries)
-                entry.key.title: entry.value,
-            }, const NasSyncResult(
-              uploadedFiles: 0,
-              skippedFiles: 0,
-              totalBytes: 0,
-            ));
+            throw NasPartialSyncError(
+              {
+                for (final entry in skippedComics.entries)
+                  entry.key.title: entry.value,
+              },
+              const NasSyncResult(
+                uploadedFiles: 0,
+                skippedFiles: 0,
+                totalBytes: 0,
+              ),
+            );
           }
           final browser = _NasFileSizes(client);
           var dirty = false;
@@ -900,7 +912,12 @@ class NasManager with ChangeNotifier {
                 await client.uploadFile(
                   file,
                   remote,
-                  preservePrevious: previousSize != null,
+                  // A file of the same size that the manifest does not list
+                  // is what an interrupted upload left: keeping a copy of it
+                  // each time would fill the NAS.
+                  preservePrevious:
+                      previousSize != null &&
+                      (manifest[key] != null || previousSize != size),
                   onProgress: (sent, total) {
                     onProgress?.call(sent, total);
                     progress(key, sent, total);
@@ -1165,6 +1182,8 @@ class _NasFileSizes {
       try {
         await client.ensureDirectory(dir);
         final items = await client.listDirectory(dir);
+        // This class is only used while holding the write lock.
+        await removeNasUploadLeftovers(client, dir, items);
         _directories[dir] = {
           for (final item in items) item.name.split('/').last: item.size,
         };

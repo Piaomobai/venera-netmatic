@@ -15,6 +15,7 @@ import 'package:venera_netmatic/foundation/nas/nas_library.dart';
 import 'package:venera_netmatic/foundation/nas/nas_manager.dart';
 import 'package:venera_netmatic/foundation/nas/nas_manifest.dart';
 import 'package:venera_netmatic/foundation/nas/nas_remote_client.dart';
+import 'package:venera_netmatic/foundation/nas/smb_guard.dart';
 import 'package:venera_netmatic/utils/webdav_paths.dart';
 
 const _target = NasConnection(
@@ -38,6 +39,7 @@ class _MemoryNas implements NasRemoteClient, NasExclusiveDirectories {
   void Function(String)? afterStaging;
   bool unreadableManifest = false;
   void Function(String path)? onUploadFile;
+  void Function(bool preservePrevious)? onPreserve;
   @override
   Future<void> connect() async {}
   @override
@@ -119,6 +121,7 @@ class _MemoryNas implements NasRemoteClient, NasExclusiveDirectories {
     if (beforeCommit != null) await beforeCommit();
     files[path] = data;
     onUploadFile?.call(path);
+    if (path.contains('/library/')) onPreserve?.call(preservePrevious);
   }
 
   void put(String path, Object content) {
@@ -1077,6 +1080,153 @@ void main() {
       throwsA(isA<NasLockBusyError>()),
     );
   });
+
+  test(
+    'a lock left by a closed app of this device is cleared at once',
+    () async {
+      final folder = NasLockMarkers.directory()!..createSync(recursive: true);
+      final marker = File('${folder.path}${Platform.pathSeparator}dead-writer');
+      void lockedBy(String id) {
+        remote.locked.add('meta/write.lock');
+        remote.put(
+          holderFile,
+          NasLockInfo(lockId: id, heartbeatAt: DateTime.now()).toJson(),
+        );
+      }
+
+      // A marker copied from another machine proves nothing.
+      lockedBy('dead-writer');
+      marker.writeAsStringSync('other-machine\n${marker.absolute.path}');
+      await expectLater(
+        withNasWriter(remote, 'meta', (_) async {}),
+        throwsA(isA<NasLockBusyError>()),
+      );
+      // Left behind by a process that no longer holds its file lock.
+      marker.writeAsStringSync(
+        '${Platform.localHostname}\n${marker.absolute.path}',
+      );
+      var ran = false;
+      await withNasWriter(remote, 'meta', (_) async {
+        ran = true;
+        // The running writer is not mistaken for a leftover.
+        final mine = (await readNasLock(remote, 'meta'))!.lockId!;
+        expect(await NasLockMarkers.isLeftover(mine), isFalse);
+        await expectLater(
+          withNasWriter(remote, 'meta', (_) async {}),
+          throwsA(isA<NasLockBusyError>()),
+        );
+      });
+      expect(ran, isTrue);
+      expect(remote.locked, isEmpty);
+      expect(marker.existsSync(), isFalse);
+    },
+  );
+
+  test('retrying a cut off upload does not keep identical copies', () async {
+    final comic = Directory('${LocalManager().path}/Retry')
+      ..createSync(recursive: true);
+    File('${comic.path}/1.jpg').writeAsBytesSync([1, 2, 3]);
+    final preserved = <bool>[];
+    remote.onPreserve = preserved.add;
+    // Left by an upload that was cut off before the manifest was written.
+    remote.put('Venera/library/Retry/1.jpg', 'abc');
+    await manager.uploadComicDirectory(_target.id, book('Retry'));
+    expect(preserved, [false]);
+    // A verified version that changes is kept as before.
+    File('${comic.path}/1.jpg').writeAsBytesSync([4, 5, 6]);
+    await manager.uploadComicDirectory(_target.id, book('Retry'));
+    expect(preserved, [false, true]);
+    comic.deleteSync(recursive: true);
+  });
+
+  test('the next upload removes files of a cut off upload', () async {
+    final comic = Directory('${LocalManager().path}/Leftover')
+      ..createSync(recursive: true);
+    File('${comic.path}/1.jpg').writeAsBytesSync([1, 2, 3]);
+    const meta = 'Venera/_venera';
+    const stale = [
+      '$meta/library-index.json.venera-uploading-1',
+      'Venera/library/Leftover/1.jpg.venera-uploading-22',
+    ];
+    const kept = [
+      '$meta/write.lock.json.venera-uploading-3',
+      '$meta/app-data.venera.venera-backup-4',
+      'Venera/library/Leftover/notes.venera-uploading-old.jpg',
+    ];
+    for (final path in [...stale, ...kept]) {
+      remote.put(path, 'x');
+    }
+    await manager.uploadComicDirectory(_target.id, book('Leftover'));
+    for (final path in stale) {
+      expect(remote.files, isNot(contains(path)));
+    }
+    for (final path in kept) {
+      expect(remote.files, contains(path));
+    }
+    comic.deleteSync(recursive: true);
+  });
+
+  test('reserved characters are stored as private use characters', () {
+    const name = 'a?b*c"d<e>f|g\x01 中文.';
+    final stored = portableRemotePath('root/$name/1.jpg');
+    expect(stored, isNot(matches(RegExp(r'["*<>?|\x01]'))));
+    expect(
+      stored.split('/')[1],
+      'a\uf025b\uf021c\uf020d\uf023e\uf024f\uf027g\uf001 中文.',
+    );
+    expect(portableLocalName(stored.split('/')[1]), name);
+  });
+
+  test('every protocol uses the same stored names', () async {
+    final client = PortableNamesNasClient(remote);
+    await client.uploadBytes(Uint8List.fromList([1]), 'root/a?/1.jpg');
+    expect(remote.files.keys, contains('root/a\uf025/1.jpg'));
+    // A file that an earlier version stored under its real name.
+    remote.put('root/a?/old.jpg', 'x');
+    expect((await client.listDirectory('root/a?')).map((e) => e.name), [
+      '1.jpg',
+      'old.jpg',
+    ]);
+    expect(await client.readBytes('root/a?/1.jpg'), [1]);
+    expect(await client.readBytes('root/a?/old.jpg'), utf8.encode('x'));
+    expect(await client.fileSize('root/a?/old.jpg'), 1);
+  });
+
+  test(
+    'a call that never returns fails and the connection is replaced',
+    () async {
+      var opened = 0;
+      var dropped = 0;
+      var reachable = true;
+      final guard = NasCallGuard<int>(
+        () async => reachable ? ++opened : await Completer<int>().future,
+        (_) async => dropped++,
+        isConnectionError: (error) => error is SocketException,
+        connectLimit: const Duration(milliseconds: 50),
+      );
+      await guard.open();
+      const limit = Duration(milliseconds: 50);
+      Future<void> stuck() =>
+          guard.run((_, _) => Completer<void>().future, limit: limit);
+      await expectLater(stuck(), throwsA(isA<TimeoutException>()));
+      expect(dropped, 1);
+      // The next call gets one new connection.
+      expect(await guard.run((client, _) async => client), 2);
+      // Progress keeps a slow transfer alive beyond the limit.
+      await guard.run((_, alive) async {
+        for (var i = 0; i < 5; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          alive();
+        }
+      }, limit: limit);
+      // Once reconnecting fails, later calls fail at once.
+      await expectLater(stuck(), throwsA(isA<TimeoutException>()));
+      reachable = false;
+      await expectLater(stuck(), throwsA(isA<TimeoutException>()));
+      await expectLater(stuck(), throwsStateError);
+      expect(opened, 2);
+    },
+  );
 
   test('a lock read during a heartbeat keeps its holder', () async {
     remote.locked.add('meta/write.lock');

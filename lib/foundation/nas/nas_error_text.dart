@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -39,6 +40,7 @@ String? _nasErrorReason(Object error) {
     return 'The secure connection to the NAS failed. Check its certificate.'.tl;
   }
   if (error is SocketException ||
+      error is TimeoutException ||
       error is DioException && error.type != DioExceptionType.badResponse ||
       has('Smb2ErrorType.connection') ||
       has('Can not resolve')) {
