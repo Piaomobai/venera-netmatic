@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/pages/categories_page.dart';
 import 'package:venera_netmatic/pages/nas_library_page.dart';
-import 'package:venera_netmatic/pages/scheduler/scheduler_page.dart';
 import 'package:venera_netmatic/pages/search_page.dart';
 import 'package:venera_netmatic/pages/settings/settings_page.dart';
 import 'package:venera_netmatic/pages/storage_manager_page.dart';
@@ -110,13 +109,6 @@ class _MainPageState extends State<MainPage> {
           label: "NAS Library".tl,
           onTap: () {
             to(() => const NasLibraryPage(), preventDuplicate: true);
-          },
-        ),
-        PaneActionEntry(
-          icon: Icons.schedule_outlined,
-          label: "Scheduled Tasks".tl,
-          onTap: () {
-            to(() => const SchedulerPage(), preventDuplicate: true);
           },
         ),
         PaneActionEntry(

@@ -1,9 +1,10 @@
-import 'dart:collection';
-import 'dart:typed_data';
-
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:venera_netmatic/components/components.dart';
 import 'package:venera_netmatic/foundation/app.dart';
+import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/history.dart';
+import 'package:venera_netmatic/foundation/image_provider/nas_cover_image.dart';
 import 'package:venera_netmatic/foundation/local.dart';
 import 'package:venera_netmatic/foundation/nas/nas_connection.dart';
 import 'package:venera_netmatic/foundation/nas/nas_library.dart';
@@ -12,6 +13,7 @@ import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/pages/reader/reader.dart';
 import 'package:venera_netmatic/pages/nas_sync_progress.dart';
 import 'package:venera_netmatic/pages/settings/settings_page.dart';
+import 'package:venera_netmatic/utils/tags_translation.dart';
 import 'package:venera_netmatic/utils/translations.dart';
 import 'package:venera_netmatic/foundation/nas/nas_error_text.dart';
 
@@ -26,7 +28,7 @@ class NasLibraryPage extends StatefulWidget {
 
 class _NasLibraryPageState extends State<NasLibraryPage> {
   final _manager = NasManager.instance;
-  List<NasLibraryComic> _comics = const [];
+  List<_NasEntry> _comics = const [];
   String? _connectionId;
   String _query = '';
   bool _loading = false;
@@ -97,7 +99,11 @@ class _NasLibraryPageState extends State<NasLibraryPage> {
           comic.resolvedSourceKey,
         );
       }
-      if (mounted) setState(() => _comics = comics);
+      final service = NasLibraryService(connection);
+      final entries = [
+        for (final comic in comics) _NasEntry(comic, service),
+      ];
+      if (mounted) setState(() => _comics = entries);
     } catch (error) {
       if (mounted) setState(() => _error = error);
     } finally {
@@ -137,15 +143,26 @@ class _NasLibraryPageState extends State<NasLibraryPage> {
     }
   }
 
-  List<NasLibraryComic> get _visible {
+  List<_NasEntry> get _visible {
     final query = _query.trim().toLowerCase();
     if (query.isEmpty) return _comics;
-    return _comics.where((comic) {
+    return _comics.where((entry) {
+      final comic = entry.comic;
       return comic.title.toLowerCase().contains(query) ||
           comic.subtitle.toLowerCase().contains(query) ||
           comic.directory.toLowerCase().contains(query) ||
           comic.tags.any((tag) => tag.toLowerCase().contains(query));
     }).toList();
+  }
+
+  void _openDetail(_NasEntry entry, [int? heroID]) {
+    context.to(
+      () => NasComicDetailPage(
+        comic: entry.comic,
+        service: entry.service,
+        heroID: heroID,
+      ),
+    );
   }
 
   @override
@@ -154,61 +171,62 @@ class _NasLibraryPageState extends State<NasLibraryPage> {
     final connection = _connection;
     final visible = _visible;
     return Scaffold(
-      body: CustomScrollView(
+      body: SmoothCustomScrollView(
         slivers: [
-          SliverAppBar(
-            pinned: true,
+          SliverAppbar(
             title: Text('NAS Library'.tl),
             actions: [
-              IconButton(
+              Button.icon(
                 key: const Key('nas-library-full-sync'),
                 tooltip: 'Full sync'.tl,
-                onPressed: connection == null || _manager.isSyncing
-                    ? null
-                    : _fullSync,
                 icon: const Icon(Icons.cloud_sync_outlined),
+                isLoading: _manager.isSyncing,
+                onPressed: _fullSync,
               ),
-              IconButton(
+              Button.icon(
                 key: const Key('nas-library-refresh'),
                 tooltip: 'Refresh'.tl,
-                onPressed: _loading ? null : _refresh,
                 icon: const Icon(Icons.refresh),
+                isLoading: _loading,
+                onPressed: _refresh,
               ),
-              IconButton(
+              Button.icon(
                 key: const Key('nas-library-connections'),
                 tooltip: 'Manage NAS connections'.tl,
+                icon: const Icon(Icons.settings),
                 onPressed: _openConnections,
-                icon: const Icon(Icons.settings_outlined),
               ),
             ],
           ),
           if (connections.isEmpty)
-            _emptyConnections()
+            _message(
+              icon: Icons.cloud_off_outlined,
+              title: 'No NAS connections yet'.tl,
+              action: Button.filled(
+                onPressed: _openConnections,
+                child: Text('Add NAS connection'.tl),
+              ),
+            )
           else ...[
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                child: DropdownButtonFormField<String>(
-                  initialValue: connection?.id,
-                  decoration: InputDecoration(
-                    border: const OutlineInputBorder(),
-                    labelText: 'NAS connection'.tl,
-                  ),
-                  items: connections
-                      .map(
-                        (item) => DropdownMenuItem(
-                          value: item.id,
-                          child: Text(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final item in connections)
+                      OptionChip(
+                        text:
                             '${item.name} · ${item.protocol.name.toUpperCase()}',
-                          ),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (value) {
-                    if (value == null || value == _connectionId) return;
-                    setState(() => _connectionId = value);
-                    _refresh();
-                  },
+                        isSelected: item.id == connection?.id,
+                        onTap: () {
+                          if (item.id == _connectionId) return;
+                          setState(() => _connectionId = item.id);
+                          _refresh();
+                        },
+                      ),
+                  ],
                 ),
               ),
             ),
@@ -238,264 +256,131 @@ class _NasLibraryPageState extends State<NasLibraryPage> {
                 child: Center(child: CircularProgressIndicator()),
               )
             else if (_error != null)
-              _errorState()
+              _message(
+                icon: Icons.error_outline,
+                title: 'Could not load the NAS library'.tl,
+                detail: _error.toString(),
+                action: Button.outlined(
+                  onPressed: _refresh,
+                  child: Text('Retry'.tl),
+                ),
+              )
             else if (_comics.isEmpty)
-              _emptyLibrary()
+              _message(
+                icon: Icons.collections_bookmark_outlined,
+                title: 'No synchronized comics on this NAS'.tl,
+                detail:
+                    'Sync your local library to this NAS, then refresh this page.'
+                        .tl,
+              )
             else if (visible.isEmpty)
-              SliverFillRemaining(
-                hasScrollBody: false,
-                child: Center(child: Text('Nothing matches this search'.tl)),
+              _message(
+                icon: Icons.search_off,
+                title: 'Nothing matches this search'.tl,
               )
             else
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
-                sliver: SliverGrid(
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) => _NasComicTile(
-                      comic: visible[index],
-                      service: NasLibraryService(connection!),
+              // The same grid as everywhere else, so the comic display mode
+              // and tile size settings apply here too.
+              SliverGridComics(
+                comics: visible,
+                showDefaultMenu: false,
+                imageBuilder: (comic) => (comic as _NasEntry).image,
+                onTap: (comic, heroID) =>
+                    _openDetail(comic as _NasEntry, heroID),
+                menuBuilder: (comic) {
+                  final entry = comic as _NasEntry;
+                  return [
+                    MenuEntry(
+                      icon: Icons.chrome_reader_mode_outlined,
+                      text: 'Details'.tl,
+                      onClick: () => _openDetail(entry),
                     ),
-                    childCount: visible.length,
-                  ),
-                  gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: context.width > 700 ? 240 : 180,
-                    mainAxisExtent: context.width > 700 ? 330 : 280,
-                    mainAxisSpacing: 12,
-                    crossAxisSpacing: 12,
-                  ),
-                ),
+                    MenuEntry(
+                      icon: Icons.menu_book_outlined,
+                      text: 'Read from NAS'.tl,
+                      onClick: () => context.toRoot(
+                        () => NasComicReaderPage(
+                          comic: entry.comic,
+                          service: entry.service,
+                        ),
+                      ),
+                    ),
+                    MenuEntry(
+                      icon: Icons.copy,
+                      text: 'Copy Title'.tl,
+                      onClick: () {
+                        Clipboard.setData(ClipboardData(text: entry.title));
+                        context.showMessage(message: 'Title copied'.tl);
+                      },
+                    ),
+                  ];
+                },
               ),
+            const SliverPadding(padding: EdgeInsets.only(bottom: 24)),
           ],
         ],
       ),
     );
   }
 
-  Widget _emptyConnections() => SliverFillRemaining(
-    hasScrollBody: false,
-    child: Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.cloud_off_outlined, size: 64),
-            const SizedBox(height: 16),
-            Text('No NAS connections yet'.tl, style: ts.s16),
-            const SizedBox(height: 12),
-            FilledButton.icon(
-              onPressed: _openConnections,
-              icon: const Icon(Icons.add),
-              label: Text('Add NAS connection'.tl),
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
-
-  Widget _emptyLibrary() => SliverFillRemaining(
-    hasScrollBody: false,
-    child: Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.collections_bookmark_outlined, size: 64),
-            const SizedBox(height: 16),
-            Text('No synchronized comics on this NAS'.tl, style: ts.s16),
+  /// Empty and error states, laid out like those of the other library pages.
+  Widget _message({
+    required IconData icon,
+    required String title,
+    String? detail,
+    Widget? action,
+  }) => SliverToBoxAdapter(
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(16, 48, 16, 16),
+      child: Column(
+        children: [
+          Icon(icon, size: 64, color: context.colorScheme.outline),
+          const SizedBox(height: 16),
+          Text(title, style: ts.s16, textAlign: TextAlign.center),
+          if (detail != null) ...[
             const SizedBox(height: 8),
-            Text(
-              'Sync your local library to this NAS, then refresh this page.'.tl,
-              textAlign: TextAlign.center,
-              style: ts.s12,
-            ),
+            SelectableText(detail, style: ts.s12, textAlign: TextAlign.center),
           ],
-        ),
-      ),
-    ),
-  );
-
-  Widget _errorState() => SliverFillRemaining(
-    hasScrollBody: false,
-    child: Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.error_outline, size: 64),
-            const SizedBox(height: 16),
-            Text('Could not load the NAS library'.tl, style: ts.s16),
-            const SizedBox(height: 8),
-            SelectableText(_error.toString(), textAlign: TextAlign.center),
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              onPressed: _refresh,
-              icon: const Icon(Icons.refresh),
-              label: Text('Retry'.tl),
-            ),
-          ],
-        ),
+          if (action != null) ...[const SizedBox(height: 24), action],
+        ],
       ),
     ),
   );
 }
 
-class _NasComicTile extends StatelessWidget {
-  const _NasComicTile({required this.comic, required this.service});
+/// A NAS comic in the shape the app's comic grid takes.
+class _NasEntry extends Comic {
+  _NasEntry(this.comic, this.service)
+    : super(
+        comic.title,
+        '',
+        service.historyId(comic),
+        comic.subtitle,
+        comic.tags,
+        '',
+        comic.resolvedSourceKey,
+        null,
+        null,
+      );
 
   final NasLibraryComic comic;
   final NasLibraryService service;
 
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => context.to(
-          () => NasComicDetailPage(comic: comic, service: service),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: SizedBox(
-                width: double.infinity,
-                child: _NasCover(comic: comic, service: service),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    comic.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: ts.s14,
-                  ),
-                  if (comic.subtitle.isNotEmpty) ...[
-                    const SizedBox(height: 3),
-                    Text(
-                      comic.subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: ts.s12,
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _NasCover extends StatefulWidget {
-  const _NasCover({required this.comic, required this.service});
-
-  final NasLibraryComic comic;
-  final NasLibraryService service;
-
-  @override
-  State<_NasCover> createState() => _NasCoverState();
-}
-
-class _NasCoverState extends State<_NasCover> {
-  static final LinkedHashMap<String, Uint8List> _cache = LinkedHashMap();
-  static const int _maxCacheEntries = 128;
-
-  Future<Uint8List?>? _coverFuture;
-
-  String get _cacheKey =>
-      '${widget.service.connection.id}:${widget.comic.directory}:${widget.comic.cover}';
-
-  @override
-  void initState() {
-    super.initState();
-    _initCoverFuture();
-  }
-
-  @override
-  void didUpdateWidget(covariant _NasCover oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.service.connection.id != widget.service.connection.id ||
-        oldWidget.comic.directory != widget.comic.directory ||
-        oldWidget.comic.cover != widget.comic.cover) {
-      _initCoverFuture();
-    }
-  }
-
-  void _initCoverFuture() {
-    if (widget.comic.cover.isEmpty) {
-      _coverFuture = null;
-      return;
-    }
-    final key = _cacheKey;
-    final cached = _cache.remove(key);
-    if (cached != null) {
-      _cache[key] = cached;
-      _coverFuture = Future.value(cached);
-      return;
-    }
-    _coverFuture = widget.service
-        .readComicFile(widget.comic, widget.comic.cover)
-        .then((bytes) {
-          if (bytes != null && bytes.isNotEmpty) {
-            _cache.remove(key);
-            _cache[key] = bytes;
-            while (_cache.length > _maxCacheEntries) {
-              _cache.remove(_cache.keys.first);
-            }
-          }
-          return bytes;
-        });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final future = _coverFuture;
-    if (future == null) return _placeholder(context);
-    return FutureBuilder<Uint8List?>(
-      future: future,
-      builder: (context, snapshot) {
-        final bytes = snapshot.data;
-        if (bytes != null && bytes.isNotEmpty) {
-          return Image.memory(bytes, fit: BoxFit.cover);
-        }
-        return _placeholder(
-          context,
-          loading: snapshot.connectionState == ConnectionState.waiting,
-        );
-      },
-    );
-  }
-
-  Widget _placeholder(BuildContext context, {bool loading = false}) => Center(
-    child: loading
-        ? const CircularProgressIndicator(strokeWidth: 2)
-        : Icon(
-            Icons.menu_book_outlined,
-            size: 42,
-            color: Theme.of(context).colorScheme.outline,
-          ),
-  );
+  ImageProvider? get image =>
+      comic.cover.isEmpty ? null : NasCoverImageProvider(comic, service);
 }
 
 class NasComicDetailPage extends StatefulWidget {
   const NasComicDetailPage({
     required this.comic,
     required this.service,
+    this.heroID,
     super.key,
   });
 
   final NasLibraryComic comic;
   final NasLibraryService service;
+  final int? heroID;
 
   @override
   State<NasComicDetailPage> createState() => _NasComicDetailPageState();
@@ -567,90 +452,240 @@ class _NasComicDetailPageState extends State<NasComicDetailPage> {
     final syncedAt = isCloudSynced
         ? NasManager.instance.lastSyncedAt(service.connection.id, local)
         : null;
+    final sourceName = ComicSource.find(comic.resolvedSourceKey)?.name;
     return Scaffold(
-      appBar: AppBar(title: Text(comic.title)),
-      body: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          SizedBox(
-            height: 280,
-            child: _NasCover(comic: comic, service: service),
-          ),
-          const SizedBox(height: 20),
-          Text(comic.title, style: ts.s20),
-          if (comic.subtitle.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(comic.subtitle, style: ts.s14),
-          ],
-          if (comic.tags.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: comic.tags
-                  .map((tag) => Chip(label: Text(tag)))
-                  .toList(),
+      body: SmoothCustomScrollView(
+        slivers: [
+          SliverAppbar(title: Text(comic.title)),
+          SliverToBoxAdapter(child: _header(sourceName)),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 480),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.tonal(
+                          key: const Key('nas-comic-download-local'),
+                          onPressed: _downloading ? null : _downloadToLocal,
+                          child: Text(
+                            'Download to local'.tl,
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: FilledButton(
+                          key: const Key('nas-comic-read'),
+                          onPressed: () => context.toRoot(
+                            () => NasComicReaderPage(
+                              comic: comic,
+                              service: service,
+                            ),
+                          ),
+                          child: Text(
+                            'Read from NAS'.tl,
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
-          ],
-          const SizedBox(height: 20),
-          Text(
-            comic.hasChapters
-                ? '@a/@b chapters on NAS'.tlParams({
-                    'a': storedChapters.toString(),
-                    'b': chapterCount.toString(),
-                  })
-                : 'Single file comic'.tl,
-            style: ts.s14,
           ),
-          const SizedBox(height: 16),
-          FilledButton.icon(
-            key: const Key('nas-comic-read'),
-            onPressed: () => context.toRoot(
-              () => NasComicReaderPage(comic: comic, service: service),
+          if (_downloading)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    LinearProgressIndicator(
+                      value: _totalFiles > 0
+                          ? _downloadedFiles / _totalFiles
+                          : null,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      _totalFiles > 0
+                          ? '@a/@b files · @c'.tlParams({
+                              'a': _downloadedFiles.toString(),
+                              'b': _totalFiles.toString(),
+                              'c': _downloadPath ?? '',
+                            })
+                          : 'Preparing NAS download'.tl,
+                      style: ts.s12,
+                    ),
+                  ],
+                ),
+              ),
             ),
-            icon: const Icon(Icons.menu_book_outlined),
-            label: Text('Read from NAS'.tl),
-          ),
-          const SizedBox(height: 10),
           if (syncedAt != null)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(
-                Icons.cloud_done,
-                color: Theme.of(context).colorScheme.primary,
-              ),
-              title: Text('Last synced'.tl),
-              subtitle: Text(
-                '${MaterialLocalizations.of(context).formatMediumDate(syncedAt)} '
-                '${TimeOfDay.fromDateTime(syncedAt).format(context)}',
+            SliverToBoxAdapter(
+              child: ListTile(
+                leading: Icon(
+                  Icons.cloud_done,
+                  color: context.colorScheme.primary,
+                ),
+                title: Text('Last synced'.tl),
+                subtitle: Text(
+                  '${MaterialLocalizations.of(context).formatMediumDate(syncedAt)} '
+                  '${TimeOfDay.fromDateTime(syncedAt).format(context)}',
+                ),
               ),
             ),
-          OutlinedButton.icon(
-            key: const Key('nas-comic-download-local'),
-            onPressed: _downloading ? null : _downloadToLocal,
-            icon: const Icon(Icons.download_for_offline_outlined),
-            label: Text('Download to local'.tl),
+          const SliverToBoxAdapter(child: Divider()),
+          SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ListTile(title: Text('Information'.tl)),
+                ..._tagRows(),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: Text(
+                    comic.hasChapters
+                        ? '@a/@b chapters on NAS'.tlParams({
+                            'a': storedChapters.toString(),
+                            'b': chapterCount.toString(),
+                          })
+                        : 'Single file comic'.tl,
+                    style: ts.s14,
+                  ),
+                ),
+              ],
+            ),
           ),
-          if (_downloading) ...[
-            const SizedBox(height: 10),
-            LinearProgressIndicator(
-              value: _totalFiles > 0 ? _downloadedFiles / _totalFiles : null,
-            ),
-            const SizedBox(height: 6),
-            Text(
-              _totalFiles > 0
-                  ? '@a/@b files · @c'.tlParams({
-                      'a': _downloadedFiles.toString(),
-                      'b': _totalFiles.toString(),
-                      'c': _downloadPath ?? '',
-                    })
-                  : 'Preparing NAS download'.tl,
-              style: ts.s12,
-            ),
-          ],
+          SliverPadding(
+            padding: EdgeInsets.only(bottom: context.padding.bottom + 32),
+          ),
         ],
       ),
     );
+  }
+
+  /// Cover beside the title, as on the comic details page.
+  Widget _header(String? sourceName) {
+    final comic = widget.comic;
+    Widget cover = Container(
+      height: 144,
+      width: 144 * 0.72,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: context.colorScheme.primaryContainer,
+        borderRadius: BorderRadius.circular(8),
+        boxShadow: [
+          BoxShadow(
+            color: context.colorScheme.outlineVariant,
+            blurRadius: 1,
+            offset: const Offset(0, 1),
+          ),
+        ],
+      ),
+      child: comic.cover.isEmpty
+          ? const Icon(Icons.menu_book_outlined, size: 42)
+          : AnimatedImage(
+              image: NasCoverImageProvider(comic, widget.service),
+              width: double.infinity,
+              height: double.infinity,
+              fit: BoxFit.cover,
+            ),
+    );
+    if (widget.heroID != null) {
+      cover = Hero(tag: 'cover${widget.heroID}', child: cover);
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          cover,
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SelectableText(comic.title, style: ts.s18),
+                if (comic.subtitle.isNotEmpty)
+                  SelectableText(
+                    comic.subtitle,
+                    style: ts.s14,
+                  ).paddingVertical(4),
+                if (sourceName != null) Text(sourceName, style: ts.s12),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Tags grouped by namespace; `namespace:tag` is how they are stored.
+  List<Widget> _tagRows() {
+    final groups = <String, List<String>>{};
+    for (final tag in widget.comic.tags) {
+      final colon = tag.indexOf(':');
+      final namespace = colon > 0 ? tag.substring(0, colon) : '';
+      groups
+          .putIfAbsent(namespace, () => [])
+          .add(colon > 0 ? tag.substring(colon + 1) : tag);
+    }
+    final translate =
+        App.locale.languageCode == 'zh' &&
+        (ComicSource.find(
+              widget.comic.resolvedSourceKey,
+            )?.enableTagsTranslate ??
+            false);
+    const colors = [
+      Colors.blue,
+      Colors.cyan,
+      Colors.red,
+      Colors.pink,
+      Colors.purple,
+      Colors.indigo,
+      Colors.teal,
+    ];
+
+    Widget chip(String text, Color color) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Text(text),
+    );
+
+    var index = 0;
+    return [
+      for (final entry in groups.entries)
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            if (entry.key.isNotEmpty)
+              chip(
+                entry.key.ts(widget.comic.resolvedSourceKey),
+                context.useBackgroundColor(colors[index++ % colors.length]),
+              ),
+            for (final tag in entry.value)
+              chip(
+                translate
+                    ? TagsTranslation.translationTagWithNamespace(
+                        tag,
+                        entry.key.toLowerCase(),
+                      )
+                    : tag,
+                context.colorScheme.surfaceContainerLow,
+              ),
+          ],
+        ).paddingHorizontal(16).paddingBottom(8),
+    ];
   }
 }
 

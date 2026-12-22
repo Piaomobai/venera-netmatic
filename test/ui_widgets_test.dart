@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:venera_netmatic/components/components.dart';
 import 'package:venera_netmatic/foundation/app.dart';
+import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/foundation/comic_type.dart';
 import 'package:venera_netmatic/foundation/local.dart';
 import 'package:venera_netmatic/foundation/scheduler/engine.dart';
@@ -138,7 +140,7 @@ void main() {
       expect(find.textContaining('Ranking monitor'), findsOneWidget);
       expect(find.textContaining('Every day at 03:30'), findsOneWidget);
       // Never run yet, and no runner has executed.
-      expect(find.text('Never run'), findsWidgets);
+      expect(find.text('Never run'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
@@ -448,7 +450,8 @@ void main() {
 
       // Two sources -> two group headers, named by the same function that names
       // the folders on disk.
-      final localGroup = LocalManager.sourceFolderName(ComicType.local);
+      // The folder is named "local"; the header is not.
+      const localGroup = 'Local import';
       final sourceGroup = LocalManager.sourceFolderName(unknownSource);
       expect(sourceGroup, startsWith('Source '));
       expect(find.text(localGroup), findsOneWidget);
@@ -463,6 +466,35 @@ void main() {
       // Group contents are covered precisely by the pure groupBySource tests;
       // asserting on tiles here would only re-test sliver laziness, since
       // SliverGridComics builds only the children inside the viewport.
+    });
+
+    testWidgets('grouping can be turned off', (tester) async {
+      appdata.implicitData['local_group_by_source'] = false;
+      addTearDown(
+        () => appdata.implicitData.remove('local_group_by_source'),
+      );
+      await pumpPage(tester, const LocalComicsPage());
+
+      expect(find.text('Local import'), findsNothing);
+      expect(find.byType(SliverGridComics), findsOneWidget);
+    });
+
+    testWidgets('storage shows checkboxes only while selecting', (
+      tester,
+    ) async {
+      await pumpPage(tester, const StorageManagerPage());
+      expect(find.byType(Checkbox), findsNothing);
+      expect(find.byKey(const Key('storage-delete')), findsNothing);
+
+      await tester.longPress(find.text('Alpha'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Checkbox), findsNWidgets(3));
+      expect(find.byKey(const Key('storage-delete')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('storage-cancel-selection')));
+      await tester.pumpAndSettle();
+      expect(find.byType(Checkbox), findsNothing);
+      expect(tester.takeException(), isNull);
     });
 
     // Regression: ComicTile reads comic.sourceKey, and ComicType.sourceKey
