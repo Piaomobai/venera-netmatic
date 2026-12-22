@@ -397,6 +397,13 @@ class McpUnusualInputTest(unittest.TestCase):
             recorder, read_only=read_only)
         return response, recorder.calls
 
+    def test_mcp_server_version_follows_the_app_version(self):
+        import mcp_tools
+        pubspec = (Path(__file__).resolve().parent.parent / 'pubspec.yaml').read_text('utf-8')
+        version = next(line for line in pubspec.splitlines() if line.startswith('version:'))
+        self.assertEqual(mcp_tools.SERVER_INFO['version'],
+                         version.split(':', 1)[1].strip().split('+')[0])
+
     def test_read_only_server_refuses_write_commands(self):
         for args in (['downloads', 'remove', 'src', '1'],
                      ['--update-comic-by-id-type', 'updatesubscribe', 'search', 'x']):
@@ -405,6 +412,12 @@ class McpUnusualInputTest(unittest.TestCase):
             self.assertIn('read_only', response['result']['content'][0]['text'])
         _, calls = self.call('venera_command', {'args': ['downloads', 'list']}, read_only=True)
         self.assertEqual(len(calls), 1)
+        # A --help after `--` is data, so it must not turn a write into "help".
+        response, calls = self.call(
+            'venera_command', {'args': ['downloads', 'remove', '--', 'src', '--help']},
+            read_only=True)
+        self.assertEqual(calls, [])
+        self.assertIn('read_only', response['result']['content'][0]['text'])
 
     def test_read_only_server_does_not_cancel_writes(self):
         import mcp_server

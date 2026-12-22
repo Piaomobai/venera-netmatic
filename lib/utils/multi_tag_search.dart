@@ -911,6 +911,8 @@ class MultiTagSearchRunner {
       }
       status.state = MultiTagSourceState.loading;
       onUpdate?.call();
+      // 连续的网络类失败次数；任何一次成功就清零。
+      var failures = 0;
       queries:
       for (var query in plan) {
         var first = options.startPage < 1 ? 1 : options.startPage;
@@ -945,8 +947,13 @@ class MultiTagSearchRunner {
             onUpdate?.call();
             // 限流、需要登录或验证时，其余查询也只会同样失败，不再继续请求。
             if (isSourceBlocked(res.errorMessage)) break queries;
+            if (SourceRequestThrottle.isRetryable(res.errorMessage) &&
+                ++failures >= kMaxConsecutiveFailures) {
+              break queries;
+            }
             break; // 本查询后续分页不再请求
           }
+          failures = 0;
           var comics = res.data;
           _visited[visitKey] = comics.isNotEmpty;
           status.rawResults += comics.length;
@@ -1051,6 +1058,9 @@ enum MultiTagStartStrategy {
   }
 }
 
+/// 同一漫画源连续这么多次超时、断网或服务器错误后，本次不再试其余写法。
+const int kMaxConsecutiveFailures = 2;
+
 /// 限流、需要登录或人机验证：同一漫画源继续发其他请求只会同样失败。
 bool isSourceBlocked(String? message) {
   if (message == null) return false;
@@ -1079,16 +1089,20 @@ Future<int?> estimateGroupSize(
   var plan = planQueriesForSource(source, [group], options);
   if (plan.isEmpty) return null;
   int? total;
+  var failures = 0;
   for (var query in plan) {
     if (isCancelled?.call() ?? false) return null;
     var res = await source.search(query.keyword, 1);
     if (res.error) {
-      if (isSourceBlocked(res.errorMessage)) {
+      if (isSourceBlocked(res.errorMessage) ||
+          (SourceRequestThrottle.isRetryable(res.errorMessage) &&
+              ++failures >= kMaxConsecutiveFailures)) {
         onBlocked?.call();
         return null;
       }
       continue;
     }
+    failures = 0;
     if (res.data.isEmpty) {
       total ??= 0;
       continue;

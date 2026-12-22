@@ -10,7 +10,7 @@ import re
 from ai_filter import READ_COMMANDS
 
 PROTOCOL_VERSIONS = ('2025-06-18', '2025-03-26', '2024-11-05')
-SERVER_INFO = {'name': 'venera-netmatic', 'version': '2.8.1'}
+SERVER_INFO = {'name': 'venera-netmatic', 'version': '2.8.5'}
 INSTRUCTIONS = (
     'Tools for a comic library app. Search one source with venera_search, or '
     'several tags across sources with venera_multi_search. List results omit '
@@ -104,7 +104,9 @@ TOOLS = [
           ['sourceKey', 'comicId'], read_only=False),
     _tool('venera_downloads', 'Download queue and managed download session.',
           {'action': {'type': 'string',
-                      'enum': ['list', 'status', 'start', 'stop', 'resume']}},
+                      'enum': ['list', 'status', 'start', 'stop', 'resume']},
+           'offset': {'type': 'integer', 'minimum': 0},
+           'limit': {**_INT, 'maximum': 1000}},
           ['action'], read_only=False),
     _tool('venera_request', 'Read a submitted request by requestId, or cancel it.',
           {'requestId': _STR, 'cancel': _BOOL}, ['requestId']),
@@ -151,7 +153,7 @@ def command_name(args):
     """
     if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
         return None
-    if '--help' in args:
+    if '--help' in (args[:args.index('--')] if '--' in args else args):
         return 'help'
     positional = []
     literal = False
@@ -294,7 +296,11 @@ def build_args(name, p):
     if name == 'venera_downloads':
         if p['action'] not in ('list', 'status', 'start', 'stop', 'resume'):
             raise ToolError('Unknown downloads action')
-        return ['downloads', p['action']]
+        args = ['downloads', p['action']]
+        if p['action'] in ('list', 'status'):
+            for key in ('offset', 'limit'):
+                _opt(args, key, p.get(key))
+        return args
     if name == 'venera_command':
         return p['args']
     raise ToolError(f'Unknown tool: {name}')

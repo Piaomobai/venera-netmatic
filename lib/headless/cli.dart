@@ -168,7 +168,7 @@ class CliRequest {
     'history list': (0, 0, {'query', 'offset', 'limit'}),
     'jobs list': (0, 0, {}),
     'jobs get': (1, 1, {}),
-    'downloads list': (0, 0, {}),
+    'downloads list': (0, 0, {'offset', 'limit'}),
     'downloads start': (
       0,
       0,
@@ -179,7 +179,7 @@ class CliRequest {
       0,
       {'max-attempts', 'retry-delay', 'idle-timeout', 'max-runtime'},
     ),
-    'downloads status': (0, 0, {}),
+    'downloads status': (0, 0, {'offset', 'limit'}),
     'downloads stop': (0, 0, {}),
     'downloads step': (2, 2, {}),
     'downloads add': (2, 2, {'chapters', 'nas', 'enqueue-only'}),
@@ -220,10 +220,16 @@ class CliRequest {
 
   factory CliRequest.parse(List<String> raw) {
     final args = List<String>.from(raw);
-    args.remove('--headless');
-    if (args.contains('--help')) {
+    // After `--` every word is data, including ones that look like flags.
+    final headless = args.takeWhile((a) => a != '--').toList();
+    final marker = headless.indexOf('--headless');
+    if (marker >= 0) {
+      args.removeAt(marker);
+      headless.removeAt(marker);
+    }
+    if (headless.contains('--help')) {
       return CliRequest._('help', [], {
-        if (args.contains('--json')) 'json': 'true',
+        if (headless.contains('--json')) 'json': 'true',
       });
     }
     final positional = <String>[];

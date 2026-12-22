@@ -58,7 +58,11 @@ class DownloadSession {
     return operation;
   }
 
-  Map<String, dynamic> get status {
+  Map<String, dynamic> get status => statusPage();
+
+  /// [status] with one page of the queue in `items`. The default keeps a huge
+  /// queue within the service response limit.
+  Map<String, dynamic> statusPage({int offset = 0, int limit = 1000}) {
     final pending = tasks();
     final failed = pending
         .where((t) => _attempts[_key(t)]?['exhausted'] == true)
@@ -88,7 +92,12 @@ class DownloadSession {
       'nextRetryAt': retries.firstOrNull?.toIso8601String(),
       'activeRequestId': _stepId,
       'activeTask': queue.records[_stepId]?.progress,
+      'offset': offset,
+      'limit': limit,
+      'nextOffset': offset + limit < pending.length ? offset + limit : null,
       'items': pending
+          .skip(offset)
+          .take(limit)
           .map(
             (task) => {
               'sourceKey': task.comicType.sourceKey,

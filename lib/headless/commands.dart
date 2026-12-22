@@ -594,8 +594,15 @@ class HeadlessCommands {
         }
         return CliResult(job);
       case 'downloads list':
+        final tasks = local.downloadingTasks;
+        final offset = request.integer('offset', 0);
+        final limit = request.integer('limit', 1000, min: 1, max: 1000);
         return CliResult({
-          'tasks': local.downloadingTasks.map(queueItem).toList(),
+          'total': tasks.length,
+          'offset': offset,
+          'limit': limit,
+          'nextOffset': offset + limit < tasks.length ? offset + limit : null,
+          'tasks': tasks.skip(offset).take(limit).map(queueItem).toList(),
         });
       case 'downloads start':
       case 'downloads resume':
@@ -610,7 +617,12 @@ class HeadlessCommands {
           );
         }
         if (request.command == 'downloads status') {
-          return CliResult(session.status);
+          return CliResult(
+            session.statusPage(
+              offset: request.integer('offset', 0),
+              limit: request.integer('limit', 1000, min: 1, max: 1000),
+            ),
+          );
         }
         if (request.command == 'downloads stop') return session.stop();
         if (request.command == 'downloads step') {

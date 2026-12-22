@@ -228,6 +228,71 @@ void main() {
     expect(matchedTagsOf(comic, groups, _expander().normalize), {'連褲絲襪'});
   });
 
+  group('offline or failing source', () {
+    test('a search stops after two consecutive network failures', () async {
+      var sent = <String>[];
+      var source = MultiTagSourceAdapter(
+        key: 's',
+        name: 's',
+        search: (keyword, page) async {
+          sent.add(keyword);
+          return const Res(null, errorMessage: 'Connection refused');
+        },
+      );
+      var runner = MultiTagSearchRunner(
+        sources: [source],
+        groups: _expander().expandAll(['連褲襪', '全彩']),
+        normalize: _expander().normalize,
+      );
+      await runner.run();
+      expect(sent.length, 2);
+      expect(runner.statuses['s']!.state, MultiTagSourceState.error);
+    });
+
+    test('a success between failures keeps the remaining spellings', () async {
+      var calls = 0;
+      var source = MultiTagSourceAdapter(
+        key: 's',
+        name: 's',
+        search: (keyword, page) async {
+          if (calls++ % 2 == 0) {
+            return const Res(null, errorMessage: 'HTTP 500');
+          }
+          return Res([
+            _comic('$calls', tags: ['全彩']),
+          ]);
+        },
+      );
+      var groups = _expander().expandAll(['連褲襪', '全彩']);
+      var runner = MultiTagSearchRunner(
+        sources: [source],
+        groups: groups,
+        normalize: _expander().normalize,
+      );
+      await runner.run();
+      expect(calls, greaterThan(3));
+      expect(runner.finishedRequests, calls);
+    });
+
+    test('the estimate gives up on a source that keeps failing', () async {
+      var calls = 0;
+      var source = MultiTagSourceAdapter(
+        key: 's',
+        name: 's',
+        search: (keyword, page) async {
+          calls++;
+          return const Res(null, errorMessage: 'Connection timed out');
+        },
+      );
+      var sizes = await estimateGroupSizes(
+        source,
+        _expander().expandAll(['連褲襪', '全彩']),
+      );
+      expect(sizes, isNull);
+      expect(calls, 2);
+    });
+  });
+
   group('local verification', () {
     test('ignores the description when the comic has tags', () {
       var g = _expander().expand('全彩');
