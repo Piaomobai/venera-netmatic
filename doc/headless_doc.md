@@ -114,7 +114,7 @@ python3 ./api_server.py --socket /short/path/worker.sock \
 
 自动调度每次只执行一项到期任务，结束后交回写入执行位。NAS 定时同步可让扫描、下载规划先执行；NAS 任务逾期 5 分钟后恢复按到期时间排序。排行榜逐页、逐漫画详情读取、等待初始化和节流等待均检查取消；单次源读取默认上限 60 秒。NAS 文件枚举、哈希分块和传输文件边界也检查取消，已开始的文件安装或上传提交会先安全结束。
 
-HTTP 命令异步返回 request ID，使用该 ID 查询结果或取消。已接受的排队请求、15 分钟内的 API 结果（最多 1000 条）以及 API 和内部各自最近 100 条终态记录保存在 worker 数据目录；查询结果只保存在内存，worker 重启后这些记录标为 `resultExpired`。网关重启不影响任务。worker 重启后恢复排队请求，执行中请求标为 `interrupted`，不会自动重做可能有副作用的命令。下载会话另行持久化续跑意图，按下文规则恢复下载。已保存的下载队列可以通过 `downloads run` 继续；定时任务仍按自身的恢复和重试规则运行。`--enqueue-only` 只保存下载队列，需要另行提交 `downloads run`。
+HTTP 命令异步返回 request ID，使用该 ID 查询结果或取消。已接受的排队请求、15 分钟内的 API 结果（最多 1000 条）以及 API 和内部各自最近 100 条终态记录保存在 worker 数据目录；查询结果只保存在内存，worker 重启后这些记录标为 `resultExpired`。网关重启不影响任务。worker 重启后恢复排队请求；异常退出时正在执行的请求标为 `interrupted`，结果的错误码同为 `interrupted`，不会自动重做可能有副作用的命令（正常停止 worker 时，正在执行的请求按 `cancelled` 记录）。请求日志、作业日志 `headless_jobs.json` 或下载会话 `download_session.json` 无法解析时改名为 `*.corrupt-时间戳` 保留，worker 以空记录继续启动。下载会话另行持久化续跑意图，按下文规则恢复下载。已保存的下载队列可以通过 `downloads run` 继续；定时任务仍按自身的恢复和重试规则运行。`--enqueue-only` 只保存下载队列，需要另行提交 `downloads run`。
 
 接口、鉴权、错误码和部署示例见 [Docker 与服务入口](docker_headless.md)。
 
@@ -148,7 +148,7 @@ HTTP 命令异步返回 request ID，使用该 ID 查询结果或取消。已接
 | `nas lock <connectionId>` | NAS 写锁状态与持锁设备 |
 | `libraries list` | 远程书库（OPDS、Komga、Kavita）的 ID、类型、地址和 `sourceKey`，不返回密码和 API 密钥 |
 | `libraries test <id\|sourceKey>` | 测试远程书库连接，返回其中的书库/分区 |
-| `downloads list` | 已保存下载队列、进度及关联 jobId |
+| `downloads list` | 已保存下载队列、进度及关联 jobId；返回 `total`、`offset`、`limit`、`nextOffset`，用 `--offset N --limit 1..1000`（默认 1000）翻页 |
 | `jobs list` | CLI 作业记录 |
 | `jobs get <jobId>` | 指定作业状态和结果 |
 
@@ -245,7 +245,7 @@ Picacg 的搜索、分类、最新和随机列表仍返回点赞数，其他漫�
 | 命令 | 行为 |
 |---|---|
 | `downloads start` | 持久化启动意图并立即返回会话 ID；重复启动返回同一会话 |
-| `downloads status` | 查询状态、进度、剩余数量、失败项和重试时间 |
+| `downloads status` | 查询状态、进度、剩余数量、失败项和重试时间；`items` 同样支持 `--offset`、`--limit`（默认 1000），`nextOffset` 非空时还有下一页 |
 | `downloads stop` | 安全暂停，保存用户暂停意图 |
 | `downloads resume` | 显式恢复，并为剩余失败项重置重试预算 |
 

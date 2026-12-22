@@ -285,8 +285,17 @@ class Profile:
 
 def load_config(path):
     """Read the optional profiles file: {"profiles": {...}, "tokens": [...]}."""
-    with open(path, encoding='utf-8') as handle:
+    with open(path, encoding='utf-8-sig') as handle:
         data = json.load(handle)
+    try:
+        return _parse_config(data)
+    except (AttributeError, TypeError) as error:
+        # A list or number where an object belongs: the gateway must treat it
+        # like any other invalid config and keep the last valid one.
+        raise ValueError(f'The config has the wrong shape: {error}') from None
+
+
+def _parse_config(data):
     if not isinstance(data, dict) or set(data) - {'profiles', 'tokens'}:
         raise ValueError('The config must be an object with profiles and tokens')
     profiles = {}

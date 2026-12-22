@@ -3,6 +3,7 @@ import 'package:venera_netmatic/foundation/comic_type.dart';
 import 'package:venera_netmatic/foundation/favorites.dart';
 import 'package:venera_netmatic/foundation/local.dart';
 import 'package:venera_netmatic/foundation/log.dart';
+import 'package:venera_netmatic/foundation/scheduler/source_failure_guard.dart';
 import 'package:venera_netmatic/foundation/scheduler/task.dart';
 import 'package:venera_netmatic/foundation/scheduler/tasks/comic_download_planner.dart';
 import 'package:venera_netmatic/utils/translations.dart';
@@ -117,75 +118,109 @@ class IncrementalDownloadRunner extends SchedulableRunner {
       ...targets.sublist(0, startCursor),
     ];
 
-    for (final target in orderedTargets) {
-      if (checked >= maxComics) {
-        break;
-      }
-      context.throwIfCancelled();
-      checked++;
+    final guard = SourceFailureGuard();
+    // How far into [orderedTargets] the run got, and the first comic it had to
+    // skip: the next run resumes from the earlier of the two.
+    var done = 0;
+    int? skippedFrom;
+    int nextCursor() =>
+        (startCursor + (skippedFrom ?? done)) % targets.length;
 
-      final details = await ComicDownloadPlanner.loadDetails(
-        target.source,
-        target.comicId,
-        context: context,
-      );
-      if (details == null) {
-        failures++;
-        context.log('Failed to load "@a"'.tlParams({'a': target.name}));
-        continue;
-      }
+    try {
+      for (var index = 0; index < orderedTargets.length; index++) {
+        if (checked >= maxComics) {
+          break;
+        }
+        context.throwIfCancelled();
+        final target = orderedTargets[index];
+        if (guard.isBlocked(target.source.key)) {
+          skippedFrom ??= index;
+          continue;
+        }
+        // Waits before every request but the first, including after a failure.
+        if (checked > 0 && throttleMs > 0) {
+          await context.wait(
+            Future<void>.delayed(Duration(milliseconds: throttleMs)),
+          );
+        }
+        checked++;
 
-      // Keep the favourites "has new chapters" badge honest.
-      if (target.folder != null) {
-        _refreshUpdateState(target.folder!, target, details);
-      }
+        String? loadError;
+        final details = await ComicDownloadPlanner.loadDetails(
+          target.source,
+          target.comicId,
+          context: context,
+          onError: (message) => loadError = message,
+        );
+        if (details == null) {
+          failures++;
+          done = index + 1;
+          context.log('Failed to load "@a"'.tlParams({'a': target.name}));
+          if (guard.failed(target.source.key, loadError)) {
+            context.log(
+              'Stopped checking @a after repeated failures: @b'.tlParams({
+                'a': target.source.name,
+                'b': loadError ?? '',
+              }),
+            );
+          }
+          continue;
+        }
+        guard.succeeded(target.source.key);
 
-      var plan = ComicDownloadPlanner.plan(details, target.source);
-      if (!plan.hasWork) {
-        upToDate++;
-        context.log(
-          '"@a" is up to date (@b chapter(s))'.tlParams({
-            'a': plan.title,
-            'b': plan.totalChapters,
+        // Keep the favourites "has new chapters" badge honest.
+        if (target.folder != null) {
+          _refreshUpdateState(target.folder!, target, details);
+        }
+
+        var plan = ComicDownloadPlanner.plan(details, target.source);
+        if (!plan.hasWork) {
+          upToDate++;
+          done = index + 1;
+          context.log(
+            '"@a" is up to date (@b chapter(s))'.tlParams({
+              'a': plan.title,
+              'b': plan.totalChapters,
+            }),
+          );
+          continue;
+        }
+
+        if (maxChapters > 0) {
+          plan = plan.takeMissing(maxChapters);
+        }
+
+        if (await ComicDownloadPlanner.enqueue(
+          plan,
+          nasConnectionId: nasConnectionId,
+        )) {
+          queued++;
+          chaptersQueued += plan.missingCount;
+          context.log(
+            'Queued @a new chapter(s) for "@b"'.tlParams({
+              'a': plan.missingCount,
+              'b': plan.title,
+            }),
+          );
+        } else if (!ComicDownloadPlanner.isQueued(plan)) {
+          failures++;
+          context.log('Failed to queue "${plan.title}"');
+        }
+        done = index + 1;
+
+        context.reportProgress(
+          progress: checked / maxComics,
+          message: 'Checked @a/@b comics'.tlParams({
+            'a': checked,
+            'b': targets.length,
           }),
         );
-        continue;
       }
-
-      if (maxChapters > 0) {
-        plan = plan.takeMissing(maxChapters);
-      }
-
-      if (await ComicDownloadPlanner.enqueue(
-        plan,
-        nasConnectionId: nasConnectionId,
-      )) {
-        queued++;
-        chaptersQueued += plan.missingCount;
-        context.log(
-          'Queued @a new chapter(s) for "@b"'.tlParams({
-            'a': plan.missingCount,
-            'b': plan.title,
-          }),
-        );
-      } else if (!ComicDownloadPlanner.isQueued(plan)) {
-        failures++;
-        context.log('Failed to queue "${plan.title}"');
-      }
-
-      context.reportProgress(
-        progress: checked / maxComics,
-        message: 'Checked @a/@b comics'.tlParams({
-          'a': checked,
-          'b': targets.length,
-        }),
-      );
-
-      if (throttleMs > 0) {
-        await context.wait(
-          Future<void>.delayed(Duration(milliseconds: throttleMs)),
-        );
-      }
+    } on TaskCancelledException {
+      throw TaskCancelledException({
+        'checked': checked,
+        'nextCursor': nextCursor(),
+      });
     }
 
     final remaining = targets.length - checked;
@@ -211,7 +246,8 @@ class IncrementalDownloadRunner extends SchedulableRunner {
     return TaskRunOutcome(
       success: failures == 0,
       error: failures > 0 ? '@a failed'.tlParams({'a': failures}) : null,
-      requestRetry: failures > 0,
+      // Retrying a minute after a rate limit would only extend it.
+      requestRetry: failures > 0 && !guard.rateLimited,
       message: parts.join(', '),
       summary: {
         'scope': scope,
@@ -222,7 +258,7 @@ class IncrementalDownloadRunner extends SchedulableRunner {
         'chaptersQueued': chaptersQueued,
         'failures': failures,
         'remaining': remaining,
-        'nextCursor': (startCursor + checked) % targets.length,
+        'nextCursor': nextCursor(),
       },
     );
   }

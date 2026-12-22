@@ -124,6 +124,7 @@ class MultiTagTermGroup {
     required this.variants,
     required this.matchKeys,
     this.excluded = false,
+    this.namespace,
   });
 
   /// 用户输入的原词（不含排除前缀 `-`）。
@@ -137,28 +138,74 @@ class MultiTagTermGroup {
 
   /// 以 `-` 开头的输入词只用于本地排除，不发送查询。
   final bool excluded;
+
+  /// 输入词带 `female:` 之类的命名空间时记录下来：本地比对时，带其他命名空间
+  /// 的标签不算命中。
+  final String? namespace;
 }
 
 typedef TextConverter = String Function(String text);
 
+/// 可出现在搜索词里的标签命名空间。
+const Set<String> _kTermNamespaces = {..._kTagNamespaceOrder, 'reclass'};
+
+String _unquote(String text) {
+  for (var (open, close) in const [
+    ('"', '"'),
+    ("'", "'"),
+    ('“', '”'),
+    ('‘', '’'),
+  ]) {
+    if (text.length >= 2 && text.startsWith(open) && text.endsWith(close)) {
+      return text.substring(1, text.length - 1);
+    }
+  }
+  return text;
+}
+
+/// 解析标签语法，例如 `female:"big breasts$"` 得到 `female` 与 `big breasts`。
+/// 冒号前不是已知命名空间（例如 `Re:Zero`）时返回 null。
+({String namespace, String tag})? parseNamespacedTerm(String term) {
+  var i = term.indexOf(':');
+  if (i <= 0) return null;
+  var namespace = term.substring(0, i).toLowerCase();
+  if (!_kTermNamespaces.contains(namespace)) return null;
+  String dropEnd(String s) =>
+      s.endsWith(r'$') ? s.substring(0, s.length - 1) : s;
+  var tag = dropEnd(_unquote(dropEnd(term.substring(i + 1).trim()))).trim();
+  if (tag.isEmpty) return null;
+  return (namespace: namespace, tag: tag);
+}
+
+/// 整理一个输入词：识别排除前缀（含中文输入法的全角减号），去掉包住整个词的
+/// 引号（含中文引号）；排除词以 `-` 开头返回，内容为空时返回空字符串。
+String cleanSearchTerm(String token) {
+  var raw = token.trim();
+  var dashes = RegExp(r'^[-－−]+').firstMatch(raw);
+  if (dashes != null) raw = raw.substring(dashes.end);
+  raw = _unquote(raw).trim();
+  // `female：“big breasts”` → `female:"big breasts"`，漫画源只认半角写法。
+  var scoped = RegExp(r'^([A-Za-z]+)[:：](.+)$').firstMatch(raw);
+  if (scoped != null &&
+      _kTermNamespaces.contains(scoped[1]!.toLowerCase())) {
+    var tag = scoped[2]!.replaceAll(RegExp('[“”]'), '"');
+    if (tag.startsWith('‘')) tag = tag.replaceAll(RegExp('[‘’]'), "'");
+    raw = '${scoped[1]}:$tag';
+  }
+  if (raw.isEmpty) return '';
+  return dashes == null ? raw : '-$raw';
+}
+
 /// 把用户输入拆分为标签列表。支持空格、逗号、顿号、分号和加号分隔；
-/// 用引号包住的内容视为一个整体，例如 `"full color"`。
+/// 用引号包住的内容视为一个整体，例如 `"full color"`、`female:"big breasts$"`。
 List<String> splitMultiTagInput(String input) {
   var result = <String>[];
-  var exp = RegExp(r'''-?"[^"]+"|-?'[^']+'|[^\s,，、;；+＋]+''');
+  var exp = RegExp(
+    r'''[-－−]*(?:(?:[A-Za-z]+[:：])?(?:"[^"]+"|'[^']+'|“[^“”]+”|‘[^‘’]+’)\$?|[^\s,，、;；+＋]+)''',
+  );
   for (var m in exp.allMatches(input)) {
-    var raw = m.group(0)!;
-    var excluded = raw.startsWith('-');
-    if (excluded) raw = raw.substring(1);
-    if (raw.length >= 2 &&
-        (raw.startsWith('"') && raw.endsWith('"') ||
-            raw.startsWith("'") && raw.endsWith("'"))) {
-      raw = raw.substring(1, raw.length - 1);
-    }
-    raw = raw.trim();
-    if (raw.isEmpty) continue;
-    var term = excluded ? '-$raw' : raw;
-    if (!result.contains(term)) result.add(term);
+    var term = cleanSearchTerm(m.group(0)!);
+    if (term.isNotEmpty && !result.contains(term)) result.add(term);
   }
   return result;
 }
@@ -307,7 +354,11 @@ class MultiTagQueryExpander {
     addText(toSimplified(term), MultiTagVariantKind.script);
     addText(toTraditional(term), MultiTagVariantKind.script);
 
-    var normalizedTerm = normalize(term);
+    // `female:pantyhose$` 这样的标签语法：原样发送给漫画源，本地比对与扩展
+    // 使用标签名本身，否则带纯文本标签的结果会全部判为不符合。
+    var scoped = parseNamespacedTerm(term);
+    var normalizedTerm = normalize(scoped?.tag ?? term);
+    if (scoped != null) matchKeys.add(normalizedTerm);
     var phrases = <String>[normalizedTerm];
 
     if (enableSynonyms) {
@@ -320,21 +371,26 @@ class MultiTagQueryExpander {
       // 同义词按组内顺序加入，并同时提供繁体写法，方便只收录繁体标签的源。
       for (var word in phrases.skip(1)) {
         var original = _originalSynonymText(word);
+        if (scoped != null) {
+          matchKeys.add(word);
+          continue;
+        }
         addText(original, MultiTagVariantKind.synonym);
         addText(toTraditional(original), MultiTagVariantKind.synonym);
       }
     }
 
     for (var phrase in phrases) {
-      for (var ref in _valueToTags[phrase] ?? const <MultiTagRef>[]) {
-        addTag(ref, MultiTagVariantKind.tag);
-      }
-      for (var ref in _keyToTags[phrase] ?? const <MultiTagRef>[]) {
+      for (var ref in [
+        ...?_valueToTags[phrase],
+        ...?_keyToTags[phrase],
+      ]) {
+        if (scoped != null && ref.namespace != scoped.namespace) continue;
         addTag(ref, MultiTagVariantKind.tag);
       }
     }
 
-    if (enableFuzzy && normalizedTerm.runes.length >= 2) {
+    if (enableFuzzy && scoped == null && normalizedTerm.runes.length >= 2) {
       var candidates = <MapEntry<String, MultiTagRef>>[];
       for (var entry in _fuzzyIndex) {
         if (entry.key == normalizedTerm) continue;
@@ -368,6 +424,7 @@ class MultiTagQueryExpander {
       variants: variants,
       matchKeys: matchKeys,
       excluded: excluded,
+      namespace: scoped?.namespace,
     );
   }
 
@@ -388,6 +445,7 @@ class MultiTagSourceAdapter {
     required this.search,
     this.formatTag,
     this.timesRequests = false,
+    this.isCancelled,
   });
 
   /// [searchOptions] and [keywordSuffix] keep the conditions of the list
@@ -450,6 +508,7 @@ class MultiTagSourceAdapter {
       name: source.name,
       formatTag: formatTag,
       timesRequests: throttled,
+      isCancelled: isCancelled,
       search: (keyword, page) async {
         var id = '$keyword\u0000$page';
         var cached = cache[id];
@@ -482,6 +541,9 @@ class MultiTagSourceAdapter {
   /// The throttle already limits each request and retries it; an outer
   /// timeout would also cut queueing, 429 cooldowns and retry waits short.
   final bool timesRequests;
+
+  /// 返回 true 时不再发起新请求（用户停止或离开页面）。
+  final bool Function()? isCancelled;
 }
 
 class MultiTagSearchOptions {
@@ -575,7 +637,8 @@ List<MultiTagPlannedQuery> planQueriesForSource(
 /// 边界上，否则 `ntr` 会命中 “mind control”“country”，`bl` 会命中 “blowjob”。
 /// 结尾允许一个复数 `s`（`maid` 命中 `maids`）。
 class MatchText {
-  MatchText(String raw, String Function(String) normalize) {
+  MatchText(String raw, String Function(String) normalize)
+    : namespace = parseNamespacedTerm(raw)?.namespace {
     final buffer = StringBuffer();
     _boundaries.add(0);
     for (final part in raw.split(RegExp(r'[\s_]+'))) {
@@ -586,6 +649,9 @@ class MatchText {
   }
 
   late final String compact;
+
+  /// 标签自带的命名空间。
+  final String? namespace;
 
   final _boundaries = <int>{};
 
@@ -621,7 +687,11 @@ class MatchText {
   }
 
   /// 是否命中 [group] 的任一匹配键。
-  bool matches(MultiTagTermGroup group) => group.matchKeys.any(contains);
+  bool matches(MultiTagTermGroup group) =>
+      (group.namespace == null ||
+          namespace == null ||
+          namespace == group.namespace) &&
+      group.matchKeys.any(contains);
 }
 
 /// 本地匹配：返回漫画是否满足 [group]。`null` 表示信息不足无法判断。
@@ -841,6 +911,9 @@ class MultiTagSearchRunner {
       }
       status.state = MultiTagSourceState.loading;
       onUpdate?.call();
+      // 连续的网络类失败次数；任何一次成功就清零。
+      var failures = 0;
+      queries:
       for (var query in plan) {
         var first = options.startPage < 1 ? 1 : options.startPage;
         for (var page = first; page < first + pages; page++) {
@@ -872,8 +945,15 @@ class MultiTagSearchRunner {
             if (!status.errors.contains(msg)) status.errors.add(msg);
             // 出错的页不记录，续跑时重新请求。
             onUpdate?.call();
+            // 限流、需要登录或验证时，其余查询也只会同样失败，不再继续请求。
+            if (isSourceBlocked(res.errorMessage)) break queries;
+            if (SourceRequestThrottle.isRetryable(res.errorMessage) &&
+                ++failures >= kMaxConsecutiveFailures) {
+              break queries;
+            }
             break; // 本查询后续分页不再请求
           }
+          failures = 0;
           var comics = res.data;
           _visited[visitKey] = comics.isNotEmpty;
           status.rawResults += comics.length;
@@ -978,6 +1058,23 @@ enum MultiTagStartStrategy {
   }
 }
 
+/// 同一漫画源连续这么多次超时、断网或服务器错误后，本次不再试其余写法。
+const int kMaxConsecutiveFailures = 2;
+
+/// 限流、需要登录或人机验证：同一漫画源继续发其他请求只会同样失败。
+bool isSourceBlocked(String? message) {
+  if (message == null) return false;
+  var m = message.toLowerCase();
+  return SourceRequestThrottle.isRateLimited(message) ||
+      RegExp(r'(^|[^0-9])401([^0-9]|$)').hasMatch(m) ||
+      m.contains('cloudflare') ||
+      m.contains('login') ||
+      m.contains('登录') ||
+      m.contains('登入') ||
+      m.contains('unauthorized') ||
+      m.contains('authentication');
+}
+
 /// 估算一个标签组在该漫画源的结果量：从这个组开始扫描时会依次搜索它的每个
 /// 写法（原词、繁简、同义词），所以逐个读取这些查询的第一页并把总页数相加。
 /// 只看第一个写法会误判：例如简体“连裤丝袜”只有 1 页，繁体却有数百页。
@@ -986,13 +1083,26 @@ Future<int?> estimateGroupSize(
   MultiTagSourceAdapter source,
   MultiTagTermGroup group, {
   MultiTagSearchOptions options = const MultiTagSearchOptions(),
+  bool Function()? isCancelled,
+  void Function()? onBlocked,
 }) async {
   var plan = planQueriesForSource(source, [group], options);
   if (plan.isEmpty) return null;
   int? total;
+  var failures = 0;
   for (var query in plan) {
+    if (isCancelled?.call() ?? false) return null;
     var res = await source.search(query.keyword, 1);
-    if (res.error) continue;
+    if (res.error) {
+      if (isSourceBlocked(res.errorMessage) ||
+          (SourceRequestThrottle.isRetryable(res.errorMessage) &&
+              ++failures >= kMaxConsecutiveFailures)) {
+        onBlocked?.call();
+        return null;
+      }
+      continue;
+    }
+    failures = 0;
     if (res.data.isEmpty) {
       total ??= 0;
       continue;
@@ -1003,6 +1113,38 @@ Future<int?> estimateGroupSize(
     total = (total ?? 0) + max;
   }
   return total;
+}
+
+/// 估算起点时最多比较的标签数。每个标签要发几个请求，粘贴一长串词（例如整个
+/// 标题）时不能全部估算一遍。
+const int kMaxEstimatedTags = 8;
+
+/// 依次估算前 [kMaxEstimatedTags] 个组的结果量。被取消、限流或需要登录、验证时立即停止并返回
+/// null，不再向该漫画源发请求。
+Future<List<int?>?> estimateGroupSizes(
+  MultiTagSourceAdapter source,
+  List<MultiTagTermGroup> groups, {
+  MultiTagSearchOptions options = const MultiTagSearchOptions(),
+  bool Function()? isCancelled,
+}) async {
+  var blocked = false;
+  bool cancelled() =>
+      (isCancelled?.call() ?? false) || (source.isCancelled?.call() ?? false);
+  var sizes = <int?>[];
+  for (var g in groups.take(kMaxEstimatedTags)) {
+    if (cancelled()) return null;
+    sizes.add(
+      await estimateGroupSize(
+        source,
+        g,
+        options: options,
+        isCancelled: cancelled,
+        onBlocked: () => blocked = true,
+      ),
+    );
+    if (blocked || cancelled()) return null;
+  }
+  return sizes;
 }
 
 /// 在 [sizes] 中挑出结果量最少、但不为 0 的下标；都无法比较时返回 null。
@@ -1022,15 +1164,19 @@ Future<List<MultiTagTermGroup>> orderGroupsForSource(
   List<MultiTagTermGroup> groups,
   MultiTagStartStrategy strategy, {
   MultiTagSearchOptions options = const MultiTagSearchOptions(),
+  bool Function()? isCancelled,
 }) async {
   var positive = groups.where((g) => !g.excluded).toList();
   if (strategy != MultiTagStartStrategy.auto || positive.length < 2) {
     return groups;
   }
-  var sizes = <int?>[];
-  for (var g in positive) {
-    sizes.add(await estimateGroupSize(source, g, options: options));
-  }
+  var sizes = await estimateGroupSizes(
+    source,
+    positive,
+    options: options,
+    isCancelled: isCancelled,
+  );
+  if (sizes == null) return groups;
   var best = pickRarest(sizes);
   if (best == null || best == 0) return groups;
   var start = positive[best];

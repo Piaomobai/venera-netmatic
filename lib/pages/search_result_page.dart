@@ -202,7 +202,8 @@ class _SearchResultPageState extends State<SearchResultPage> {
       currentText: text,
       onSearch: search,
     );
-    options = widget.options ?? const [];
+    // A copy: the settings dialog edits this list in place.
+    options = [...?widget.options];
     validateOptions();
     appdata.addSearchHistory(text);
     suggestionsController = _SuggestionsController(controller, sourceKey);
@@ -364,7 +365,7 @@ class _SuggestionsController {
   var suggestions = <Pair<String, TranslationType>>[];
 
   void findSuggestions() {
-    var text = controller.text.split(" ").last;
+    var text = controller.text.split(RegExp(r'\s')).last;
     var suggestions = this.suggestions;
 
     suggestions.clear();
@@ -527,15 +528,17 @@ class _SuggestionsState extends State<_Suggestions> {
 
   void onSelected(String text, TranslationType? type) {
     var controller = widget.controller.controller;
-    var words = controller.text.split(" ");
+    // Full-width spaces separate words too.
+    final input = controller.text.replaceAll(RegExp(r'\s'), ' ');
+    var words = input.split(' ');
     if (words.length >= 2 &&
         check("${words[words.length - 2]} ${words[words.length - 1]}", text,
             text.translateTagsToCN)) {
-      controller.text = controller.text.replaceLast(
+      controller.text = input.replaceLast(
           "${words[words.length - 2]} ${words[words.length - 1]}", "");
     } else {
       controller.text =
-          controller.text.replaceLast(words[words.length - 1], "");
+          input.replaceLast(words[words.length - 1], "");
     }
     final source = ComicSource.find(widget.controller.sourceKey);
     String insert;
@@ -603,7 +606,8 @@ class _SearchSettingsDialogState extends State<_SearchSettingsDialog> {
                 onTap: () {
                   setState(() {
                     searchTarget = e.key;
-                    options.clear();
+                    // `options` may be a const list (source without any), so
+                    // it is replaced, never cleared.
                     final searchOptions = ComicSource.find(searchTarget)!
                             .searchPageData!
                             .searchOptions ??

@@ -73,6 +73,16 @@ abstract class MultiTagSearchSettings {
   static set filterStartStrategy(MultiTagStartStrategy value) =>
       _set('tagFilterStartStrategy', value.name);
 
+  static const previewPageOptions = [3, 5, 10];
+
+  /// 多源搜索结果页中，每个漫画源的预览最多扫描的来源页数。
+  static int get previewPages {
+    var v = (appdata.settings['multiTagPreviewPages'] as num?)?.toInt() ?? 3;
+    return v.clamp(1, 20);
+  }
+
+  static set previewPages(int value) => _set('multiTagPreviewPages', value);
+
   static const scanPageOptions = [20, 50, 100];
 
   /// 每次最多扫描的来源页数。
@@ -215,6 +225,7 @@ class _MultiTagSearchOptionsViewState extends State<MultiTagSearchOptionsView> {
           ],
         ),
         ScanOptionsView(onChanged: changed),
+        PreviewPagesOptionsView(onChanged: changed),
         ListTile(
           contentPadding: EdgeInsets.zero,
           title: Text("Synonyms".tl),
@@ -312,6 +323,75 @@ class _ScanOptionsViewState extends State<ScanOptionsView> {
   }
 }
 
+/// 多源结果页中每个漫画源预览扫描多少页。每个选项写明最多发多少请求。
+class PreviewPagesOptionsView extends StatefulWidget {
+  const PreviewPagesOptionsView({super.key, this.onChanged});
+
+  final VoidCallback? onChanged;
+
+  @override
+  State<PreviewPagesOptionsView> createState() =>
+      _PreviewPagesOptionsViewState();
+}
+
+class _PreviewPagesOptionsViewState extends State<PreviewPagesOptionsView> {
+  static String describe(int pages) => switch (pages) {
+    <= 3 => "Recommended. Least likely to be rate limited".tl,
+    <= 5 => "Finds a few more rare combinations, slightly more requests".tl,
+    _ => "Fuller previews for rare combinations, more likely to be rate limited"
+        .tl,
+  };
+
+  /// 两个标签时每个源最多发出的请求数：每个扫描页是组合查询加起点标签的
+  /// 各写法；自动起点还要先读另一个标签各写法的第一页来比较结果量。
+  static int maxRequests(int pages) {
+    final queries = MultiTagSearchSettings.maxQueries;
+    final estimate =
+        MultiTagSearchSettings.startStrategy == MultiTagStartStrategy.auto
+        ? queries
+        : 0;
+    return pages * (queries + 1) + estimate;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text("Preview pages per source".tl),
+          subtitle: Text(
+            "For searches across several sources. Request counts are for two tags; Auto start adds up to @q requests per extra tag. Opening a source continues the scan"
+                .tlParams({'q': MultiTagSearchSettings.maxQueries}),
+          ),
+        ),
+        for (var pages in MultiTagSearchSettings.previewPageOptions)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            leading: Icon(
+              MultiTagSearchSettings.previewPages == pages
+                  ? Icons.radio_button_checked
+                  : Icons.radio_button_off,
+            ),
+            title: Text(
+              "@p pages, up to @n requests per source".tlParams({
+                'p': pages,
+                'n': maxRequests(pages),
+              }),
+            ),
+            subtitle: Text(describe(pages)),
+            onTap: () {
+              setState(() => MultiTagSearchSettings.previewPages = pages);
+              widget.onChanged?.call();
+            },
+          ),
+      ],
+    );
+  }
+}
+
 /// “设置 → 发现 → 多标签搜索与标签筛选”：起点、部分符合、扫描页数与请求间隔。
 class MultiTagScanSettingsView extends StatefulWidget {
   const MultiTagScanSettingsView({super.key});
@@ -383,6 +463,9 @@ class _MultiTagScanSettingsViewState extends State<MultiTagScanSettingsView> {
                 setState(() => MultiTagSearchSettings.showPartial = v),
           ),
           const ScanOptionsView(),
+          // 起点策略在本页可改，请求数要跟着重算，所以不能用 const。
+          // ignore: prefer_const_constructors
+          PreviewPagesOptionsView(),
           const SizedBox(height: 24),
         ],
       ),
@@ -679,13 +762,18 @@ class MultiTagSourceFetcher {
   MultiTagSourceStatus? lastStatus;
 
   Future<Res<FilteredFetchResult>> call(int sourcePage) async {
+    bool interrupted() => _cancelled || (adapter.isCancelled?.call() ?? false);
     if (_ordered == null) {
-      _ordered = await orderGroupsForSource(
+      var ordered = await orderGroupsForSource(
         adapter,
         groups,
         strategy,
         options: MultiTagSearchOptions(maxQueriesPerTerm: maxQueries),
+        isCancelled: interrupted,
       );
+      // An interrupted estimate is redone later, not remembered.
+      if (interrupted()) return const Res(null, errorMessage: 'Cancelled');
+      _ordered = ordered;
       var start = _ordered!.where((g) => !g.excluded).firstOrNull;
       if (start != null) onStart?.call(start.input);
     }
@@ -705,6 +793,10 @@ class MultiTagSourceFetcher {
     await runner.run();
     var status = runner.statuses[adapter.key]!;
     lastStatus = status;
+    // Stop cut some queries short: leave the page unread.
+    if (status.errors.contains('Cancelled')) {
+      return const Res(null, errorMessage: 'Cancelled');
+    }
     if (status.state == MultiTagSourceState.error) {
       return Res(null, errorMessage: status.errors.firstOrNull);
     }
@@ -806,7 +898,10 @@ class _MultiTagSearchResultPageState extends State<MultiTagSearchResultPage> {
       if (source?.searchPageData == null) continue;
       late FilteredPager pager;
       var fetcher = MultiTagSourceFetcher(
-        adapter: MultiTagSourceAdapter.fromComicSource(source!),
+        adapter: MultiTagSourceAdapter.fromComicSource(
+          source!,
+          isCancelled: () => pager.cancelled || pager.stopRequested,
+        ),
         groups: groups,
         normalize: expander.normalize,
         maxQueries: MultiTagSearchSettings.maxQueries,
@@ -852,6 +947,13 @@ class _MultiTagSearchResultPageState extends State<MultiTagSearchResultPage> {
       return "Please enter at least one tag".tl;
     }
     if (pagers.isEmpty) return "No Search Sources".tl;
+    var conflict = findContradiction(groups, expander.normalize);
+    if (conflict != null) {
+      return "@tag contradicts @other".tlParams({
+        'tag': '-${conflict.$2.input}',
+        'other': conflict.$1.input,
+      });
+    }
     return null;
   }
 
@@ -902,6 +1004,7 @@ class _MultiTagSearchResultPageState extends State<MultiTagSearchResultPage> {
               key: ValueKey('$generation-$key'),
               name: source.name,
               pager: pagers[key]!,
+              previewPages: MultiTagSearchSettings.previewPages,
               onTap: () => context.to(
                 () => MultiTagSourceResultPage(
                   text: text,
@@ -950,9 +1053,11 @@ class _MultiTagSearchResultPageState extends State<MultiTagSearchResultPage> {
               text: controller.text,
             ),
           );
-          if (before != signature() && mounted) {
-            setState(reset);
-          }
+          if (!mounted) return;
+          // A higher preview limit continues the scans, so it needs no reset.
+          setState(() {
+            if (before != signature()) reset();
+          });
         },
       ),
     );
@@ -965,12 +1070,16 @@ class _MultiTagSourcePreview extends StatefulWidget {
     super.key,
     required this.name,
     required this.pager,
+    required this.previewPages,
     required this.onTap,
   });
 
   final String name;
 
   final FilteredPager pager;
+
+  /// 预览最多扫描的来源页数。
+  final int previewPages;
 
   final VoidCallback onTap;
 
@@ -1007,6 +1116,15 @@ class _MultiTagSourcePreviewState extends State<_MultiTagSourcePreview>
     super.dispose();
   }
 
+  @override
+  void didUpdateWidget(_MultiTagSourcePreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.previewPages > oldWidget.previewPages) {
+      loading = true;
+      load();
+    }
+  }
+
   /// 在完整结果页中继续扫描后，预览也重新读取第一页。
   void onPagerChanged() {
     if (widget.pager.resumeCount != resumeCount) {
@@ -1015,6 +1133,10 @@ class _MultiTagSourcePreviewState extends State<_MultiTagSourcePreview>
     } else if (loading && mounted) {
       // 扫描中逐步显示已找到的漫画，不必等整页凑满。
       setState(() {});
+    } else if (mounted && error == null) {
+      // 完整结果页接着扫描时找到的漫画。
+      final found = widget.pager.itemsForPage(1);
+      if (found.length != comics?.length) setState(() => comics = found);
     }
   }
 
@@ -1025,7 +1147,10 @@ class _MultiTagSourcePreviewState extends State<_MultiTagSourcePreview>
         error = null;
       });
     }
-    var res = await widget.pager.loadPage(1);
+    var res = await widget.pager.loadPage(
+      1,
+      maxScannedPages: widget.previewPages,
+    );
     if (!mounted) return;
     setState(() {
       loading = false;
@@ -1109,7 +1234,10 @@ class _MultiTagSourcePreviewState extends State<_MultiTagSourcePreview>
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    error ?? "No comics match all tags".tl,
+                    error ??
+                        (widget.pager.exhausted
+                            ? "No comics match all tags".tl
+                            : "No matches yet. Tap to keep searching.".tl),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),

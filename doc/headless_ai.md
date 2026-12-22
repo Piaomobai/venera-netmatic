@@ -96,7 +96,7 @@ Docker 部署时 worker 和网关已由 Compose 启动，见 [Docker 与 Headles
 }
 ```
 
-Windows 将 `python3` 换成 `python`，路径改用 `C:\\...` 写法。加 `--read-only` 时只公开只读工具（详见下文“只读 token”）。也可以用环境变量 `VENERA_API_URL`、`VENERA_API_TOKEN_FILE` 代替参数。
+Windows 将 `python3` 换成 `python`，路径改用 `C:\\...` 写法。加 `--read-only` 时只公开只读工具，经 `venera_command` 提交写入命令或用 `venera_request` 取消写入请求也会返回 `read_only`（详见下文“只读 token”）。网关地址是本机回环地址时不走系统代理。也可以用环境变量 `VENERA_API_URL`、`VENERA_API_TOKEN_FILE` 代替参数。
 
 ### 第二步（MCP HTTP）：使用 `/mcp`
 
@@ -118,7 +118,7 @@ Windows 将 `python3` 换成 `python`，路径改用 `C:\\...` 写法。加 `--r
 | `venera_comic` | `comic get/chapters` | 漫画详情；`chapters: true` 返回章节目录 |
 | `venera_library` | `library/favorites/history list` | 本地书库、收藏、阅读历史 |
 | `venera_download` | `downloads add --enqueue-only` | 加入下载队列（写入） |
-| `venera_downloads` | `downloads list/status/start/stop/resume` | 下载队列与托管下载会话（写入工具；只读 token 看不到它，可改用 `venera_command` 提交 `["downloads","list"]` 或 `["downloads","status"]`） |
+| `venera_downloads` | `downloads list/status/start/stop/resume` | 下载队列与托管下载会话；`list`、`status` 可带 `offset`、`limit` 翻页（写入工具；只读 token 看不到它，可改用 `venera_command` 提交 `["downloads","list"]` 或 `["downloads","status"]`） |
 | `venera_request` | 请求查询 / 取消 | 查询或取消之前未完成的请求 |
 | `venera_command` | 任意命令 | 以 `args` 数组提交 CLI 命令，适合未单独封装的功能 |
 
@@ -149,7 +149,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   'http://127.0.0.1:8080/v1/commands?wait=10'
 ```
 
-并发提交的 `downloads run` 如果合并成同一请求，所有已受理的键都会指向原请求。重启后用任一键重试仍可取得该记录。同一个键用于不同命令时返回 409 `idempotency_conflict`。键随请求记录保存，记录保留期间有效（见下文“结果保留”）。`headless_client.py --request-file` 会自动生成并保存键，重新运行同一请求文件即可安全续接。
+并发提交的 `downloads run` 如果合并成同一请求，所有已受理的键都会指向原请求。重启后用任一键重试仍可取得该记录。同一个键用于不同命令时返回 409 `idempotency_conflict`。键随请求记录保存，记录保留期间有效（见下文“结果保留”）。已经结束的请求（包括失败和取消的）也原样返回，不会再执行一次；确认要重新执行时换一个新键。`headless_client.py --request-file` 会自动生成并保存键，重新运行同一请求文件即可安全续接。
 
 ## 错误与重试
 
@@ -195,7 +195,7 @@ HTTP 状态码与 `Retry-After` 响应头：
 ## 并发、合并与结果保留
 
 - 最多同时执行 4 个查询，其中多标签搜索和筛选扫描这类“重”查询最多占 2 个，避免几个长扫描占满所有位置。可在 worker 的环境变量中用 `VENERA_QUERY_SLOTS`、`VENERA_HEAVY_QUERY_SLOTS`（1–16）调整。
-- 通过 API 提交、参数相同的只读查询（搜索、排行、分类、标签、详情、章节）仍在排队或执行时，直接返回同一个请求，不再重复请求漫画源；带 `Idempotency-Key` 的请求不参与合并，总是建立自己的记录，以便用同一个键重试时找回。`--timeout`、`--queue-timeout` 不影响是否相同。已完成的查询默认不复用，再次提交总是取得最新数据；希望短时间内的重复查询直接用上次结果时，在 worker 环境变量中设置 `VENERA_RESULT_CACHE_SECONDS`（0–600 秒，默认 0）。
+- 通过 API 提交、参数相同的只读查询（搜索、排行、分类、标签、详情、章节）仍在排队或执行时，直接返回同一个请求，不再重复请求漫画源；带 `Idempotency-Key` 的请求不参与合并，总是建立自己的记录，以便用同一个键重试时找回。`--timeout`、`--queue-timeout` 不影响是否相同。共用同一个请求的客户端拿到同一个 ID，其中一方取消后，其他方也会看到 `cancelled`，重新提交即可（正在停止的请求不再参与合并）；需要各自独立时带上各自的 `Idempotency-Key`。只读 token 只能取消由它单独提交的只读请求：别人的请求和多个 token 共用的请求返回 `403 read_only`（网关重启后不再记得归属，之前的请求同样拒绝）；`mcp_server.py --read-only` 只能取消本进程提交的请求。读写 token 不受此限制。已完成的查询默认不复用，再次提交总是取得最新数据；希望短时间内的重复查询直接用上次结果时，在 worker 环境变量中设置 `VENERA_RESULT_CACHE_SECONDS`（0–600 秒，默认 0）。
 - 通过 API 提交的请求结果保留 15 分钟（最多 1000 条），另外各保留最近 100 条 API 和内部终态记录。查询结果只保存在内存中，不写入请求日志；worker 重启后这类记录标为 `resultExpired: true`，保留原退出码，需要时重新查询。
 - 作业记录保留所有排队或执行中的作业及最近 200 条已结束的作业。
 

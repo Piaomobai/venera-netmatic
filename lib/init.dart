@@ -18,6 +18,7 @@ import 'package:venera_netmatic/foundation/scheduler/engine.dart';
 import 'package:venera_netmatic/pages/settings/settings_page.dart';
 import 'package:venera_netmatic/utils/app_links.dart';
 import 'package:venera_netmatic/utils/handle_text_share.dart';
+import 'package:venera_netmatic/utils/io.dart';
 import 'package:venera_netmatic/utils/opencc.dart';
 import 'package:venera_netmatic/utils/restore_journal.dart';
 import 'package:venera_netmatic/utils/tags_translation.dart';
@@ -34,6 +35,34 @@ extension _FutureInit<T> on Future<T> {
     } catch (e, s) {
       Log.error("init", "$e\n$s");
     }
+  }
+}
+
+/// Loading settings failed, so the app continues with defaults and will save
+/// them over the files. Keep a copy of every settings file first: the data may
+/// only be temporarily unreadable, or fixable by hand.
+Future<void> preserveUnreadableSettings(String dataPath) async {
+  final stamp = DateTime.now().millisecondsSinceEpoch;
+  for (final name in ['appdata.json', 'implicitData.json']) {
+    for (final candidate in [name, '$name.bak']) {
+      final file = File(FilePath.join(dataPath, candidate));
+      try {
+        if (await file.exists()) {
+          await file.copy('${file.path}.unreadable-$stamp');
+        }
+      } catch (e, s) {
+        Log.error('init', 'Could not keep a copy of $candidate: $e', s);
+      }
+    }
+  }
+}
+
+Future<void> _loadSettings() async {
+  try {
+    await appdata.init();
+  } catch (e, s) {
+    Log.error('init', 'Could not load settings: $e', s);
+    await preserveUnreadableSettings(App.dataPath);
   }
 }
 
@@ -61,7 +90,7 @@ Future<void> init() async {
   try {
     await Future.wait([
       Rhttp.init().wait(),
-      appdata.init().wait(),
+      _loadSettings(),
       if (App.isAndroid) SAFTaskWorker().init().wait(),
       AppTranslation.init().wait(),
       TagsTranslation.readData().wait(),

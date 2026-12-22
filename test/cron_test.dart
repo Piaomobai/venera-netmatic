@@ -136,8 +136,8 @@ class _OracleCron {
     // Day-of-week: expand over 0..7, then fold 7 onto 0.
     final rawDow = _expand(parts[4], 0, 7, _dayOfWeekNames);
     daysOfWeek = rawDow.map((v) => v == 7 ? 0 : v).toSet().toList()..sort();
-    dayOfMonthRestricted = parts[2] != '*' && parts[2] != '?';
-    dayOfWeekRestricted = parts[4] != '*' && parts[4] != '?';
+    dayOfMonthRestricted = !parts[2].startsWith(RegExp(r'[*?]'));
+    dayOfWeekRestricted = !parts[4].startsWith(RegExp(r'[*?]'));
   }
 
   late final List<int> minutes;
@@ -163,20 +163,15 @@ class _OracleCron {
     if (dayOfMonthRestricted && dayOfWeekRestricted) {
       return domMatch || dowMatch;
     }
-    if (dayOfMonthRestricted) {
-      return domMatch;
-    }
-    if (dayOfWeekRestricted) {
-      return dowMatch;
-    }
-    return true;
+    // Vixie cron: a `*`-led field narrows the other one instead of adding to it.
+    return domMatch && dowMatch;
   }
 
   /// Brute-force minute-by-minute scan.
   DateTime? next(DateTime from, int maxMinutes) {
     var t = DateTime(from.year, from.month, from.day, from.hour, from.minute + 1);
     for (var i = 0; i < maxMinutes; i++) {
-      if (matches(t)) {
+      if (matches(t) && t.isAfter(from)) {
         return t;
       }
       t = DateTime(t.year, t.month, t.day, t.hour, t.minute + 1);

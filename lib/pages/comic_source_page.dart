@@ -69,16 +69,10 @@ class ComicSourcePage extends StatelessWidget {
     controller?.close();
     Object? error;
     try {
-      // The parser rejects a key that is still registered.
-      ComicSourceManager().remove(source.key);
-      await ComicSourceParser().parse(script, source.filePath);
-      await io.File(source.filePath).writeAsString(script);
-      ComicSourceManager().removeAvailableUpdate(source.key);
+      await installUpdate(source, script);
     } catch (e) {
       error = e;
     }
-    // Reload from disk: the new script on success, the old one otherwise.
-    await ComicSourceManager().reload();
     if (showLoading) {
       App.forceRebuild();
     }
@@ -91,35 +85,99 @@ class ComicSourcePage extends StatelessWidget {
     }
   }
 
+  /// Replaces [source] with a downloaded [script]. When the script is rejected
+  /// the installed version stays in place and the error is thrown.
+  static Future<void> installUpdate(ComicSource source, String script) async {
+    try {
+      // The parser rejects a key that is still registered.
+      ComicSourceManager().remove(source.key);
+      final parsed = await ComicSourceParser().parse(script, source.filePath);
+      // A wrong URL must not swap in another source: the login, settings and
+      // favorites of this one are bound to its key.
+      if (parsed.key != source.key) {
+        throw ComicSourceParseException(
+          "The script is for a different source: @k".tlParams({
+            "k": parsed.key,
+          }),
+        );
+      }
+      await ComicSourceParser.writeScript(source.filePath, script);
+      ComicSourceManager().removeAvailableUpdate(source.key);
+    } finally {
+      // Reload from disk: the new script on success, the old one otherwise.
+      await ComicSourceManager().reload();
+    }
+  }
+
+  /// Returns the number of sources with updates, or -1 when the source list
+  /// cannot be loaded.
   static Future<int> checkComicSourceUpdate() async {
     if (ComicSource.all().isEmpty) {
       return 0;
     }
-    var dio = AppDio();
-    var res = await dio.get<String>(appdata.settings['comicSourceListUrl']);
-    if (res.statusCode != 200) {
+    final Map<String, String> versions;
+    try {
+      var res = await AppDio().get<String>(
+        appdata.settings['comicSourceListUrl'],
+        options: Options(responseType: ResponseType.plain),
+      );
+      if (res.statusCode != 200) {
+        return -1;
+      }
+      versions = {
+        for (final entry in parseSourceList(res.data!))
+          entry['key'] as String: entry['version'] as String,
+      };
+    } catch (e, s) {
+      Log.error("Check comic source update", "$e\n$s");
       return -1;
     }
-    var list = jsonDecode(res.data!) as List;
-    var versions = <String, String>{};
-    for (var source in list) {
-      versions[source['key']] = source['version'];
-    }
-    var shouldUpdate = <String>[];
+    var updates = <String, String>{};
     for (var source in ComicSource.all()) {
-      if (versions.containsKey(source.key) &&
-          compareSemVer(versions[source.key]!, source.version)) {
-        shouldUpdate.add(source.key);
+      final version = versions[source.key];
+      if (version != null && compareSemVer(version, source.version)) {
+        updates[source.key] = version;
       }
     }
-    if (shouldUpdate.isNotEmpty) {
-      var updates = <String, String>{};
-      for (var key in shouldUpdate) {
-        updates[key] = versions[key]!;
-      }
-      ComicSourceManager().updateAvailableUpdates(updates);
+    ComicSourceManager().updateAvailableUpdates(updates);
+    return updates.length;
+  }
+
+  /// Parses a source list (`index.json`). Entries without a key, name or
+  /// version are skipped; anything that is not a list throws.
+  static List<Map<String, dynamic>> parseSourceList(String body) {
+    final json = jsonDecode(body);
+    if (json is! List) {
+      throw const FormatException("Not a comic source list");
     }
-    return shouldUpdate.length;
+    return [
+      for (final entry in json)
+        if (entry is Map &&
+            entry['key'] is String &&
+            entry['name'] is String &&
+            entry['version'] != null)
+          {
+            ...Map<String, dynamic>.from(entry),
+            'version': entry['version'].toString(),
+          },
+    ];
+  }
+
+  /// Where to download a source list entry from: its own `url`, or its
+  /// `fileName` next to the list.
+  static String? resolveSourceUrl(String listUrl, Map entry) {
+    final url = entry["url"];
+    if (url != null && url.toString().isURL) return url.toString();
+    final fileName = entry["fileName"];
+    if (fileName == null) return null;
+    if (listUrl
+        .replaceFirst("https://", "")
+        .replaceFirst("http://", "")
+        .contains("/")) {
+      return listUrl.substring(0, listUrl.lastIndexOf("/") + 1) +
+          fileName.toString();
+    }
+    return '$listUrl/$fileName';
   }
 
   @override
@@ -160,6 +218,7 @@ class _BodyState extends State<_Body> {
       slivers: [
         SliverAppbar(title: Text('Comic Source'.tl), style: AppbarStyle.shadow),
         buildCard(context),
+        if (ComicSourceManager().loadErrors.isNotEmpty) buildLoadErrors(),
         for (var source in ComicSource.all().where((s) => !s.isBuiltin))
           _SliverComicSource(
             key: ValueKey(source.key),
@@ -179,10 +238,16 @@ class _BodyState extends State<_Body> {
       title: "Delete".tl,
       content: "Delete comic source '@n' ?".tlParams({"n": source.name}),
       btnColor: context.colorScheme.error,
-      onConfirm: () {
-        var file = File(source.filePath);
-        file.delete();
+      onConfirm: () async {
+        try {
+          var file = File(source.filePath);
+          if (await file.exists()) await file.delete();
+        } catch (e) {
+          App.rootContext.showMessage(message: e.toString());
+          return;
+        }
         ComicSourceManager().remove(source.key);
+        ComicSourceManager().removeAvailableUpdate(source.key);
         _validatePages();
         App.forceRebuild();
       },
@@ -192,7 +257,11 @@ class _BodyState extends State<_Body> {
   void edit(ComicSource source) async {
     if (App.isDesktop) {
       try {
-        await Process.run("code", [source.filePath], runInShell: true);
+        final code = await Process.run("code", [
+          source.filePath,
+        ], runInShell: true);
+        // Without VS Code the shell only reports an exit code.
+        if (code.exitCode != 0) throw StateError("VS Code is not available");
         await showDialog(
           context: App.rootContext,
           builder: (context) => AlertDialog(
@@ -204,6 +273,7 @@ class _BodyState extends State<_Body> {
               ),
               TextButton(
                 onPressed: () async {
+                  Navigator.pop(context);
                   await ComicSourceManager().reload();
                   App.forceRebuild();
                 },
@@ -217,16 +287,79 @@ class _BodyState extends State<_Body> {
         //
       }
     }
+    editFile(source.filePath);
+  }
+
+  void editFile(String path) {
     context.to(
-      () => _EditFilePage(source.filePath, () async {
+      () => _EditFilePage(path, () async {
         await ComicSourceManager().reload();
-        setState(() {});
+        if (mounted) setState(() {});
       }),
     );
   }
 
   void update(ComicSource source, [bool showLoading = true]) {
     ComicSourcePage.update(source, showLoading);
+  }
+
+  /// A script that fails to load would otherwise just disappear, with no way
+  /// to fix or remove it in the app.
+  Widget buildLoadErrors() {
+    return SliverToBoxAdapter(
+      child: Column(
+        children: [
+          for (var error in ComicSourceManager().loadErrors.entries)
+            ListTile(
+              leading: Icon(
+                Icons.error_outline,
+                color: context.colorScheme.error,
+              ),
+              title: Text("${"Failed to load".tl}: ${error.key}"),
+              subtitle: Text(
+                error.value,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: "Edit".tl,
+                    onPressed: () => editFile(scriptPath(error.key)),
+                    icon: const Icon(Icons.edit_note),
+                  ),
+                  IconButton(
+                    tooltip: "Delete".tl,
+                    onPressed: () => deleteBroken(error.key),
+                    icon: const Icon(Icons.delete),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  String scriptPath(String fileName) =>
+      "${App.dataPath}/comic_source/$fileName";
+
+  void deleteBroken(String fileName) {
+    showConfirmDialog(
+      context: App.rootContext,
+      title: "Delete".tl,
+      content: "Delete comic source '@n' ?".tlParams({"n": fileName}),
+      btnColor: context.colorScheme.error,
+      onConfirm: () async {
+        try {
+          await File(scriptPath(fileName)).delete();
+        } catch (e) {
+          Log.error("Delete comic source", e.toString());
+        }
+        await ComicSourceManager().reload();
+      },
+    );
   }
 
   Widget buildCard(BuildContext context) {
@@ -321,11 +454,12 @@ class _BodyState extends State<_Body> {
   }
 
   Future<void> handleAddSource(String url) async {
-    if (url.isEmpty) {
-      return;
-    }
+    url = url.trim();
     var splits = url.split("/");
     splits.removeWhere((element) => element == "");
+    if (splits.isEmpty) {
+      return;
+    }
     var fileName = splits.last;
     bool cancel = false;
     var controller = showLoadingDialog(
@@ -346,7 +480,9 @@ class _BodyState extends State<_Body> {
       await addSource(res.data!, fileName);
     } catch (e, s) {
       if (cancel) return;
-      context.showMessage(message: e.toString());
+      // The dialog cannot be dismissed, so a failed download must close it.
+      controller.close();
+      if (mounted) context.showMessage(message: e.toString());
       Log.error("Add comic source", "$e\n$s");
     }
   }
@@ -375,12 +511,13 @@ class _ComicSourceListState extends State<_ComicSourceList> {
   var controller = TextEditingController();
 
   void load() async {
+    final listUrl = controller.text.trim();
     if (json != null) {
       setState(() {
         json = null;
       });
     }
-    if (controller.text.isEmpty) {
+    if (listUrl.isEmpty) {
       setState(() {
         json = [];
       });
@@ -388,18 +525,23 @@ class _ComicSourceListState extends State<_ComicSourceList> {
     }
     var dio = AppDio();
     try {
-      var res = await dio.get<String>(controller.text);
+      var res = await dio.get<String>(
+        listUrl,
+        options: Options(responseType: ResponseType.plain),
+      );
       if (res.statusCode != 200) {
         throw "error";
       }
+      final list = ComicSourcePage.parseSourceList(res.data!);
       if (mounted) {
         setState(() {
-          json = jsonDecode(res.data!);
+          json = list;
         });
       }
     } catch (e) {
-      context.showMessage(message: "Network error".tl);
+      Log.error("Comic source list", e.toString());
       if (mounted) {
+        context.showMessage(message: "Network error".tl);
         setState(() {
           json = [];
         });
@@ -509,24 +651,18 @@ class _ComicSourceListState extends State<_ComicSourceList> {
             : Button.filled(
                 child: Text("Add".tl),
                 onPressed: () async {
-                  var fileName = json![index]["fileName"];
-                  var url = json![index]["url"];
-                  if (url == null || !(url.toString()).isURL) {
-                    var listUrl =
-                        appdata.settings['comicSourceListUrl'] as String;
-                    if (listUrl
-                        .replaceFirst("https://", "")
-                        .replaceFirst("http://", "")
-                        .contains("/")) {
-                      url =
-                          listUrl.substring(0, listUrl.lastIndexOf("/") + 1) +
-                          fileName;
-                    } else {
-                      url = '$listUrl/$fileName';
-                    }
+                  // Relative entries belong to the list on screen, which is
+                  // only saved to the settings when this page closes.
+                  final url = ComicSourcePage.resolveSourceUrl(
+                    controller.text.trim(),
+                    json![index],
+                  );
+                  if (url == null) {
+                    context.showMessage(message: "Invalid url config".tl);
+                    return;
                   }
                   await widget.onAdd(url);
-                  setState(() {});
+                  if (mounted) setState(() {});
                 },
               ).fixHeight(32);
 
@@ -634,16 +770,30 @@ class _EditFilePage extends StatefulWidget {
 
 class __EditFilePageState extends State<_EditFilePage> {
   var current = '';
+  var original = '';
 
   @override
   void initState() {
     super.initState();
-    current = File(widget.path).readAsStringSync();
+    // A broken script may not even be valid UTF-8; it must still open.
+    current = original = utf8.decode(
+      File(widget.path).readAsBytesSync(),
+      allowMalformed: true,
+    );
   }
 
   @override
   void dispose() {
-    File(widget.path).writeAsStringSync(current);
+    if (current != original) {
+      try {
+        // Replace in one step, so an interrupted save keeps the old script.
+        final temp = File('${widget.path}.tmp');
+        temp.writeAsStringSync(current, flush: true);
+        temp.renameSync(widget.path);
+      } catch (e) {
+        Log.error("Edit comic source", e.toString());
+      }
+    }
     widget.onExit();
     super.dispose();
   }
@@ -682,6 +832,7 @@ class _CheckUpdatesButtonState extends State<_CheckUpdatesButton> {
       isLoading = true;
     });
     var count = await ComicSourcePage.checkComicSourceUpdate();
+    if (!mounted) return;
     if (count == -1) {
       context.showMessage(message: "Network error".tl);
     } else if (count == 0) {
@@ -697,7 +848,7 @@ class _CheckUpdatesButtonState extends State<_CheckUpdatesButton> {
   void showUpdateDialog() async {
     var text = ComicSourceManager().availableUpdates.entries
         .map((e) {
-          return "${ComicSource.find(e.key)!.name}: ${e.value}";
+          return "${ComicSource.find(e.key)?.name ?? e.key}: ${e.value}";
         })
         .join("\n");
     bool doUpdate = false;
@@ -957,16 +1108,19 @@ class _SliverComicSourceState extends State<_SliverComicSource> {
               }
             }
           } else {
-            current =
-                item.value['options'].firstWhere(
-                  (e) => e['value'] == current,
-                )['text'] ??
-                current;
+            // A script update may drop the saved option; the setting has to
+            // stay visible so it can be changed.
+            for (var option in item.value['options']) {
+              if (option['value'] == current) {
+                current = option['text'] ?? current;
+                break;
+              }
+            }
           }
           yield ListTile(
             title: Text((item.value['title'] as String).ts(source.key)),
             trailing: Select(
-              current: (current as String).ts(source.key),
+              current: (current ?? '').toString().ts(source.key),
               values: (item.value['options'] as List)
                   .map<String>(
                     (e) => ((e['text'] ?? e['value']) as String).ts(source.key),
@@ -1068,6 +1222,7 @@ class _SliverComicSourceState extends State<_SliverComicSource> {
           title: Text("Re-login".tl),
           subtitle: Text("Click if login expired".tl),
           onTap: () async {
+            if (_reLogin[source.key] == true) return;
             if (source.data["account"] == null) {
               context.showMessage(message: "No data".tl);
               return;
@@ -1077,14 +1232,14 @@ class _SliverComicSourceState extends State<_SliverComicSource> {
             });
             final List account = source.data["account"];
             var res = await source.account!.login!(account[0], account[1]);
+            _reLogin[source.key] = false;
+            if (!mounted) return;
             if (res.error) {
               context.showMessage(message: res.errorMessage!);
             } else {
               context.showMessage(message: "Success".tl);
             }
-            setState(() {
-              _reLogin[source.key] = false;
-            });
+            setState(() {});
           },
           trailing: loading
               ? const SizedBox.square(
@@ -1098,7 +1253,18 @@ class _SliverComicSourceState extends State<_SliverComicSource> {
         title: Text("Log out".tl),
         onTap: () {
           source.data["account"] = null;
-          source.account?.logout();
+          try {
+            source.account?.logout();
+          } catch (e, s) {
+            // The script's hook must not keep the account saved.
+            Log.error("ComicSourcePage", "Logout failed: $e\n$s");
+          }
+          // Otherwise requests keep sending the session cookies.
+          try {
+            SingleInstanceCookieJar.instance?.deleteForSource(source.key);
+          } catch (e, s) {
+            Log.error("ComicSourcePage", "Could not clear cookies: $e\n$s");
+          }
           NetworkCacheManager().clear();
           source.saveData();
           ComicSourceManager().notifyStateChange();
@@ -1231,6 +1397,8 @@ class _LoginPageState extends State<_LoginPage> {
   }
 
   void login() {
+    // Enter in the password field bypasses the loading button.
+    if (loading) return;
     if (widget.config.login != null) {
       if (username.isEmpty || password.isEmpty) {
         showToast(
@@ -1244,15 +1412,14 @@ class _LoginPageState extends State<_LoginPage> {
         loading = true;
       });
       widget.config.login!(username, password).then((value) {
+        if (!mounted) return;
         if (value.error) {
           context.showMessage(message: value.errorMessage!);
           setState(() {
             loading = false;
           });
         } else {
-          if (mounted) {
-            context.pop();
-          }
+          context.pop();
         }
       });
     } else if (widget.config.validateCookies != null) {
@@ -1266,8 +1433,9 @@ class _LoginPageState extends State<_LoginPage> {
         if (value) {
           widget.source.data['account'] = 'ok';
           widget.source.saveData();
-          context.pop();
-        } else {
+          // Leaving during validation must not pop the page underneath.
+          if (mounted) context.pop();
+        } else if (mounted) {
           context.showMessage(message: "Invalid cookies".tl);
           setState(() {
             loading = false;
@@ -1304,6 +1472,7 @@ class _LoginPageState extends State<_LoginPage> {
           SingleInstanceCookieJar.instance?.saveFromResponse(
             Uri.parse(url),
             cookies,
+            sourceKey: widget.source.key,
           );
           success = true;
         } finally {
@@ -1369,11 +1538,13 @@ class _LoginPageState extends State<_LoginPage> {
           var cookiesMap = await webview.getCookies(url);
           var cookies = <io.Cookie>[];
           cookiesMap.forEach((key, value) {
-            cookies.add(io.Cookie(key, value));
+            final cookie = tryCreateCookie(key, value);
+            if (cookie != null) cookies.add(cookie);
           });
           SingleInstanceCookieJar.instance?.saveFromResponse(
             Uri.parse(url),
             cookies,
+            sourceKey: widget.source.key,
           );
           var localStorageJson = await webview.evaluateJavascript(
             "JSON.stringify(window.localStorage);",

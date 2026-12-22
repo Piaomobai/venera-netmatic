@@ -5,9 +5,12 @@ import 'package:venera_netmatic/foundation/async_control.dart';
 import 'package:venera_netmatic/foundation/comic_type.dart';
 import 'package:venera_netmatic/foundation/favorites.dart';
 import 'package:venera_netmatic/foundation/log.dart';
+import 'package:venera_netmatic/foundation/res.dart';
+import 'package:venera_netmatic/foundation/scheduler/source_failure_guard.dart';
 import 'package:venera_netmatic/foundation/scheduler/store.dart';
 import 'package:venera_netmatic/foundation/scheduler/task.dart';
 import 'package:venera_netmatic/foundation/scheduler/tasks/comic_download_planner.dart';
+import 'package:venera_netmatic/utils/request_throttle.dart';
 import 'package:venera_netmatic/utils/translations.dart';
 
 /// Scans comic sources' ranking lists and reports comics that were not listed
@@ -174,7 +177,9 @@ class RankingMonitorRunner extends SchedulableRunner {
         .configValue('pagesPerOption', 1)
         .clamp(1, 20);
     final throttleMs = context.configValue('throttleMs', 300).clamp(0, 10000);
-    final forgetAfterDays = context.configValue('forgetAfterDays', 90);
+    final forgetAfterDays = context
+        .configValue('forgetAfterDays', 90)
+        .clamp(0, 36500);
     final maxNew = context.configValue('maxNewPerRun', 50).clamp(1, 10000);
 
     final autoDownload = context.configValue('autoDownload', false);
@@ -188,6 +193,7 @@ class RankingMonitorRunner extends SchedulableRunner {
     // A comic can be listed by more than one option (and by more than one page),
     // so de-duplicate within the run as well as against the store.
     final discoveredIds = <String>{};
+    final guard = SourceFailureGuard();
 
     for (var index = 0; index < sources.length; index++) {
       context.throwIfCancelled();
@@ -207,12 +213,22 @@ class RankingMonitorRunner extends SchedulableRunner {
 
       for (final option in options) {
         context.throwIfCancelled();
+        if (guard.isBlocked(source.key)) break;
+        // Waits before every request but the first, including after a failure.
+        if (optionsScanned > 0 && throttleMs > 0) {
+          await context.wait(
+            Future<void>.delayed(Duration(milliseconds: throttleMs)),
+          );
+        }
         optionsScanned++;
         final scan = await scanOption(
           ranking,
           option,
           pagesPerOption,
           logLabel: '${source.key}/$option',
+          sourceKey: source.key,
+          isCancelled: () => context.isCancelled,
+          pageDelay: Duration(milliseconds: throttleMs),
           checkCancelled: context.throwIfCancelled,
           onPage: (page) => context.reportProgress(
             message: '@a / @b / page @c'.tlParams({
@@ -231,8 +247,17 @@ class RankingMonitorRunner extends SchedulableRunner {
               'c': scan.error!,
             }),
           );
+          if (guard.failed(source.key, scan.error)) {
+            context.log(
+              'Stopped checking @a after repeated failures: @b'.tlParams({
+                'a': source.name,
+                'b': scan.error!,
+              }),
+            );
+          }
           continue;
         }
+        guard.succeeded(source.key);
 
         for (final comic in scan.comics) {
           context.throwIfCancelled();
@@ -263,12 +288,6 @@ class RankingMonitorRunner extends SchedulableRunner {
             'd': discovered.length,
           }),
         );
-
-        if (throttleMs > 0) {
-          await context.wait(
-            Future<void>.delayed(Duration(milliseconds: throttleMs)),
-          );
-        }
       }
 
       context.reportProgress(
@@ -301,6 +320,7 @@ class RankingMonitorRunner extends SchedulableRunner {
       discovered,
       maxNew: maxNew,
       throttleMs: throttleMs,
+      guard: guard,
     );
 
     final leftForNextRun = discovered.length - followUp.completed;
@@ -358,7 +378,8 @@ class RankingMonitorRunner extends SchedulableRunner {
     return TaskRunOutcome(
       success: !failed,
       error: failed ? parts.join(', ') : null,
-      requestRetry: failed,
+      // Retrying a minute after a rate limit would only extend it.
+      requestRetry: failed && !guard.rateLimited,
       message: parts.join(', '),
       summary: summary,
     );
@@ -525,20 +546,47 @@ class RankingMonitorRunner extends SchedulableRunner {
     void Function()? checkCancelled,
     void Function(int page)? onPage,
     Duration requestTimeout = const Duration(seconds: 60),
+    Duration pageDelay = Duration.zero,
+    String? sourceKey,
+    bool Function()? isCancelled,
   }) async {
     final comics = <Comic>[];
     var pagesRead = 0;
+
+    // With a [sourceKey], pages share the per-source queue and rate limit
+    // cooldown with searches. Waiting there does not count against the timeout.
+    Future<Res<List<Comic>>> request(
+      Future<Res<List<Comic>>> Function() send,
+    ) async {
+      final res = await waitCancellable(
+        sourceKey == null
+            ? send()
+            : SourceRequestThrottle.instance.run(
+                sourceKey,
+                send,
+                maxRetries: 0,
+                requestTimeout: requestTimeout,
+                isCancelled: isCancelled,
+              ),
+        checkCancelled: () => checkCancelled?.call(),
+        // The throttle times the request itself; this only bounds the wait
+        // for the queue and a cooldown, which may take up to ten minutes.
+        timeout: sourceKey == null
+            ? requestTimeout
+            : requestTimeout + const Duration(minutes: 15),
+      );
+      checkCancelled?.call();
+      return res;
+    }
+
     try {
       final load = ranking.load;
       if (load != null) {
         for (var page = 1; page <= pages; page++) {
           checkCancelled?.call();
+          if (page > 1) await _pause(pageDelay, checkCancelled);
           onPage?.call(page);
-          final res = await waitCancellable(
-            load(option, page),
-            checkCancelled: () => checkCancelled?.call(),
-            timeout: requestTimeout,
-          );
+          final res = await request(() => load(option, page));
           pagesRead++;
           if (res.error) {
             return RankingOptionScan(
@@ -562,12 +610,9 @@ class RankingMonitorRunner extends SchedulableRunner {
         String? cursor;
         for (var page = 0; page < pages; page++) {
           checkCancelled?.call();
+          if (page > 0) await _pause(pageDelay, checkCancelled);
           onPage?.call(page + 1);
-          final res = await waitCancellable(
-            loadNext(option, cursor),
-            checkCancelled: () => checkCancelled?.call(),
-            timeout: requestTimeout,
-          );
+          final res = await request(() => loadNext(option, cursor));
           pagesRead++;
           if (res.error) {
             return RankingOptionScan(
@@ -595,11 +640,23 @@ class RankingMonitorRunner extends SchedulableRunner {
     }
   }
 
+  static Future<void> _pause(
+    Duration delay,
+    void Function()? checkCancelled,
+  ) async {
+    if (delay <= Duration.zero) return;
+    await waitCancellable(
+      Future<void>.delayed(delay),
+      checkCancelled: () => checkCancelled?.call(),
+    );
+  }
+
   Future<_FollowUpResult> _applyFollowUpActions(
     TaskRunContext context,
     List<_DiscoveredComic> discovered, {
     required int maxNew,
     required int throttleMs,
+    required SourceFailureGuard guard,
   }) async {
     final autoFavorite = context.configValue('autoFavorite', false);
     final autoDownload = context.configValue('autoDownload', false);
@@ -627,22 +684,40 @@ class RankingMonitorRunner extends SchedulableRunner {
         break;
       }
       context.throwIfCancelled();
+      if (guard.isBlocked(item.source.key)) continue;
+      // Waits before every request but the first, including after a failure.
+      if (processed > 0 && throttleMs > 0) {
+        await context.wait(
+          Future<void>.delayed(Duration(milliseconds: throttleMs)),
+        );
+      }
       processed++;
       final work = item.work;
       final attempts = attemptNamespace(item.source.key);
       if (store.isOpen) store.markSeen(attempts, work.attemptKey);
 
+      String? loadError;
       final details = await ComicDownloadPlanner.loadDetails(
         item.source,
         item.comic.id,
         context: context,
+        onError: (message) => loadError = message,
       );
       if (details == null) {
         // Not remembered: an unreadable comic has to be retried, and doing
         // that is what stops the whole feature from silently missing titles.
         detailFailures++;
+        if (guard.failed(item.source.key, loadError)) {
+          context.log(
+            'Stopped checking @a after repeated failures: @b'.tlParams({
+              'a': item.source.name,
+              'b': loadError ?? '',
+            }),
+          );
+        }
         continue;
       }
+      guard.succeeded(item.source.key);
 
       var settled = true;
       if (work.favorite) {
@@ -688,12 +763,6 @@ class RankingMonitorRunner extends SchedulableRunner {
         progress: processed / maxNew,
         message: 'Processing @a'.tlParams({'a': item.comic.title}),
       );
-
-      if (throttleMs > 0) {
-        await context.wait(
-          Future<void>.delayed(Duration(milliseconds: throttleMs)),
-        );
-      }
     }
 
     return _FollowUpResult(

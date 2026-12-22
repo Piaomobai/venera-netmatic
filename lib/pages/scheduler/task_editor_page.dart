@@ -96,7 +96,8 @@ class _TaskEditorPageState extends State<TaskEditorPage> {
     _autoFavorite = _boolConfig('autoFavorite');
     _autoDownload = _boolConfig('autoDownload');
     _scope = _stringConfig('scope', IncrementalDownloadRunner.scopeFavorites);
-    _nasConnectionId = _config('nasConnectionId') as String?;
+    final nas = _config('nasConnectionId');
+    _nasConnectionId = nas is String ? nas : null;
   }
 
   @override
@@ -915,7 +916,8 @@ class _TaskEditorPageState extends State<TaskEditorPage> {
           ).text.trim(),
         );
         if (minutes == null ||
-            minutes < ScheduleSpec.minimumInterval.inMinutes) {
+            minutes < ScheduleSpec.minimumInterval.inMinutes ||
+            minutes > ScheduleSpec.maximumInterval.inMinutes) {
           return null;
         }
         return ScheduleSpec.everyInterval(Duration(minutes: minutes));
@@ -1055,8 +1057,11 @@ class _TaskEditorPageState extends State<TaskEditorPage> {
       return;
     }
 
+    // Apply the edits to the task as it is now: it may have run while the
+    // editor was open, and `existing` would put back its old next run time,
+    // result and download position.
     engine.updateTask(
-      existing.copyWith(
+      (engine.findTask(existing.id) ?? existing).copyWith(
         name: name,
         schedule: schedule,
         config: config,

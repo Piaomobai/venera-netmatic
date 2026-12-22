@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/network/cache.dart';
 import 'package:venera_netmatic/network/cookie_jar.dart';
+import 'package:venera_netmatic/utils/request_throttle.dart';
 import 'cli.dart';
 import 'credentials.dart';
 
@@ -337,7 +338,8 @@ class SourceAuth {
         'Complete the required interaction in the GUI, then retry.',
       );
     }
-    if (text.contains('auth_rate_limited')) {
+    if (text.contains('auth_rate_limited') ||
+        SourceRequestThrottle.isRateLimited(text)) {
       return const CliException(
         'auth_rate_limited',
         'Login rate limited. Wait before retrying.',

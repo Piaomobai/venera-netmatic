@@ -114,15 +114,11 @@ void passCloudflare(CloudflareException e, void Function() onFinished) async {
         break;
       }
     }
-    SingleInstanceCookieJar.instance!.saveFromResponse(
-      uri,
-      List<io.Cookie>.generate(cookies.length, (index) {
-        var cookie = io.Cookie(
-            cookies.keys.elementAt(index), cookies.values.elementAt(index));
-        cookie.domain = domain;
-        return cookie;
-      }),
-    );
+    SingleInstanceCookieJar.instance!.saveFromResponse(uri, <io.Cookie>[
+      for (final entry in cookies.entries)
+        if (tryCreateCookie(entry.key, entry.value) case final cookie?)
+          cookie..domain = domain,
+    ]);
   }
 
   // windows version of package `flutter_inappwebview` cannot get some cookies

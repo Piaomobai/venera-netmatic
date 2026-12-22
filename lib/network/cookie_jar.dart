@@ -6,6 +6,17 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/foundation/app.dart';
 
+/// [Cookie] throws on characters browsers accept, such as a space. One such
+/// cookie must not abort a whole webview login.
+Cookie? tryCreateCookie(String name, String value) {
+  try {
+    return Cookie(name, value);
+  } on FormatException {
+    Log.warning("Network", "Skipped a cookie with invalid characters");
+    return null;
+  }
+}
+
 class CookieJarSql {
   late Database _db;
 
@@ -16,6 +27,20 @@ class CookieJarSql {
   }
 
   void init() {
+    try {
+      _open();
+    } on SqliteException catch (e) {
+      // 11: SQLITE_CORRUPT, 26: SQLITE_NOTADB. The app cannot start without a
+      // cookie database, so keep the damaged file and begin a new one.
+      if (e.resultCode != 11 && e.resultCode != 26) rethrow;
+      Log.error("Network", "Cookie database is damaged: ${e.message}");
+      _db.dispose();
+      File(path).renameSync('$path.corrupt');
+      _open();
+    }
+  }
+
+  void _open() {
     _db = sqlite3.open(path);
     if (Platform.isMacOS || Platform.isLinux) {
       final permissions = Process.runSync('chmod', ['600', path]);

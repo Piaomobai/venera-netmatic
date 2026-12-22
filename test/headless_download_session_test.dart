@@ -187,6 +187,41 @@ void main() {
     },
   );
 
+  test('words after -- are data even when they look like flags', () {
+    final search = CliRequest.parse([
+      '--headless',
+      'search',
+      'key',
+      '--',
+      '--help',
+    ]);
+    expect(search.command, 'search');
+    expect(search.arguments, ['key', '--help']);
+    expect(
+      CliRequest.parse(['search', 'key', '--', '--headless']).arguments,
+      ['key', '--headless'],
+    );
+    expect(CliRequest.parse(['search', '--help']).command, 'help');
+  });
+
+  test('status pages a long queue', () async {
+    for (var i = 0; i < 5; i++) {
+      items.add(SessionDownload('c$i', items));
+    }
+    final page = session.statusPage(offset: 2, limit: 2);
+    expect(page['remaining'], 5);
+    expect((page['items'] as List).map((e) => e['comicId']), ['c2', 'c3']);
+    expect(page['nextOffset'], 4);
+    expect(session.statusPage(offset: 4, limit: 2)['nextOffset'], isNull);
+    expect((session.status['items'] as List).length, 5);
+    CliRequest.parse(['downloads', 'status', '--offset', '2', '--limit', '2']);
+    CliRequest.parse(['downloads', 'list', '--limit', '1000']);
+    expect(
+      () => CliRequest.parse(['downloads', 'list', '--limit', '1001']),
+      throwsA(isA<CliException>()),
+    );
+  });
+
   test('retry backoff is durable and other comics continue', () async {
     final first = SessionDownload('bad', items);
     final second = SessionDownload('good', items);
@@ -521,4 +556,27 @@ void main() {
       expect(session.completed, 1);
     },
   );
+
+  test('a damaged session file does not stop the worker starting', () async {
+    final file = File('${root.path}/download_session.json');
+    for (final contents in [
+      '{"schemaVersion":1,"enab',
+      '{"schemaVersion":1,"enabled":true,"state":"running"}',
+      '[]',
+    ]) {
+      await file.writeAsString(contents);
+      setupQueue();
+      await session.load();
+      expect(session.enabled, isFalse);
+      expect(session.state, 'idle');
+      expect(session.id, isNull);
+      expect(await file.exists(), isFalse);
+      await queue.shutdown();
+    }
+    expect(
+      root.listSync().where((e) => e.path.contains('.json.corrupt-')),
+      isNotEmpty,
+    );
+    setupQueue();
+  });
 }

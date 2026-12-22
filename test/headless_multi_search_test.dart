@@ -174,6 +174,22 @@ void main() {
     expect(excludedOnly.code, 'invalid_arguments');
   });
 
+  test('multi-search handles quoted tag syntax and contradictions', () async {
+    final quoted = await run([
+      'multi-search',
+      'female:"big breasts"',
+      '--sources',
+      '["multi-a"]',
+    ]);
+    final groups = (quoted.data as Map)['groups'] as List;
+    expect(groups.single['input'], 'female:"big breasts"');
+
+    queries.clear();
+    final contradiction = await run(['multi-search', '全彩', '-全彩']);
+    expect(contradiction.code, 'invalid_arguments');
+    expect(queries, isEmpty);
+  });
+
   test('search --filter keeps matching comics and reports conflicts', () async {
     final result = await run([
       'search',

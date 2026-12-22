@@ -5,6 +5,7 @@ import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/foundation/async_control.dart';
 import 'package:venera_netmatic/foundation/scheduler/task.dart';
 import 'package:venera_netmatic/network/download.dart';
+import 'package:venera_netmatic/utils/request_throttle.dart';
 
 /// What still has to be fetched, independent of any particular comic.
 ///
@@ -181,10 +182,12 @@ abstract final class ComicDownloadPlanner {
   }
 
   /// Fetches comic details, or null when the source cannot provide them.
+  /// [onError] receives the reason.
   static Future<ComicDetails?> loadDetails(
     ComicSource source,
     String comicId, {
     TaskRunContext? context,
+    void Function(String message)? onError,
   }) async {
     final load = source.loadComicInfo;
     if (load == null) {
@@ -193,13 +196,25 @@ abstract final class ComicDownloadPlanner {
     try {
       void check() => context?.throwIfCancelled();
       await waitCancellable(source.ensureInitialized(), checkCancelled: check);
-      final res = await waitCancellable(load(comicId), checkCancelled: check);
+      // Shares the per-source queue and rate limit cooldown with searches.
+      final res = await waitCancellable(
+        SourceRequestThrottle.instance.run(
+          source.key,
+          () => load(comicId),
+          maxRetries: 0,
+          requestTimeout: const Duration(minutes: 2),
+          isCancelled: () => context?.isCancelled ?? false,
+        ),
+        checkCancelled: check,
+      );
+      check();
       if (res.error) {
         Log.error(
           'Download',
           'Failed to load comic $comicId from ${source.key}: '
               '${res.errorMessage}',
         );
+        onError?.call(res.errorMessage!);
         return null;
       }
       return res.dataOrNull;
@@ -207,6 +222,7 @@ abstract final class ComicDownloadPlanner {
       rethrow;
     } catch (e, s) {
       Log.error('Download', 'Failed to load comic $comicId: $e', s);
+      onError?.call(e.toString());
       return null;
     }
   }

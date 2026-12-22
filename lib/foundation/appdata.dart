@@ -278,6 +278,7 @@ class Settings with ChangeNotifier {
     'multiTagSearchMaxQueries': 4, // 1 - 8
     'multiTagSearchPages': 1, // 1 - 3
     'multiTagStartStrategy': 'auto', // 多标签搜索起点：auto / input
+    'multiTagPreviewPages': 3, // 多源预览每个源最多扫描的页数：3 / 5 / 10
     'tagFilterStartStrategy': 'auto', // 标签页、分类页筛选起点：current / auto / input
     'tagFilterScanPages': 20, // 每次最多扫描的来源页数：20 / 50 / 100
     'tagFilterShowPartial': true, // 扫描停止后显示部分符合的结果

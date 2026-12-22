@@ -5,9 +5,12 @@ server (``mcp_server.py``). Each tool maps to one Headless command; results
 are the command's JSON ``data``.
 """
 import json
+import re
+
+from ai_filter import READ_COMMANDS
 
 PROTOCOL_VERSIONS = ('2025-06-18', '2025-03-26', '2024-11-05')
-SERVER_INFO = {'name': 'venera-netmatic', 'version': '2.8.1'}
+SERVER_INFO = {'name': 'venera-netmatic', 'version': '2.8.5'}
 INSTRUCTIONS = (
     'Tools for a comic library app. Search one source with venera_search, or '
     'several tags across sources with venera_multi_search. List results omit '
@@ -101,7 +104,9 @@ TOOLS = [
           ['sourceKey', 'comicId'], read_only=False),
     _tool('venera_downloads', 'Download queue and managed download session.',
           {'action': {'type': 'string',
-                      'enum': ['list', 'status', 'start', 'stop', 'resume']}},
+                      'enum': ['list', 'status', 'start', 'stop', 'resume']},
+           'offset': {'type': 'integer', 'minimum': 0},
+           'limit': {**_INT, 'maximum': 1000}},
           ['action'], read_only=False),
     _tool('venera_request', 'Read a submitted request by requestId, or cancel it.',
           {'requestId': _STR, 'cancel': _BOOL}, ['requestId']),
@@ -140,6 +145,71 @@ def _scan_options(args, p):
         _opt(args, name, p.get(key))
 
 
+def command_name(args):
+    """The command the worker will run, parsed exactly like CliRequest.parse.
+
+    Read-only clients are checked against this name, so any difference from the
+    Dart parser would let a write command through.
+    """
+    if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+        return None
+    if '--help' in (args[:args.index('--')] if '--' in args else args):
+        return 'help'
+    positional = []
+    literal = False
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        i += 1
+        if not literal and arg == '--':
+            literal = True
+            continue
+        if not literal and arg == '--update-comic-by-id-type':
+            # Takes the next two words as positional arguments.
+            positional.extend(args[i:i + 2])
+            i += 2
+            continue
+        if not literal and arg.startswith('--'):
+            name = arg[2:].split('=', 1)[0]
+            if '=' not in arg and name not in _FLAGS:
+                i += 1  # the option's value
+            continue
+        positional.append(arg)
+    if not positional:
+        return None
+    if positional[0] in _SINGLE_COMMANDS:
+        return positional[0]
+    return ' '.join(positional[:2])
+
+
+# Mirrors CliRequest: these flags take no value, these commands are one word.
+_FLAGS = {'json', 'yes', 'ignore-disheadless-log', 'disabled', 'run-on-start', 'enqueue-only',
+          'credentials-stdin', 'replace', 'no-fuzzy', 'partial', 'with-description'}
+_SINGLE_COMMANDS = {'help', 'search', 'multi-search', 'updatesubscribe'}
+
+
+def _typed(name, value, schema):
+    """Models often send a number for an ID or "false" for a boolean. Convert
+    the unambiguous cases and reject the rest before anything is submitted."""
+    kind = schema['type']
+    if value is None or kind == 'integer':  # the worker checks integer ranges
+        return value
+    if kind == 'boolean':
+        if isinstance(value, bool):
+            return value
+        if value in ('true', 'false'):
+            return value == 'true'
+    elif kind == 'string':
+        if isinstance(value, str):
+            return value
+        if type(value) is int:
+            return str(value)
+    elif isinstance(value, list) and all(type(v) in (str, int) for v in value):
+        return [str(v) for v in value]
+    raise ToolError(f'{name} must be of type {kind}'
+                    + (' (of strings)' if kind == 'array' else ''))
+
+
 def build_args(name, p):
     """Translate a tool call into Headless command arguments."""
     if not isinstance(p, dict):
@@ -153,6 +223,7 @@ def build_args(name, p):
     if missing or extra:
         raise ToolError('Missing: ' + ', '.join(missing) if missing
                         else 'Unknown arguments: ' + ', '.join(sorted(extra)))
+    p = {k: _typed(k, v, schema['properties'][k]) for k, v in p.items()}
     if name == 'venera_sources':
         return ['sources', 'list']
     if name == 'venera_search':
@@ -225,12 +296,13 @@ def build_args(name, p):
     if name == 'venera_downloads':
         if p['action'] not in ('list', 'status', 'start', 'stop', 'resume'):
             raise ToolError('Unknown downloads action')
-        return ['downloads', p['action']]
+        args = ['downloads', p['action']]
+        if p['action'] in ('list', 'status'):
+            for key in ('offset', 'limit'):
+                _opt(args, key, p.get(key))
+        return args
     if name == 'venera_command':
-        args = p['args']
-        if not all(isinstance(a, str) for a in args):
-            raise ToolError('args must be strings')
-        return list(args)
+        return p['args']
     raise ToolError(f'Unknown tool: {name}')
 
 
@@ -272,6 +344,8 @@ def handle(message, run_tool, read_only=False):
     if msg_id is None:
         return None  # notification, e.g. notifications/initialized
     params = message.get('params') or {}
+    if not isinstance(params, dict):
+        return _error(msg_id, -32602, 'params must be an object')
     if method == 'initialize':
         requested = params.get('protocolVersion')
         version = requested if requested in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0]
@@ -286,6 +360,8 @@ def handle(message, run_tool, read_only=False):
     if method == 'tools/call':
         name = params.get('name')
         arguments = params.get('arguments') or {}
+        if not isinstance(name, str):
+            return _error(msg_id, -32602, 'Tool name must be a string')
         if read_only and name in _WRITE_TOOLS and name != 'venera_command':
             return _ok(msg_id, {'content': [{'type': 'text', 'text': _text({
                 'code': 'read_only', 'message': 'This token is read-only.'})}],
@@ -294,10 +370,23 @@ def handle(message, run_tool, read_only=False):
             if name == 'venera_request':
                 if not isinstance(arguments, dict) or not arguments.get('requestId'):
                     raise ToolError('Missing: requestId')
-                item = run_tool('__request__', [arguments['requestId'],
-                                                bool(arguments.get('cancel'))])
+                request_id = arguments['requestId']
+                # The stdio server puts the ID in a URL path.
+                if not isinstance(request_id, str) \
+                        or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', request_id):
+                    raise ToolError('requestId must be the ID returned by an earlier call')
+                cancel = _typed('cancel', arguments.get('cancel'), {'type': 'boolean'})
+                item = run_tool('__request__', [request_id, bool(cancel)])
             else:
-                item = run_tool(name, build_args(name, arguments))
+                args = build_args(name, arguments)
+                # venera_command stays callable for read commands, so check
+                # what it would run here too (--read-only with a full token).
+                if read_only and name == 'venera_command' \
+                        and command_name(args) not in READ_COMMANDS:
+                    return _ok(msg_id, {'content': [{'type': 'text', 'text': _text({
+                        'code': 'read_only', 'message': 'This token is read-only.'})}],
+                        'isError': True})
+                item = run_tool(name, args)
         except ToolError as error:
             return _error(msg_id, -32602, str(error))
         return _ok(msg_id, tool_result(item))

@@ -88,16 +88,23 @@ class TaskRetryPolicy {
         'maxDelaySeconds': maxDelay.inSeconds,
       };
 
+  /// Persisted values are clamped: a zero delay or a huge attempt count from a
+  /// hand-edited or imported task would retry against a comic site in a loop.
   static TaskRetryPolicy fromJson(Map<String, dynamic> json) {
     try {
+      int read(String key, int fallback, int min, int max) =>
+          ((json[key] as num?) ?? fallback).clamp(min, max).toInt();
+      final initialDelay = read('initialDelaySeconds', 60, 30, 86400);
       return TaskRetryPolicy(
-        maxAttempts: (json['maxAttempts'] as num?)?.toInt() ?? 1,
-        initialDelay:
-            Duration(seconds: (json['initialDelaySeconds'] as num?)?.toInt() ?? 60),
+        maxAttempts: read('maxAttempts', 1, 1, 10),
+        initialDelay: Duration(seconds: initialDelay),
         backoffMultiplier:
-            (json['backoffMultiplier'] as num?)?.toDouble() ?? 2.0,
-        maxDelay:
-            Duration(seconds: (json['maxDelaySeconds'] as num?)?.toInt() ?? 3600),
+            ((json['backoffMultiplier'] as num?) ?? 2.0)
+                .clamp(1.0, 10.0)
+                .toDouble(),
+        maxDelay: Duration(
+          seconds: read('maxDelaySeconds', 3600, initialDelay, 86400),
+        ),
       );
     } catch (_) {
       return const TaskRetryPolicy();
@@ -237,18 +244,37 @@ class TaskDefinition {
   /// For interval schedules the interval is measured from [now], so a period
   /// spent offline (or a run that took longer than the interval) collapses into
   /// a single run instead of a burst of catch-up runs.
-  DateTime computeNextRun(DateTime now) {
-    final truncated =
-        DateTime(now.year, now.month, now.day, now.hour, now.minute);
+  ///
+  /// Pass [afterRun] when [now] is when a run ended: a cron expression such as
+  /// `* * * * *` then waits [ScheduleSpec.minimumInterval] like an interval
+  /// schedule has to.
+  DateTime computeNextRun(DateTime now, {bool afterRun = false}) {
+    final truncated = truncateToMinute(now);
     if (schedule.type == ScheduleType.interval) {
       return truncated.add(schedule.interval!);
     }
-    return schedule.nextAfter(truncated) ??
-        truncated.add(const Duration(hours: 24));
+    final from = afterRun && schedule.type == ScheduleType.cron
+        ? truncated.add(
+            ScheduleSpec.minimumInterval - const Duration(minutes: 1),
+          )
+        : truncated;
+    return schedule.nextAfter(from) ?? truncated.add(const Duration(hours: 24));
   }
 
+  /// Drops the seconds from [time]. Rebuilding a DateTime from its wall-clock
+  /// fields instead would move an instant in the hour repeated by a daylight
+  /// saving change one hour into the past.
+  static DateTime truncateToMinute(DateTime time) => time.subtract(
+    Duration(
+      seconds: time.second,
+      milliseconds: time.millisecond,
+      microseconds: time.microsecond,
+    ),
+  );
+
   /// Backoff applied after a failed run, or null when the retry budget is spent
-  /// and the task should simply wait for its next scheduled time.
+  /// and the task should simply wait for its next scheduled time. The budget is
+  /// per scheduled run: the next one that fails is retried again.
   ///
   /// Called on the task *after* [consecutiveFailures] has been incremented, so
   /// that value counts the failures so far and the upcoming run would be
@@ -257,8 +283,8 @@ class TaskDefinition {
     if (!retry.retriesEnabled) {
       return null;
     }
-    final nextAttempt = consecutiveFailures + 1;
-    if (nextAttempt > retry.maxAttempts) {
+    final nextAttempt = consecutiveFailures % retry.maxAttempts + 1;
+    if (nextAttempt == 1) {
       return null;
     }
     return now.add(retry.delayBeforeAttempt(nextAttempt));
@@ -560,7 +586,10 @@ class TaskRunContext {
 
 /// Thrown by a runner when it observes a cancellation request.
 class TaskCancelledException implements Exception {
-  const TaskCancelledException();
+  const TaskCancelledException([this.summary]);
+
+  /// What the runner had got through, such as the position to resume from.
+  final Map<String, dynamic>? summary;
 
   @override
   String toString() => 'Task cancelled';

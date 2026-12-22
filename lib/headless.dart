@@ -208,7 +208,7 @@ Future<void> runHeadlessMode(List<String> args) async {
   // bypassing Dart's print zone. Keep the CLI protocol on a separate copy of
   // the original stdout and send native diagnostics to stderr on Linux.
   _LinuxProtocolOutput? linuxOutput;
-  final json = args.contains('--json');
+  final json = args.takeWhile((a) => a != '--').contains('--json');
   final control = CliControl();
   Timer? timeout;
   final signals = <StreamSubscription<ProcessSignal>>[];

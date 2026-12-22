@@ -13,6 +13,7 @@ import 'package:venera_netmatic/foundation/nas/nas_library.dart';
 import 'package:venera_netmatic/foundation/nas/nas_manager.dart';
 import 'package:venera_netmatic/foundation/nas/nas_remote_client.dart';
 import 'package:venera_netmatic/foundation/res.dart';
+import 'package:venera_netmatic/foundation/scheduler/source_failure_guard.dart';
 import 'package:venera_netmatic/foundation/scheduler/engine.dart';
 import 'package:venera_netmatic/foundation/scheduler/schedule.dart';
 import 'package:venera_netmatic/foundation/scheduler/task.dart';
@@ -605,11 +606,18 @@ class HeadlessCommands {
         }
         return CliResult(job);
       case 'downloads list':
+        final tasks = [
+          ...local.downloadingTasks.map(queueItem),
+          ...local.unavailableDownloads.map(unavailableItem),
+        ];
+        final offset = request.integer('offset', 0);
+        final limit = request.integer('limit', 1000, min: 1, max: 1000);
         return CliResult({
-          'tasks': [
-            ...local.downloadingTasks.map(queueItem),
-            ...local.unavailableDownloads.map(unavailableItem),
-          ],
+          'total': tasks.length,
+          'offset': offset,
+          'limit': limit,
+          'nextOffset': offset + limit < tasks.length ? offset + limit : null,
+          'tasks': tasks.skip(offset).take(limit).toList(),
         });
       case 'downloads start':
       case 'downloads resume':
@@ -624,7 +632,12 @@ class HeadlessCommands {
           );
         }
         if (request.command == 'downloads status') {
-          return CliResult(session.status);
+          return CliResult(
+            session.statusPage(
+              offset: request.integer('offset', 0),
+              limit: request.integer('limit', 1000, min: 1, max: 1000),
+            ),
+          );
         }
         if (request.command == 'downloads stop') return session.stop();
         if (request.command == 'downloads step') {
@@ -1015,11 +1028,28 @@ class HeadlessCommands {
     }
     var errors = 0;
     var updated = 0;
+    final guard = SourceFailureGuard();
     for (var i = 0; i < comics.length; i++) {
       control.check();
-      final result = await network(updateComic(comics[i], folder));
-      if (result.errorMessage != null) errors++;
-      if (result.updated) updated++;
+      final sourceKey = '${comics[i].type.value}';
+      if (guard.isBlocked(sourceKey)) {
+        errors++;
+      } else {
+        final result = await network(
+          updateComic(
+            comics[i],
+            folder,
+            isCancelled: () => control.cancelled || control.timedOut,
+          ),
+        );
+        if (result.errorMessage == null) {
+          guard.succeeded(sourceKey);
+        } else {
+          guard.failed(sourceKey, result.errorMessage);
+          errors++;
+        }
+        if (result.updated) updated++;
+      }
       report({
         'current': i + 1,
         'total': comics.length,
@@ -1213,8 +1243,11 @@ class HeadlessCommands {
       );
     }
     final schedule = ScheduleSpec.fromJson(json);
-    if (schedule == null) {
-      final reason = ScheduleSpec.jsonError(json);
+    // `update` would otherwise accept a cron expression that never matches,
+    // which then runs daily on the fallback.
+    if (schedule == null || schedule.validationError() != null) {
+      final reason =
+          schedule?.validationError() ?? ScheduleSpec.jsonError(json);
       throw CliException(
         'invalid_arguments',
         'Invalid schedule${reason == null ? '' : ': $reason'}. Examples: '
@@ -1244,7 +1277,14 @@ class HeadlessCommands {
       throw CliException('invalid_arguments', error, exitCode: 2);
     }
     final nas = config['nasConnectionId'];
-    if (nas != null) connection(nas as String);
+    if (nas != null && nas is! String) {
+      throw const CliException(
+        'invalid_arguments',
+        'nasConnectionId must be a string.',
+        exitCode: 2,
+      );
+    }
+    if (nas is String) connection(nas);
     final scope = config['scope'] ?? IncrementalDownloadRunner.scopeFavorites;
     final folder = config['favoriteFolder'];
     if (checkFolder &&

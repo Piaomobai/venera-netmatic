@@ -1,15 +1,24 @@
 part of 'comic_source.dart';
 
 /// return true if ver1 > ver2
+///
+/// Versions come from source scripts and source lists, so short or odd forms
+/// (`1.0`, `v2`, empty) must not throw: a missing part counts as 0.
 bool compareSemVer(String ver1, String ver2) {
-  ver1 = ver1.replaceFirst("-", ".");
-  ver2 = ver2.replaceFirst("-", ".");
+  ver1 = ver1.trim().replaceFirst(RegExp(r'^[vV]'), '').replaceFirst("-", ".");
+  ver2 = ver2.trim().replaceFirst(RegExp(r'^[vV]'), '').replaceFirst("-", ".");
   List<String> v1 = ver1.split('.');
   List<String> v2 = ver2.split('.');
 
+  int part(List<String> parts, int i) =>
+      int.tryParse(
+        RegExp(r'^\d+').stringMatch(parts.elementAtOrNull(i) ?? '') ?? '',
+      ) ??
+      0;
+
   for (int i = 0; i < 3; i++) {
-    int num1 = int.parse(v1[i]);
-    int num2 = int.parse(v2[i]);
+    int num1 = part(v1, i);
+    int num2 = part(v2, i);
 
     if (num1 > num2) {
       return true;
@@ -80,10 +89,29 @@ class ComicSourceParser {
 
   String? _name;
 
+  /// Turns the last part of a URL or an imported file name into a safe script
+  /// file name. Only `*.js` files are loaded at start-up.
+  static String scriptFileName(String name) {
+    name = name
+        .split(RegExp(r'[?#]'))
+        .first
+        .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f]'), '_');
+    if (name.endsWith(".js")) name = name.substring(0, name.length - 3);
+    if (name.replaceAll('.', '').trim().isEmpty) name = "source";
+    return "$name.js";
+  }
+
+  /// Replaces a script in one step: being killed mid-write must not leave half
+  /// a script behind.
+  static Future<void> writeScript(String path, String js) async {
+    final temp = File('$path.tmp');
+    await temp.writeAsString(js, flush: true);
+    await temp.rename(path);
+  }
+
   Future<ComicSource> createAndParse(String js, String fileName) async {
-    if (!fileName.endsWith("js")) {
-      fileName = "$fileName.js";
-    }
+    fileName = scriptFileName(fileName);
+    final baseName = fileName.substring(0, fileName.length - 3);
     var file = File(FilePath.join(App.dataPath, "comic_source", fileName));
     if (file.existsSync()) {
       int i = 0;
@@ -92,13 +120,13 @@ class ComicSourceParser {
           FilePath.join(
             App.dataPath,
             "comic_source",
-            "${fileName.split('.').first}($i).js",
+            "$baseName($i).js",
           ),
         );
         i++;
       }
     }
-    await file.writeAsString(js);
+    await writeScript(file.path, js);
     try {
       return await parse(js, file.path);
     } catch (e) {
@@ -147,7 +175,7 @@ class ComicSourceParser {
         (throw ComicSourceParseException('version is required'));
     var minAppVersion = JsEngine().runCode("this['temp'].minAppVersion");
     var url = JsEngine().runCode("this['temp'].url");
-    if (minAppVersion != null) {
+    if (minAppVersion != null && minAppVersion != "") {
       if (compareSemVer(minAppVersion, App.version.split('-').first)) {
         throw ComicSourceParseException(
           "minAppVersion @version is required".tlParams({
@@ -220,15 +248,20 @@ class ComicSourceParser {
     }
   }
 
+  /// A source may omit whole sections (no `search`, no `comic`, ...), so every
+  /// step of the path is optional.
+  String _path(String index) => index.split(RegExp(r'\??\.')).join('?.');
+
   bool _checkExists(String index) {
+    final path = _path(index);
     return JsEngine().runCode(
-      "ComicSource.sources.$_key.$index !== null "
-      "&& ComicSource.sources.$_key.$index !== undefined",
+      "ComicSource.sources.$_key.$path !== null "
+      "&& ComicSource.sources.$_key.$path !== undefined",
     );
   }
 
   dynamic _getValue(String index) {
-    return JsEngine().runCode("ComicSource.sources.$_key.$index");
+    return JsEngine().runCode("ComicSource.sources.$_key.${_path(index)}");
   }
 
   AccountConfig? _loadAccountConfig() {
@@ -508,7 +541,7 @@ class ComicSourceParser {
         continue;
       }
       List? categories = c["categories"];
-      if (categories == null || categories[0] is Map) {
+      if (categories == null || categories.isEmpty || categories[0] is Map) {
         // new format
         final String name = c["name"];
         final String type = c["type"];
@@ -936,7 +969,7 @@ class ComicSourceParser {
   FavoriteData? _loadFavoriteData() {
     if (!_checkExists("favorites")) return null;
 
-    final bool multiFolder = _getValue("favorites.multiFolder");
+    final bool multiFolder = _getValue("favorites.multiFolder") == true;
     final bool? isOldToNewSort = _getValue("favorites.isOldToNewSort");
     final bool? singleFolderForSingleComic = _getValue(
       "favorites.singleFolderForSingleComic",

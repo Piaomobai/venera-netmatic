@@ -63,6 +63,15 @@ class _SchedulerPageState extends State<SchedulerPage> {
     _onEngineChanged();
   }
 
+  void _runNow(TaskDefinition task) {
+    // One task runs at a time; say so instead of ignoring the tap.
+    if (engine.isBusy) {
+      context.showMessage(message: 'Another task is running'.tl);
+      return;
+    }
+    engine.runNow(task.id);
+  }
+
   Future<void> _confirmDelete(TaskDefinition task) async {
     await showConfirmDialog(
       context: context,
@@ -126,7 +135,7 @@ class _SchedulerPageState extends State<SchedulerPage> {
                   task: task,
                   isActive: engine.activeTaskId == task.id,
                   onToggle: (value) => engine.setEnabled(task.id, value),
-                  onRunNow: () => engine.runNow(task.id),
+                  onRunNow: () => _runNow(task),
                   onEdit: () => _editTask(task),
                   onHistory: () => _showHistory(task),
                   onDelete: () => _confirmDelete(task),

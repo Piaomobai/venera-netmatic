@@ -319,4 +319,68 @@ void main() {
       }
     },
   );
+
+  test('a filter that is not a JSON array is rejected before any request', () {
+    for (final args in [
+      ['search', 's', 'q', '--filter', '全彩'],
+      ['tags', 'search', 's', 'n', 't', '--filter=[1]'],
+      ['categories', 'get', 's', 'c', '--filter', '{}'],
+    ]) {
+      expect(
+        () => CliRequest.parse(args),
+        throwsA(
+          isA<CliException>().having((e) => e.message, 'message',
+              contains('--filter must be a JSON array')),
+        ),
+      );
+    }
+  });
+
+  test('a misspelled option is named in the error', () {
+    for (final args in [
+      // Without a value this used to read as "Missing value".
+      ['comic', 'get', 's', '1', '--with-descripton'],
+      // Here it swallows a positional argument.
+      ['comic', 'get', '--with-descripton', 's', '1'],
+    ]) {
+      expect(
+        () => CliRequest.parse(args),
+        throwsA(
+          isA<CliException>().having((e) => e.message, 'message',
+              contains('Unsupported option --with-descripton for comic get')),
+        ),
+      );
+    }
+    expect(
+      () => CliRequest.parse(['search', 's', 'q', '--page']),
+      throwsA(
+        isA<CliException>().having(
+            (e) => e.message, 'message', 'Missing value for --page.'),
+      ),
+    );
+  });
+
+  test('a damaged job journal is set aside instead of failing forever', () async {
+    final temp = await Directory.systemTemp.createTemp('headless-jobs-');
+    try {
+      final file = File('${temp.path}/headless_jobs.json');
+      for (final contents in <List<int>>[
+        '[{"id":'.codeUnits,
+        [0xff, 0xfe, 0x00],
+        '{"not":"a list"}'.codeUnits,
+      ]) {
+        await file.writeAsBytes(contents);
+        final jobs = CliJobs(temp.path);
+        await jobs.load();
+        expect(jobs.all, isEmpty);
+        expect(await file.exists(), isFalse);
+      }
+      expect(
+        temp.listSync().where((e) => e.path.contains('.json.corrupt-')),
+        isNotEmpty,
+      );
+    } finally {
+      await temp.delete(recursive: true);
+    }
+  });
 }

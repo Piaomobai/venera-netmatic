@@ -38,10 +38,14 @@ extension MultiSearchCommands on HeadlessCommands {
         exitCode: 2,
       );
     }
-    final input = args
-        .map((a) => a.contains(RegExp(r'\s')) ? '"$a"' : a)
-        .join(' ');
-    final terms = splitMultiTagInput(input);
+    // An argument containing spaces is one tag, e.g. `female:"big breasts"`.
+    final terms = {
+      for (final a in args)
+        if (a.trim().contains(RegExp(r'\s')))
+          cleanSearchTerm(a)
+        else
+          ...splitMultiTagInput(a),
+    }..remove('');
     final fuzzy =
         !request.options.containsKey('no-fuzzy') &&
         appdata.settings['multiTagSearchFuzzy'] != false;
@@ -57,6 +61,15 @@ extension MultiSearchCommands on HeadlessCommands {
       throw const CliException(
         'invalid_arguments',
         'Provide at least one tag that is not excluded.',
+        exitCode: 2,
+      );
+    }
+    final conflict = findContradiction(groups, expander.normalize);
+    if (conflict != null) {
+      throw CliException(
+        'invalid_arguments',
+        '-${conflict.$2.input} excludes ${conflict.$1.input}, '
+            'so nothing can match.',
         exitCode: 2,
       );
     }

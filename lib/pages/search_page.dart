@@ -101,7 +101,7 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   void findSuggestions() {
-    var text = controller.text.split(" ").last;
+    var text = controller.text.split(RegExp(r'\s')).last;
     var suggestions = this.suggestions;
 
     suggestions.clear();
@@ -207,6 +207,8 @@ class _SearchPageState extends State<SearchPage> {
     searchSources = sources;
     if (!searchSources.contains(searchTarget)) {
       searchTarget = searchSources.firstOrNull ?? "";
+      // The chosen options belong to the previous source.
+      options = [];
     }
   }
 
@@ -434,15 +436,17 @@ class _SearchPageState extends State<SearchPage> {
     }
 
     void onSelected(String text, TranslationType? type) {
-      var words = controller.text.split(" ");
+      // Full-width spaces separate words too.
+      final input = controller.text.replaceAll(RegExp(r'\s'), ' ');
+      var words = input.split(' ');
       if (words.length >= 2 &&
           check("${words[words.length - 2]} ${words[words.length - 1]}", text,
               text.translateTagsToCN)) {
-        controller.text = controller.text.replaceLast(
+        controller.text = input.replaceLast(
             "${words[words.length - 2]} ${words[words.length - 1]}", "");
       } else {
         controller.text =
-            controller.text.replaceLast(words[words.length - 1], "");
+            input.replaceLast(words[words.length - 1], "");
       }
       final source = ComicSource.find(searchTarget);
       String insert;

@@ -12,6 +12,8 @@ abstract class OpenCC {
     _s2t = <int, int>{};
     _t2s = <int, int>{};
     for (var line in txt.split('\n')) {
+      // A Windows checkout may have turned the line endings into CRLF.
+      line = line.trimRight();
       if (line.isEmpty || line.startsWith('#') || line.length != 2) continue;
       var s = line.runes.elementAt(0);
       var t = line.runes.elementAt(1);

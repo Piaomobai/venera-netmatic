@@ -58,7 +58,11 @@ class DownloadSession {
     return operation;
   }
 
-  Map<String, dynamic> get status {
+  Map<String, dynamic> get status => statusPage();
+
+  /// [status] with one page of the queue in `items`. The default keeps a huge
+  /// queue within the service response limit.
+  Map<String, dynamic> statusPage({int offset = 0, int limit = 1000}) {
     final pending = tasks();
     final failed = pending
         .where((t) => _attempts[_key(t)]?['exhausted'] == true)
@@ -88,7 +92,12 @@ class DownloadSession {
       'nextRetryAt': retries.firstOrNull?.toIso8601String(),
       'activeRequestId': _stepId,
       'activeTask': queue.records[_stepId]?.progress,
+      'offset': offset,
+      'limit': limit,
+      'nextOffset': offset + limit < pending.length ? offset + limit : null,
       'items': pending
+          .skip(offset)
+          .take(limit)
           .map(
             (task) => {
               'sourceKey': task.comicType.sourceKey,
@@ -103,28 +112,18 @@ class DownloadSession {
   Future<void> load() async {
     final file = File('$directory/download_session.json');
     if (!await file.exists()) return;
-    final data = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-    if (data['schemaVersion'] != 1) {
+    final bytes = await file.readAsBytes();
+    Map<String, dynamic>? data;
+    try {
+      data = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+    } catch (_) {}
+    if (data != null && data['schemaVersion'] != 1) {
       throw const FormatException('Unsupported download session');
     }
-    id = data['sessionId'] as String?;
-    enabled = data['enabled'] as bool;
-    state = enabled ? 'running' : data['state'] as String;
-    stopReason = data['stopReason'] as String?;
-    completed = data['completed'] as int;
-    maxAttempts = data['maxAttempts'] as int;
-    retryDelaySeconds = data['retryDelaySeconds'] as int;
-    idleTimeoutSeconds = data['idleTimeoutSeconds'] as int;
-    maxRuntimeSeconds = data['maxRuntimeSeconds'] as int?;
-    deadline = DateTime.tryParse(data['executionDeadlineAt'] as String? ?? '');
-    lastProgressAt = DateTime.tryParse(data['lastProgressAt'] as String? ?? '');
-    lastError = (data['lastError'] as Map?)?.cast<String, dynamic>();
-    final entries = (data['attempts'] as Map).cast<String, dynamic>();
-    for (final entry in entries.entries) {
-      _attempts[entry.key] = Map<String, dynamic>.from(entry.value as Map);
-    }
-    if (maxAttempts < 1 || retryDelaySeconds < 1 || idleTimeoutSeconds < 1) {
-      throw const FormatException('Invalid download session policy');
+    try {
+      _restore(data!);
+    } catch (_) {
+      await setAsideDamagedFile(file);
     }
     // Reattach to a durable queued step instead of submitting a duplicate
     // after a crash between request acceptance and starting its transfer.
@@ -142,6 +141,46 @@ class DownloadSession {
         await queue.cancel(request.id);
       }
     }
+  }
+
+  /// Assigns nothing unless the whole file is valid.
+  void _restore(Map<String, dynamic> data) {
+    final savedId = data['sessionId'] as String?;
+    final savedEnabled = data['enabled'] as bool;
+    final savedState = data['state'] as String;
+    final savedStopReason = data['stopReason'] as String?;
+    final savedCompleted = data['completed'] as int;
+    final attempts = data['maxAttempts'] as int;
+    final delay = data['retryDelaySeconds'] as int;
+    final idle = data['idleTimeoutSeconds'] as int;
+    final runtime = data['maxRuntimeSeconds'] as int?;
+    final savedDeadline = DateTime.tryParse(
+      data['executionDeadlineAt'] as String? ?? '',
+    );
+    final progressAt = DateTime.tryParse(
+      data['lastProgressAt'] as String? ?? '',
+    );
+    final error = (data['lastError'] as Map?)?.cast<String, dynamic>();
+    final entries = {
+      for (final entry in (data['attempts'] as Map).entries)
+        entry.key as String: Map<String, dynamic>.from(entry.value as Map),
+    };
+    if (attempts < 1 || delay < 1 || idle < 1) {
+      throw const FormatException('Invalid download session policy');
+    }
+    id = savedId;
+    enabled = savedEnabled;
+    state = savedEnabled ? 'running' : savedState;
+    stopReason = savedStopReason;
+    completed = savedCompleted;
+    maxAttempts = attempts;
+    retryDelaySeconds = delay;
+    idleTimeoutSeconds = idle;
+    maxRuntimeSeconds = runtime;
+    deadline = savedDeadline;
+    lastProgressAt = progressAt;
+    lastError = error;
+    _attempts.addAll(entries);
   }
 
   Future<void> _save() async {

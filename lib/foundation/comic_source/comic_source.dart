@@ -55,9 +55,21 @@ class ComicSourceManager with ChangeNotifier, Init {
   ComicSource? fromIntKey(int key) =>
       _sources.firstWhereOrNull((element) => element.key.hashCode == key);
 
+  Future<void> _loading = Future<void>.value();
+
+  /// Loading is one at a time: two overlapping runs would both pass the
+  /// duplicate-key check and register every source twice.
+  Future<void> _serialized(Future<void> Function() load) {
+    final run = _loading.then((_) => load());
+    _loading = run.then<void>((_) {}, onError: (Object _) {});
+    return run;
+  }
+
   @override
   @protected
-  Future<void> doInit() async {
+  Future<void> doInit() => _serialized(_loadAll);
+
+  Future<void> _loadAll() async {
     _loadErrors.clear();
     await JsEngine().ensureInit();
     final path = "${App.dataPath}/comic_source";
@@ -86,12 +98,21 @@ class ComicSourceManager with ChangeNotifier, Init {
     }
   }
 
-  Future reload() async {
+  Future reload() => _serialized(() async {
+    // A new instance reads the data file, so pending writes of the old one
+    // (a login right before an update) have to reach the disk first.
+    for (final source in all()) {
+      try {
+        await source.flushPendingData();
+      } catch (e) {
+        Log.error("ComicSource", "Failed to save ${source.key} data: $e");
+      }
+    }
     _sources.clear();
     JsEngine().runCode("ComicSource.sources = {};");
-    await doInit();
+    await _loadAll();
     notifyListeners();
-  }
+  });
 
   void add(ComicSource source) {
     _sources.add(source);
@@ -121,8 +142,12 @@ class ComicSourceManager with ChangeNotifier, Init {
   /// Key is the source key, value is the version.
   final _availableUpdates = <String, String>{};
 
+  /// Replaces the result of the previous check, so sources that were updated or
+  /// deleted since then are no longer offered.
   void updateAvailableUpdates(Map<String, String> updates) {
-    _availableUpdates.addAll(updates);
+    _availableUpdates
+      ..clear()
+      ..addAll(updates);
     notifyListeners();
   }
 
@@ -236,6 +261,11 @@ class ComicSource {
 
   Future<void>? _initialization;
 
+  /// How long a failed `init` hook is not run again.
+  static Duration initRetryDelay = const Duration(seconds: 30);
+
+  (DateTime, Object, StackTrace)? _initFailure;
+
   /// Waits for the optional JavaScript `init()` hook exactly once.
   ///
   /// Source hooks are started when the source is registered with
@@ -251,23 +281,43 @@ class ComicSource {
     }
     final existing = _initialization;
     if (existing != null) return existing;
+    final failure = _initFailure;
+    if (failure != null &&
+        DateTime.now().difference(failure.$1) < initRetryDelay) {
+      return Future<void>.error(failure.$2, failure.$3);
+    }
     if (!_hasInitHook) return _initialization = Future<void>.value();
     final attempt = Future<void>.sync(
       () async => await JsEngine().runCode('ComicSource.sources.$key.init()'),
     );
     _initialization = attempt;
     // A failed hook (offline at start-up, a timeout, Cloudflare) must not
-    // disable the source until restart: the next caller runs it again.
-    attempt.catchError((Object _) {
-      if (identical(_initialization, attempt)) _initialization = null;
+    // disable the source until restart, but callers that arrive right after,
+    // such as a follow check asking once per comic, must not rerun it each.
+    attempt.catchError((Object error, StackTrace stack) {
+      if (identical(_initialization, attempt)) {
+        _initialization = null;
+        _initFailure = (DateTime.now(), error, stack);
+      }
     });
     return attempt;
   }
 
   Future<void> loadData() async {
     var file = File("${App.dataPath}/comic_source/$key.data");
-    if (await file.exists()) {
-      data = Map.from(jsonDecode(await file.readAsString()));
+    if (!await file.exists()) return;
+    final bytes = await file.readAsBytes();
+    try {
+      final decoded = jsonDecode(utf8.decode(bytes));
+      if (decoded is! Map) throw const FormatException('Not a JSON object');
+      data = Map.from(decoded);
+    } on FormatException catch (e) {
+      // A restore must still fail and roll back.
+      if (appdata.restoring) rethrow;
+      // An empty or half-written file would otherwise make the source fail to
+      // load forever, even after deleting and adding it again. Keep a copy.
+      Log.error("ComicSource", "Corrupt data of $key: ${e.message}");
+      await file.rename('${file.path}.corrupt');
     }
   }
 
@@ -287,6 +337,8 @@ class ComicSource {
   }
 
   Future<void> saveData() {
+    // A login or settings change may be what `init` was missing.
+    _initFailure = null;
     if (accountMutationInProgress) return Future<void>.value();
     final contents = jsonEncode(data);
     final automatic =
@@ -332,14 +384,40 @@ class ComicSource {
     return write;
   }
 
-  Future<bool> reLogin() async {
-    if (data["account"] == null) {
+  Future<bool>? _reLoginAttempt;
+  DateTime? _reLoginFailedAt;
+
+  /// After a failed re-login, further expired requests do not log in again for
+  /// this long, so a changed password cannot turn into a stream of logins.
+  static const reLoginCooldown = Duration(seconds: 30);
+
+  /// Requests that expire at the same time share one login.
+  Future<bool> reLogin() {
+    final running = _reLoginAttempt;
+    if (running != null) return running;
+    final failedAt = _reLoginFailedAt;
+    if (failedAt != null &&
+        DateTime.now().difference(failedAt) < reLoginCooldown) {
+      return Future<bool>.value(false);
+    }
+    return _reLoginAttempt = _doReLogin().whenComplete(() {
+      _reLoginAttempt = null;
+    });
+  }
+
+  Future<bool> _doReLogin() async {
+    final accountData = data["account"];
+    final login = account?.login;
+    // Cookie and webview logins keep no password ("ok").
+    if (login == null || accountData is! List || accountData.length < 2) {
       return false;
     }
-    final List accountData = data["account"];
-    var res = await account!.login!(accountData[0], accountData[1]);
+    var res = await login(accountData[0], accountData[1]);
     if (res.error) {
+      _reLoginFailedAt = DateTime.now();
       Log.error("Failed to re-login", res.errorMessage ?? "Error");
+    } else {
+      _reLoginFailedAt = null;
     }
     return !res.error;
   }

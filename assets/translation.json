@@ -912,7 +912,20 @@
     "Another device took over the NAS write lock after this device updated the library index. The comics are in the index, but the app data backup may overlap the other device. Upload again if you need a current app data backup.": "本设备更新书库索引后，另一台设备接管了 NAS 写入锁。漫画已在索引中，但应用数据备份可能与另一台设备的写入重叠。如需最新的应用数据备份，请重新上传。",
     "Folder name cannot contain double quotes": "文件夹名称不能包含双引号",
     "Local favorites folder": "本地收藏夹",
-    "Whole local library": "整个本地书库"
+    "Whole local library": "整个本地书库",
+    "The script is for a different source: @k": "下载到的脚本属于另一个漫画源：@k",
+    "Failed to load": "加载失败",
+    "Invalid url config": "URL 配置无效",
+    "Another task is running": "另一个任务正在运行",
+    "Stopped checking @a after repeated failures: @b": "@a 连续失败，本轮不再请求该漫画源：@b",
+    "Skipped after repeated failures from this source": "该漫画源连续失败，已跳过",
+    "No matches yet. Tap to keep searching.": "暂时没有符合的，点击继续搜索。",
+    "Recommended. Least likely to be rate limited": "推荐。最不容易被漫画源限流",
+    "Finds a few more rare combinations, slightly more requests": "冷门组合能多找到一些，请求稍多",
+    "Fuller previews for rare combinations, more likely to be rate limited": "冷门组合的预览更完整，但更容易被限流",
+    "Preview pages per source": "每个漫画源的预览页数",
+    "For searches across several sources. Request counts are for two tags; Auto start adds up to @q requests per extra tag. Opening a source continues the scan": "同时搜索多个漫画源时生效。请求数按两个标签计算；自动起点时每多一个标签最多再加 @q 个请求。点进某个源后会接着扫描",
+    "@p pages, up to @n requests per source": "@p 页，每个源最多约 @n 个请求"
   },
   "zh_TW": {
     "Comic source @a is not installed. The task resumes after it is installed again.": "漫畫源 @a 未安裝。重新安裝後任務會回到佇列。",
@@ -1827,6 +1840,19 @@
     "Another device took over the NAS write lock after this device updated the library index. The comics are in the index, but the app data backup may overlap the other device. Upload again if you need a current app data backup.": "本裝置更新書庫索引後，另一台裝置接管了 NAS 寫入鎖。漫畫已在索引中，但應用程式資料備份可能與另一台裝置的寫入重疊。如需最新的應用程式資料備份，請重新上傳。",
     "Folder name cannot contain double quotes": "資料夾名稱不能包含雙引號",
     "Local favorites folder": "本機收藏資料夾",
-    "Whole local library": "整個本機書庫"
+    "Whole local library": "整個本機書庫",
+    "The script is for a different source: @k": "下載到的腳本屬於另一個漫畫源：@k",
+    "Failed to load": "載入失敗",
+    "Invalid url config": "URL 設定無效",
+    "Another task is running": "另一個任務正在執行",
+    "Stopped checking @a after repeated failures: @b": "@a 連續失敗，本輪不再請求該漫畫源：@b",
+    "Skipped after repeated failures from this source": "該漫畫源連續失敗，已略過",
+    "No matches yet. Tap to keep searching.": "暫時沒有符合的，點擊繼續搜尋。",
+    "Recommended. Least likely to be rate limited": "推薦。最不容易被漫畫源限流",
+    "Finds a few more rare combinations, slightly more requests": "冷門組合能多找到一些，請求稍多",
+    "Fuller previews for rare combinations, more likely to be rate limited": "冷門組合的預覽更完整，但更容易被限流",
+    "Preview pages per source": "每個漫畫源的預覽頁數",
+    "For searches across several sources. Request counts are for two tags; Auto start adds up to @q requests per extra tag. Opening a source continues the scan": "同時搜尋多個漫畫源時生效。請求數按兩個標籤計算；自動起點時每多一個標籤最多再加 @q 個請求。點進某個源後會接著掃描",
+    "@p pages, up to @n requests per source": "@p 頁，每個源最多約 @n 個請求"
   }
 }

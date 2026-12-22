@@ -2,6 +2,14 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:uuid/uuid.dart';
 
+/// Keeps a damaged state file for inspection and lets the caller start empty.
+/// Failing instead would repeat on every start (Docker would restart forever).
+Future<void> setAsideDamagedFile(File file) async {
+  final backup = '${file.path}.corrupt-${DateTime.now().millisecondsSinceEpoch}';
+  await file.rename(backup);
+  stderr.writeln('Unreadable ${file.uri.pathSegments.last} moved to $backup');
+}
+
 /// Small durable CLI job journal. Credentials and raw download URLs are never
 /// put in references. The application process lock owns all writes.
 class CliJobs {
@@ -13,9 +21,16 @@ class CliJobs {
   Future<void> load() async {
     final file = File('$directory/headless_jobs.json');
     if (!await file.exists()) return;
-    final raw = jsonDecode(await file.readAsString());
-    if (raw is! List) throw const FormatException('Invalid CLI job journal');
-    _jobs.addAll(raw.map((e) => Map<String, dynamic>.from(e as Map)));
+    final bytes = await file.readAsBytes();
+    try {
+      final raw = jsonDecode(utf8.decode(bytes)) as List;
+      _jobs.addAll([
+        for (final e in raw) Map<String, dynamic>.from(e as Map),
+      ]);
+    } catch (_) {
+      await setAsideDamagedFile(file);
+      return;
+    }
     // The process lock proves the former owner is no longer running.
     for (final job in _jobs) {
       if (job['state'] == 'running') job['state'] = 'interrupted';
