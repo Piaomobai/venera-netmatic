@@ -23,6 +23,12 @@ const _rememberedKey = 'downloadDestination';
 /// The remembered value that means "local storage".
 const rememberedLocalDestination = 'local';
 
+/// Tells whether a remembered connection answers; replaced in tests, where the
+/// fake clock and real sockets do not mix.
+@visibleForTesting
+Future<void> Function(NasConnection) checkNasReachable = (connection) =>
+    NasManager.instance.testConnection(connection);
+
 /// null: ask every time. Otherwise [rememberedLocalDestination] or the id of
 /// a NAS connection.
 String? get rememberedDownloadDestination {
@@ -176,9 +182,7 @@ class _NasCheckDialogState extends State<_NasCheckDialog> {
   Future<void> _check() async {
     var reachable = false;
     try {
-      await NasManager.instance
-          .testConnection(widget.connection)
-          .timeout(_timeout);
+      await checkNasReachable(widget.connection).timeout(_timeout);
       reachable = true;
     } catch (_) {
       // Unreachable, refused or timed out: ask the user instead.
