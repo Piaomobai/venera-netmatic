@@ -541,12 +541,11 @@ class OpdsServer with ChangeNotifier {
   static const _acqType =
       'application/atom+xml;profile=opds-catalog;kind=acquisition';
 
-  static String _esc(String value) => value
+  static String _esc(String value) => xmlSafeText(value)
       .replaceAll('&', '&amp;')
       .replaceAll('<', '&lt;')
       .replaceAll('>', '&gt;')
-      .replaceAll('"', '&quot;')
-      .replaceAll(RegExp(r'[\x00-\x08\x0b\x0c\x0e-\x1f]'), '');
+      .replaceAll('"', '&quot;');
 
   static String _now() => DateTime.now().toUtc().toIso8601String();
 

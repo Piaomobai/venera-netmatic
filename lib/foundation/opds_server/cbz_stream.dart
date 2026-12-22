@@ -169,6 +169,20 @@ class Crc32 {
   int get value => _crc ^ 0xFFFFFFFF;
 }
 
+/// Drops the characters XML 1.0 cannot contain, not even escaped. One such
+/// title would make strict readers reject the whole document.
+String xmlSafeText(String value) => String.fromCharCodes(
+  value.runes.where(
+    (c) =>
+        c == 0x9 ||
+        c == 0xA ||
+        c == 0xD ||
+        (c >= 0x20 && c < 0xD800) ||
+        (c > 0xDFFF && c < 0xFFFE) ||
+        c > 0xFFFF,
+  ),
+);
+
 /// ComicInfo.xml (Anansi Project schema) read by Komga, Kavita, Panels,
 /// Chunky and many other readers.
 String comicInfoXml({
@@ -181,7 +195,7 @@ String comicInfoXml({
 }) {
   String esc(String value) => const HtmlEscape(
     HtmlEscapeMode.element,
-  ).convert(value).replaceAll('"', '&quot;');
+  ).convert(xmlSafeText(value)).replaceAll('"', '&quot;');
   final buffer = StringBuffer()
     ..writeln('<?xml version="1.0" encoding="utf-8"?>')
     ..writeln(
