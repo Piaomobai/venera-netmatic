@@ -195,6 +195,7 @@ class ComicSourceParser {
     // Evaluating an assignment returns the entire source, including function
     // handles. Keep those handles in JS instead of leaking them on each reload.
     JsEngine().runCode("void (ComicSource.sources.$_key = this['temp']);");
+    if (_key == 'picacg') JsEngine().runCode(picacgRankingPatch);
 
     final hasInitHook = _checkExists('init');
 

@@ -1,0 +1,26 @@
+import 'dart:ui';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:venera_netmatic/foundation/app.dart';
+
+void main() {
+  test('every Chinese system locale maps to an existing translation', () {
+    const cn = Locale('zh', 'CN');
+    const tw = Locale('zh', 'TW');
+    Locale script(String script, [String? country]) => Locale.fromSubtags(
+      languageCode: 'zh',
+      scriptCode: script,
+      countryCode: country,
+    );
+    expect(normalizeLocale(const Locale('zh')), cn);
+    expect(normalizeLocale(const Locale('zh', 'SG')), cn);
+    expect(normalizeLocale(script('Hans')), cn);
+    expect(normalizeLocale(script('Hans', 'HK')), cn);
+    expect(normalizeLocale(const Locale('zh', 'TW')), tw);
+    expect(normalizeLocale(const Locale('zh', 'HK')), tw);
+    expect(normalizeLocale(const Locale('zh', 'MO')), tw);
+    expect(normalizeLocale(script('Hant')), tw);
+    expect(normalizeLocale(script('Hant', 'HK')), tw);
+    expect(normalizeLocale(const Locale('ja', 'JP')), const Locale('ja', 'JP'));
+  });
+}
