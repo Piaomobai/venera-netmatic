@@ -38,9 +38,11 @@ class _AggregatedSearchPageState extends State<AggregatedSearchPage> {
     }
     this.sources = sources.map((e) => ComicSource.find(e)!).toList();
     _keyword = widget.keyword;
+    appdata.addSearchHistory(_keyword);
     controller = SearchBarController(
       currentText: widget.keyword,
       onSearch: (text) {
+        appdata.addSearchHistory(text);
         setState(() {
           _keyword = text;
         });

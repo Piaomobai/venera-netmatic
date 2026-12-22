@@ -231,6 +231,13 @@ class FilteredPager extends ChangeNotifier {
       loading = false;
       if (cancelled) break;
       if (res.error) {
+        // Stop interrupted this fetch: pause instead of reporting an error.
+        // The source page stays unread and is fetched again on resume.
+        if (_stopRequested) {
+          _stopRequested = false;
+          pauseReason = FilterPauseReason.user;
+          break;
+        }
         lastError = res.errorMessage ?? 'Unknown error';
         if (_buffer.length > (page - 1) * pageSize) {
           // 这一页已有部分结果：先显示，暂停并提示稍后继续。
@@ -517,12 +524,37 @@ Set<String> tagFilterCoreKeys(
   }
 
   add(group.input);
+  var scoped = parseNamespacedTerm(group.input);
+  if (scoped != null) add(scoped.tag);
   for (var v in group.variants) {
     if (v.kind == MultiTagVariantKind.fuzzy) continue;
     add(v.text);
     if (v.tagRef != null) add(v.tagRef!.tag);
   }
   return keys;
+}
+
+/// `female:x` 与 `male:x` 是两个不同的标签。
+bool _otherNamespace(MultiTagTermGroup a, MultiTagTermGroup b) =>
+    a.namespace != null && b.namespace != null && a.namespace != b.namespace;
+
+/// 返回第一对（正向、排除）矛盾的标签组。这样的搜索不会有结果，发请求前就应
+/// 拒绝，否则会一页页扫描下去。
+(MultiTagTermGroup, MultiTagTermGroup)? findContradiction(
+  List<MultiTagTermGroup> groups,
+  String Function(String) normalize,
+) {
+  for (var e in groups.where((g) => g.excluded)) {
+    var keys = tagFilterCoreKeys(e, normalize);
+    for (var p in groups.where((g) => !g.excluded)) {
+      // `-female:x` leaves a plain `x` with other namespaces to be found.
+      if (e.namespace != null && e.namespace != p.namespace) continue;
+      if (tagFilterCoreKeys(p, normalize).intersection(keys).isNotEmpty) {
+        return (p, e);
+      }
+    }
+  }
+  return null;
 }
 
 /// 检查要追加的筛选词与当前 tag / 分类（[baseTerms]）及已有筛选词（[existing]）的冲突。
@@ -536,7 +568,11 @@ List<TagFilterCheck> checkTagFilterTerms({
   var base = [
     for (var t in baseTerms)
       if (!t.startsWith('-'))
-        (t, tagFilterCoreKeys(expander.expand(t), expander.normalize)),
+        (
+          t,
+          tagFilterCoreKeys(expander.expand(t), expander.normalize),
+          expander.expand(t),
+        ),
   ];
   var current = [
     for (var t in existing)
@@ -552,7 +588,8 @@ List<TagFilterCheck> checkTagFilterTerms({
     if (group.input.isEmpty) continue;
     var keys = tagFilterCoreKeys(group, expander.normalize);
     TagFilterCheck? check;
-    for (var (text, baseKeys) in base) {
+    for (var (text, baseKeys, baseGroup) in base) {
+      if (_otherNamespace(baseGroup, group)) continue;
       if (baseKeys.intersection(keys).isEmpty) continue;
       check = TagFilterCheck(
         term,
@@ -565,6 +602,7 @@ List<TagFilterCheck> checkTagFilterTerms({
     }
     if (check == null) {
       for (var (g, otherKeys, text) in current) {
+        if (_otherNamespace(g, group)) continue;
         if (otherKeys.intersection(keys).isEmpty) continue;
         check = TagFilterCheck(
           term,

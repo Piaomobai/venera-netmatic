@@ -1066,6 +1066,10 @@ class ComicListState extends State<ComicList> {
 
   final Map<int, bool> _loading = {};
 
+  /// A paused filter scan has nothing more to give until it is resumed.
+  /// Continuous mode must not keep asking for the next page meanwhile.
+  bool _morePending = false;
+
   String? _nextUrl;
 
   late bool enablePageStorage = widget.enablePageStorage;
@@ -1105,6 +1109,7 @@ class ComicListState extends State<ComicList> {
     _maxPage = null;
     _error = null;
     _nextUrl = null;
+    _morePending = false;
     _loading.clear();
     storeState();
     setState(() {});
@@ -1251,8 +1256,10 @@ class ComicListState extends State<ComicList> {
                 if (page > max && _page == page) {
                   _page = max;
                 }
-              } else if (max is! MorePagesPending) {
+              } else if (max is MorePagesPending) {
                 // A paused filter scan has not reached the end yet.
+                _morePending = true;
+              } else {
                 _maxPage ??= page;
               }
             });
@@ -1404,6 +1411,7 @@ class ComicListState extends State<ComicList> {
           highlightTag: widget.highlightTag,
           onLastItemBuild: () {
             if (_error == null &&
+                !_morePending &&
                 (_maxPage == null || _data.length < _maxPage!)) {
               _loadPage(_data.length + 1);
             }
@@ -1434,7 +1442,8 @@ class ComicListState extends State<ComicList> {
               ],
             ).paddingHorizontal(16).paddingVertical(8),
           )
-        else if (_maxPage == null || _data.length < _maxPage!)
+        else if (!_morePending &&
+            (_maxPage == null || _data.length < _maxPage!))
           const SliverListLoadingIndicator(),
         if (widget.trailingSliver != null) widget.trailingSliver!,
       ],

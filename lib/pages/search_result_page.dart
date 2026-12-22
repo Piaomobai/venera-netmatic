@@ -603,7 +603,8 @@ class _SearchSettingsDialogState extends State<_SearchSettingsDialog> {
                 onTap: () {
                   setState(() {
                     searchTarget = e.key;
-                    options.clear();
+                    // `options` may be a const list (source without any), so
+                    // it is replaced, never cleared.
                     final searchOptions = ComicSource.find(searchTarget)!
                             .searchPageData!
                             .searchOptions ??

@@ -207,6 +207,8 @@ class _SearchPageState extends State<SearchPage> {
     searchSources = sources;
     if (!searchSources.contains(searchTarget)) {
       searchTarget = searchSources.firstOrNull ?? "";
+      // The chosen options belong to the previous source.
+      options = [];
     }
   }
 

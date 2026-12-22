@@ -60,7 +60,8 @@ class _CategoriesPageState extends State<CategoriesPage>
         .where((element) => allCategories.contains(element))
         .toList();
     appdata.settings.addListener(onSettingsChanged);
-    controller = TabController(length: categories.length, vsync: this);
+    // One tab per category that still has a source, not per saved setting.
+    controller = TabController(length: this.categories.length, vsync: this);
   }
 
   void addPage() {

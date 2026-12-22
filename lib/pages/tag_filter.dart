@@ -27,15 +27,15 @@ class TagFilterState {
 
   String? _cacheKey;
 
-  final Map<int, Res<List<Comic>>> _rawCache = {};
+  // Replaced rather than cleared when the list changes, so a late answer for
+  // the previous list cannot end up in the new one.
+  Map<int, Res<List<Comic>>> _rawCache = {};
 
-  final Map<int, String?> _cursors = {1: null};
+  Map<int, String?> _cursors = {1: null};
 
   MultiTagSourceAdapter? _adapter;
 
   String? _adapterKey;
-
-  MultiTagSourceFetcher? _fetcher;
 
   bool get active => filters.isNotEmpty;
 
@@ -69,11 +69,11 @@ class TagFilterState {
     _pager?.dispose();
     if (_cacheKey != key) {
       _cacheKey = key;
-      _rawCache.clear();
-      _cursors
-        ..clear()
-        ..[1] = null;
+      _rawCache = {};
+      _cursors = {1: null};
     }
+    final rawCache = _rawCache;
+    final cursors = _cursors;
     var adapterKey = [
       sourceKey,
       ...?searchOptions,
@@ -88,9 +88,10 @@ class TagFilterState {
               source!,
               searchOptions: searchOptions,
               keywordSuffix: keywordSuffix,
-              // Stop also interrupts the estimate of how common each tag is.
+              // Stop also interrupts the estimate of how common each tag is,
+              // and nothing more is sent once the page is closed.
               isCancelled: () =>
-                  _pager?.cancelled == true || _pager?.stopRequested == true,
+                  _pager == null || _pager!.cancelled || _pager!.stopRequested,
             );
     }
     MultiTagSearchSettings.applyThrottle();
@@ -107,12 +108,12 @@ class TagFilterState {
 
     Future<Res<List<Comic>>> raw(int page) async {
       if (loadPage != null) return loadPage(page);
-      if (!_cursors.containsKey(page)) return const Res([]);
-      var res = await loadNext!(_cursors[page]);
+      if (!cursors.containsKey(page)) return const Res([]);
+      var res = await loadNext!(cursors[page]);
       if (res.success) {
         var next = res.subData;
         if (res.data.isNotEmpty && next is String && next.isNotEmpty) {
-          _cursors[page + 1] = next;
+          cursors[page + 1] = next;
         }
         // 游标分页的列表没有总页数，下一页为空时视为到底。
         return Res(res.data);
@@ -122,16 +123,18 @@ class TagFilterState {
 
     late FilteredPager pager;
 
+    MultiTagSourceFetcher? fetcher;
+
     // 已抓取的来源页缓存在状态中，修改筛选词时直接复用。
     Future<Res<List<Comic>>> cached(int page) async {
-      var hit = _rawCache[page];
+      var hit = rawCache[page];
       if (hit != null) return hit;
       var res = await SourceRequestThrottle.instance.run(
         sourceKey,
         () => raw(page),
         isCancelled: () => pager.cancelled,
       );
-      if (res.success) _rawCache[page] = res;
+      if (res.success) rawCache[page] = res;
       return res;
     }
 
@@ -141,7 +144,8 @@ class TagFilterState {
     );
     FilteredFetch? plan;
 
-    Future<FilteredFetch> makePlan() async {
+    /// 返回 null 表示估算被停止，下次读取时重新决定起点。
+    Future<FilteredFetch?> makePlan() async {
       var adapter = _adapter;
       var positive = filterGroups.where((g) => !g.excluded).toList();
       if (strategy == MultiTagStartStrategy.current ||
@@ -169,25 +173,22 @@ class TagFilterState {
               ? 0
               : (max is int && max > 0 ? max : null);
         }
-        var sizes = <int?>[baseSize];
-        for (var g in positive) {
-          if (pager.cancelled || pager.stopRequested) return currentFetch;
-          sizes.add(
-            await estimateGroupSize(
-              adapter,
-              g,
-              options: MultiTagSearchOptions(
-                maxQueriesPerTerm: MultiTagSearchSettings.maxQueries,
-              ),
-            ),
-          );
-        }
-        var best = pickRarest(sizes);
+        var sizes = await estimateGroupSizes(
+          adapter,
+          positive,
+          options: MultiTagSearchOptions(
+            maxQueriesPerTerm: MultiTagSearchSettings.maxQueries,
+          ),
+          isCancelled: () => pager.cancelled || pager.stopRequested,
+        );
+        if (pager.cancelled || pager.stopRequested) return null;
+        if (sizes == null) return currentFetch;
+        var best = pickRarest([baseSize, ...sizes]);
         if (best == null || best == 0) return currentFetch;
         start = positive[best - 1];
       }
       // 当前的标签或分类改为在本地校验。
-      var fetcher = MultiTagSourceFetcher(
+      var searcher = fetcher = MultiTagSourceFetcher(
         adapter: adapter,
         groups: [
           start,
@@ -198,19 +199,19 @@ class TagFilterState {
         maxQueries: MultiTagSearchSettings.maxQueries,
         strategy: MultiTagStartStrategy.input,
       );
-      _fetcher = fetcher;
       pager.startTerm = start.input;
-      return counter.wrap(fetcher.call, baseFromList: false);
+      return counter.wrap(searcher.call, baseFromList: false);
     }
 
     pager = FilteredPager(
       scanLimit: scanPages,
       termCount: counter.total,
       fetch: (page) async {
-        plan ??= await makePlan();
-        return plan!(page);
+        var current = plan ??= await makePlan();
+        if (current == null) return const Res(null, errorMessage: 'Cancelled');
+        return current(page);
       },
-    )..onCancel = () => _fetcher?.cancel();
+    )..onCancel = () => fetcher?.cancel();
     return _pager = pager;
   }
 
@@ -233,6 +234,8 @@ String plainTagTerm(String term) {
           t.startsWith("'") && t.endsWith("'"))) {
     t = t.substring(1, t.length - 1);
   }
+  // `female:"big breasts$"` 的 `$` 在引号里面。
+  if (t.endsWith(r'$')) t = t.substring(0, t.length - 1);
   return t.trim();
 }
 
@@ -935,7 +938,8 @@ VoidCallback? multiTagFallback(
   String quote(String t) {
     var excluded = t.startsWith('-');
     var body = excluded ? t.substring(1) : t;
-    if (body.contains(' ')) body = '"$body"';
+    // `female:"big breasts$"` 本身已是一个整体，再加引号反而会被拆开。
+    if (splitMultiTagInput(body).length > 1) body = '"$body"';
     return excluded ? '-$body' : body;
   }
 

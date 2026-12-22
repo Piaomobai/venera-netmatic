@@ -679,13 +679,18 @@ class MultiTagSourceFetcher {
   MultiTagSourceStatus? lastStatus;
 
   Future<Res<FilteredFetchResult>> call(int sourcePage) async {
+    bool interrupted() => _cancelled || (adapter.isCancelled?.call() ?? false);
     if (_ordered == null) {
-      _ordered = await orderGroupsForSource(
+      var ordered = await orderGroupsForSource(
         adapter,
         groups,
         strategy,
         options: MultiTagSearchOptions(maxQueriesPerTerm: maxQueries),
+        isCancelled: interrupted,
       );
+      // An interrupted estimate is redone later, not remembered.
+      if (interrupted()) return const Res(null, errorMessage: 'Cancelled');
+      _ordered = ordered;
       var start = _ordered!.where((g) => !g.excluded).firstOrNull;
       if (start != null) onStart?.call(start.input);
     }
@@ -705,6 +710,10 @@ class MultiTagSourceFetcher {
     await runner.run();
     var status = runner.statuses[adapter.key]!;
     lastStatus = status;
+    // Stop cut some queries short: leave the page unread.
+    if (status.errors.contains('Cancelled')) {
+      return const Res(null, errorMessage: 'Cancelled');
+    }
     if (status.state == MultiTagSourceState.error) {
       return Res(null, errorMessage: status.errors.firstOrNull);
     }
@@ -806,7 +815,10 @@ class _MultiTagSearchResultPageState extends State<MultiTagSearchResultPage> {
       if (source?.searchPageData == null) continue;
       late FilteredPager pager;
       var fetcher = MultiTagSourceFetcher(
-        adapter: MultiTagSourceAdapter.fromComicSource(source!),
+        adapter: MultiTagSourceAdapter.fromComicSource(
+          source!,
+          isCancelled: () => pager.cancelled || pager.stopRequested,
+        ),
         groups: groups,
         normalize: expander.normalize,
         maxQueries: MultiTagSearchSettings.maxQueries,
@@ -852,6 +864,13 @@ class _MultiTagSearchResultPageState extends State<MultiTagSearchResultPage> {
       return "Please enter at least one tag".tl;
     }
     if (pagers.isEmpty) return "No Search Sources".tl;
+    var conflict = findContradiction(groups, expander.normalize);
+    if (conflict != null) {
+      return "@tag contradicts @other".tlParams({
+        'tag': '-${conflict.$2.input}',
+        'other': conflict.$1.input,
+      });
+    }
     return null;
   }
 

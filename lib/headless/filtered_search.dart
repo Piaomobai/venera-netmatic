@@ -303,20 +303,15 @@ extension FilteredSearchCommands on HeadlessCommands {
               ? 0
               : (max is int && max > 0 ? max : null);
         }
-        final sizes = <int?>[baseSize];
-        for (final g in positive) {
-          sizes.add(
-            await control.wait(
-              estimateGroupSize(
-                adapter,
-                g,
-                options: MultiTagSearchOptions(maxQueriesPerTerm: maxQueries),
-              ),
-              timeout: budget,
-            ),
-          );
-        }
-        final best = pickRarest(sizes);
+        final sizes = await control.wait(
+          estimateGroupSizes(
+            adapter,
+            positive,
+            options: MultiTagSearchOptions(maxQueriesPerTerm: maxQueries),
+          ),
+          timeout: budget,
+        );
+        final best = sizes == null ? null : pickRarest([baseSize, ...sizes]);
         if (best != null && best != 0) start = positive[best - 1];
       }
       if (start != null) {
