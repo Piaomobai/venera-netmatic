@@ -1051,6 +1051,42 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
     }
   }
 
+  /// The library has no timeout while data flows, so a NAS that freezes in the
+  /// middle of a transfer would keep it waiting forever.
+  static const _stallAfter = Duration(minutes: 2);
+
+  /// Runs a data transfer that fails once [alive] was not called for
+  /// [_stallAfter].
+  Future<T> _transfer<T>(
+    Future<T> Function(FTPConnect client, void Function() alive) step,
+  ) => _run((client) {
+    final done = Completer<T>();
+    Timer? timer;
+    void alive() {
+      timer?.cancel();
+      if (done.isCompleted) return;
+      timer = Timer(_stallAfter, () {
+        if (done.isCompleted) return;
+        done.completeError(
+          TimeoutException('The FTP transfer made no progress', _stallAfter),
+        );
+      });
+    }
+
+    alive();
+    step(client, alive)
+        .then(
+          (value) {
+            if (!done.isCompleted) done.complete(value);
+          },
+          onError: (Object error, StackTrace stack) {
+            if (!done.isCompleted) done.completeError(error, stack);
+          },
+        )
+        .whenComplete(() => timer?.cancel());
+    return done.future;
+  });
+
   static const _refusals = {
     'Connection refused.',
     'Transfer Error.',
@@ -1185,7 +1221,10 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
   @override
   Future<Uint8List?> readBytes(String path) async {
     try {
-      return await _run((c) => c.downloadToBytes(_ftpPath(path)));
+      return await _transfer(
+        (c, alive) =>
+            c.downloadToBytes(_ftpPath(path), onProgress: (_, _, _) => alive()),
+      );
     } catch (_) {
       return null;
     }
@@ -1193,7 +1232,9 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
 
   @override
   Future<List<NasRemoteEntry>> listDirectory(String path) async {
-    final entries = await _run((c) => c.listDirectoryContent(_ftpPath(path)));
+    final entries = await _transfer(
+      (c, _) => c.listDirectoryContent(_ftpPath(path)),
+    );
     return entries
         .where((entry) => entry.name != '.' && entry.name != '..')
         .map(
@@ -1218,13 +1259,14 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
     final temporary = _ftpPath(_temporaryUploadPath(path));
     final target = _ftpPath(path);
     try {
-      final ok = await _run(
-        (c) => c.uploadFile(
+      final ok = await _transfer(
+        (c, alive) => c.uploadFile(
           file,
           sRemoteName: temporary,
-          onProgress: onProgress == null
-              ? null
-              : (_, sent, total) => onProgress(sent, total),
+          onProgress: (_, sent, total) {
+            alive();
+            onProgress?.call(sent, total);
+          },
         ),
       );
       if (!ok) throw Exception('FTP upload failed: $path');
@@ -1256,13 +1298,14 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
     final temporary = _ftpPath(_temporaryUploadPath(path));
     final target = _ftpPath(path);
     try {
-      final ok = await _run(
-        (c) => c.uploadData(
+      final ok = await _transfer(
+        (c, alive) => c.uploadData(
           data,
           temporary,
-          onProgress: onProgress == null
-              ? null
-              : (_, sent, total) => onProgress(sent, total),
+          onProgress: (_, sent, total) {
+            alive();
+            onProgress?.call(sent, total);
+          },
         ),
       );
       if (!ok) throw Exception('FTP upload failed: $path');
