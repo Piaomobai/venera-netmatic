@@ -13,6 +13,17 @@ import 'process_lock.dart';
 export "widget_utils.dart";
 export "context.dart";
 
+/// Translations exist for zh_CN and zh_TW only. Systems also report plain
+/// `zh`, `zh_Hans`, `zh_SG` or `zh_HK`, which would leave the app in English.
+Locale normalizeLocale(Locale device) {
+  if (device.languageCode != 'zh') return device;
+  final traditional =
+      device.scriptCode == 'Hant' ||
+      (device.scriptCode == null &&
+          const {'TW', 'HK', 'MO'}.contains(device.countryCode));
+  return traditional ? const Locale('zh', 'TW') : const Locale('zh', 'CN');
+}
+
 class _App {
   /// Public app version used by comic-source compatibility checks and the
   /// About page. Keep this in sync with the version in pubspec.yaml.
@@ -42,11 +53,7 @@ class _App {
   AppProcessLock? processLock;
 
   Locale get locale {
-    Locale deviceLocale = PlatformDispatcher.instance.locale;
-    if (deviceLocale.languageCode == "zh" &&
-        deviceLocale.scriptCode == "Hant") {
-      deviceLocale = const Locale("zh", "TW");
-    }
+    final deviceLocale = normalizeLocale(PlatformDispatcher.instance.locale);
     if (appdata.settings['language'] != 'system') {
       return Locale(
         appdata.settings['language'].split('-')[0],

@@ -15,6 +15,7 @@ class RankingPage extends StatefulWidget {
 
 class _RankingPageState extends State<RankingPage> {
   late final CategoryComicsData data;
+  late final String sourceKey;
   late final Map<String, String> options;
   late String optionValue;
 
@@ -22,6 +23,7 @@ class _RankingPageState extends State<RankingPage> {
     for (final source in ComicSource.all()) {
       if (source.categoryData?.key == widget.categoryKey) {
         data = source.categoryComicsData!;
+        sourceKey = source.key;
         options = data.rankingData!.options;
         optionValue = options.keys.first;
         return;
@@ -59,6 +61,12 @@ class _RankingPageState extends State<RankingPage> {
     );
   }
 
+  /// The source's own translation, or the app's when it has none.
+  String optionText(String text) {
+    final translated = text.ts(sourceKey);
+    return translated == text ? text.tl : translated;
+  }
+
   Widget buildOptionItem(String text, String value, BuildContext context) {
     return OptionChip(
       text: text,
@@ -79,7 +87,7 @@ class _RankingPageState extends State<RankingPage> {
       runSpacing: 8,
       children: [
         for (var option in options.entries)
-          buildOptionItem(option.value.tl, option.key, context)
+          buildOptionItem(optionText(option.value), option.key, context)
       ],
     ));
     return SliverToBoxAdapter(

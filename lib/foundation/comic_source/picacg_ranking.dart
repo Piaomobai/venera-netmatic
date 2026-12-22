@@ -46,10 +46,7 @@ String? picacgRankingLabel(String sourceKey, String description) {
 /// Shortens counts from 10,000 up, e.g. `1.2万` or `12.3K`. Truncates instead
 /// of rounding, so a value never shows as `10000万` or `1000K`.
 String compactCount(int count, Locale locale) {
-  // Other Chinese locales have no translation, so the word stays English there.
-  final chinese =
-      locale.languageCode == 'zh' &&
-      (locale.countryCode == 'CN' || locale.countryCode == 'TW');
+  final chinese = locale.languageCode == 'zh';
   // Chinese puts a space between a plain number and the following word.
   if (count < 10000) return chinese ? '$count ' : '$count';
   final traditional = locale.countryCode == 'TW';

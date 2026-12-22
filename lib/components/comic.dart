@@ -1295,7 +1295,8 @@ class ComicListState extends State<ComicList> {
       }
     } finally {
       _loading[page] = false;
-      storeState();
+      // The page may have been left while it was loading.
+      if (mounted) storeState();
     }
   }
 
