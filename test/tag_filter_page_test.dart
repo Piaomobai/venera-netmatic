@@ -481,7 +481,7 @@ void main() {
       // 设置写入使用真实文件 IO，需要在真实异步环境中点击。
       Future<void> tapReal(String text) async {
         await tester.scrollUntilVisible(find.text(text), 100);
-        await tester.drag(find.byType(Scrollable).first, const Offset(0, -80));
+        await tester.ensureVisible(find.text(text));
         await tester.pumpAndSettle();
         await tester.runAsync(() async {
           await tester.tap(find.text(text));
