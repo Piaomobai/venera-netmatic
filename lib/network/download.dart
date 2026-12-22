@@ -16,6 +16,7 @@ import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/comic_type.dart';
 import 'package:venera_netmatic/foundation/local.dart';
 import 'package:venera_netmatic/foundation/nas/nas_library.dart';
+import 'package:venera_netmatic/foundation/nas/nas_error_text.dart';
 import 'package:venera_netmatic/foundation/nas/nas_manager.dart';
 import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/foundation/res.dart';
@@ -695,7 +696,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
       return true;
     } catch (e, s) {
       Log.error('NAS', 'Failed to upload downloaded comic: $e', s);
-      _setError('NAS upload failed: $e');
+      _setError('NAS upload failed: ${nasErrorText(e)}');
       return false;
     }
   }
@@ -1248,7 +1249,7 @@ class ArchiveDownloadTask extends DownloadTask {
       return true;
     } catch (e, s) {
       Log.error('NAS', 'Failed to upload downloaded archive: $e', s);
-      _setError('NAS upload failed: $e');
+      _setError('NAS upload failed: ${nasErrorText(e)}');
       return false;
     }
   }

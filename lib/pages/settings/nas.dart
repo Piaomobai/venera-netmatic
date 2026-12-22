@@ -64,7 +64,9 @@ class _NasSettingsViewState extends State<NasSettingsView> {
     try {
       lock = await manager.lockStatus(connection);
     } catch (e) {
-      if (mounted) setState(() => _message = 'NAS unlock failed: $e');
+      if (mounted) {
+        setState(() => _message = 'NAS unlock failed: ${nasErrorText(e)}');
+      }
       return;
     }
     if (!mounted) return;
@@ -95,7 +97,9 @@ class _NasSettingsViewState extends State<NasSettingsView> {
             );
           }
         } catch (e) {
-          if (mounted) setState(() => _message = 'NAS unlock failed: $e');
+          if (mounted) {
+        setState(() => _message = 'NAS unlock failed: ${nasErrorText(e)}');
+      }
         }
       },
     );
@@ -299,7 +303,9 @@ class _NasConnectionEditorState extends State<NasConnectionEditor> {
       await NasManager.instance.testConnection(_value());
       if (mounted) setState(() => _testMessage = 'Connection successful'.tl);
     } catch (e) {
-      if (mounted) setState(() => _testMessage = 'Connection failed: $e');
+      if (mounted) {
+        setState(() => _testMessage = 'Connection failed: ${nasErrorText(e)}');
+      }
     } finally {
       if (mounted) setState(() => _testing = false);
     }

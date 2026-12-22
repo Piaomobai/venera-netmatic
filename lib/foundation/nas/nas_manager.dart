@@ -66,6 +66,31 @@ class NasSyncProgress {
   }
 }
 
+/// A full sync skipped some comics. Everything else was synchronized.
+class NasPartialSyncError extends StateError {
+  NasPartialSyncError(this.skipped, this.result)
+    : super(
+        '${skipped.length} comics could not be synchronized, the others were. '
+        '${_skippedSummary(skipped)}',
+      );
+
+  /// Comic title to the reason it was skipped.
+  final Map<String, String> skipped;
+  final NasSyncResult result;
+
+  String get summary => _skippedSummary(skipped);
+}
+
+String _skippedSummary(Map<String, String> skipped) {
+  const shown = 5;
+  final lines = skipped.entries
+      .take(shown)
+      .map((entry) => '${entry.key}: ${entry.value}')
+      .join('; ');
+  final more = skipped.length - shown;
+  return more > 0 ? '$lines; +$more' : lines;
+}
+
 class NasSyncResult {
   const NasSyncResult({
     required this.uploadedFiles,
@@ -88,7 +113,14 @@ Map<String, dynamic> mergeNasLibraryIndex(
   Iterable<LocalComic> updatedComics, {
   Map<String, String> localUuids = const {},
   String? revision,
+  void Function(LocalComic comic, String reason)? onRejected,
 }) {
+  // A full sync skips a conflicting comic; a single upload reports it.
+  void reject(LocalComic comic, String reason) {
+    if (onRejected == null) throw StateError(reason);
+    onRejected(comic, reason);
+  }
+
   if (existingIndex != null) {
     final format = existingIndex['format'];
     if (format != null && format != 1) {
@@ -142,9 +174,11 @@ Map<String, dynamic> mergeNasLibraryIndex(
     final key = directory.toLowerCase();
     if (directory.isEmpty ||
         byDirectory[key] != null && byDirectory[key] != existingIndex) {
-      throw StateError(
+      reject(
+        comic,
         'Another NAS comic owns directory "$directory". Rename the local folder before retrying.',
       );
+      continue;
     }
     if (existingIndex == null) {
       if (identity != null) indexesByIdentity[identity] = comics.length;
@@ -153,9 +187,11 @@ Map<String, dynamic> mergeNasLibraryIndex(
     } else {
       final old = Map<String, dynamic>.from(comics[existingIndex] as Map);
       if (normalizeRemotePath(old['directory'] as String) != directory) {
-        throw StateError(
+        reject(
+          comic,
           'Conflicting NAS directories for ${comic.title}. Refresh the library and retry.',
         );
+        continue;
       }
       if (comic.comicType == ComicType.local) record['id'] = old['id'];
       final previous = old['downloadedChapters'];
@@ -595,11 +631,17 @@ class NasManager with ChangeNotifier {
         final owner = comic ?? owners.owner(file);
         if (owner != null) (grouped[owner] ??= []).add(file);
       }
+      // A full sync skips broken comics and reports them at the end, so one
+      // of them cannot keep the whole library from being synchronized.
+      final skippedComics = <LocalComic, String>{};
+      void reject(LocalComic item, String reason) {
+        if (comic != null) throw StateError(reason);
+        skippedComics[item] = reason;
+      }
+
       for (final item in comics) {
         if (!grouped.containsKey(item)) {
-          throw StateError(
-            'Missing or empty comic directory: ${item.directory}',
-          );
+          reject(item, 'Missing or empty comic directory: ${item.directory}');
         }
       }
       await client.connect();
@@ -640,9 +682,8 @@ class NasManager with ChangeNotifier {
           final updates = <LocalComic>[];
           final remotePaths = <File, String>{};
           final plannedPages = <String>{};
-          final plannedDirectories = <String>{};
-          for (final entry in grouped.entries) {
-            final item = entry.key;
+          final plannedDirectories = <String, LocalComic>{};
+          void plan(LocalComic item, List<File> comicFiles) {
             var directory = _safeRemoteComicDirectory(item);
             if (item.comicType == ComicType.local) {
               final old = legacy[directory];
@@ -671,26 +712,23 @@ class NasManager with ChangeNotifier {
             }
             final paths = <String>{};
             final pageDirs = <String>{};
-            for (final file in entry.value) {
+            final targets = <File, String>{};
+            for (final file in comicFiles) {
               final relative = normalizeRemotePath(
                 FilePath.relativeTo(item.baseDir, file.path),
               );
               paths.add(relative);
-              remotePaths[file] = joinRemotePath([directory, relative]);
+              targets[file] = joinRemotePath([directory, relative]);
               if (isNasPage(relative)) {
                 if (sizes[file]! <= 0) {
                   throw StateError('Empty page: $relative');
                 }
-                plannedPages.add(remotePaths[file]!);
                 pageDirs.add(
                   relative.contains('/')
                       ? relative.substring(0, relative.lastIndexOf('/'))
                       : '',
                 );
               }
-            }
-            for (final pageDir in pageDirs) {
-              plannedDirectories.add(joinRemotePath([directory, pageDir]));
             }
             final chapters = item.downloadedChapters.isNotEmpty
                 ? item.downloadedChapters
@@ -716,6 +754,13 @@ class NasManager with ChangeNotifier {
                 'Missing comic pages or cover for ${item.title}',
               );
             }
+            for (final pageDir in pageDirs) {
+              plannedDirectories[joinRemotePath([directory, pageDir])] = item;
+            }
+            remotePaths.addAll(targets);
+            plannedPages.addAll(
+              targets.values.where((path) => isNasPage(path)),
+            );
             updates.add(
               LocalComic(
                 id: item.id,
@@ -732,12 +777,16 @@ class NasManager with ChangeNotifier {
               ),
             );
           }
-          final index = mergeNasLibraryIndex(
-            previous,
-            updates,
-            localUuids: localUuids,
-            revision: revision,
-          );
+
+          for (final entry in grouped.entries) {
+            try {
+              plan(entry.key, entry.value);
+            } on StateError catch (error) {
+              reject(entry.key, error.message);
+            } on FormatException catch (error) {
+              reject(entry.key, error.message);
+            }
+          }
           // Persist new IDs before an upload can be interrupted.
           if (localUuids.isNotEmpty) await books.save();
           final savedManifest = await readNasManifest(client, connection);
@@ -755,12 +804,51 @@ class NasManager with ChangeNotifier {
           // Other chapters can legitimately be stored only on another device.
           for (final path in manifest.keys) {
             final slash = path.lastIndexOf('/');
-            if (slash > 0 &&
-                plannedDirectories.contains(path.substring(0, slash)) &&
-                isNasPage(path) &&
-                !plannedPages.contains(path)) {
-              throw StateError('Missing local page listed by the NAS: $path');
+            if (slash <= 0 || !isNasPage(path) || plannedPages.contains(path)) {
+              continue;
             }
+            final owner = plannedDirectories[path.substring(0, slash)];
+            if (owner != null) {
+              reject(owner, 'Missing local page listed by the NAS: $path');
+            }
+          }
+          updates.removeWhere(
+            (update) => skippedComics.keys.any(
+              (item) =>
+                  item.id == update.id && item.comicType == update.comicType,
+            ),
+          );
+          final index = mergeNasLibraryIndex(
+            previous,
+            updates,
+            localUuids: localUuids,
+            revision: revision,
+            onRejected: comic != null
+                ? null
+                : (update, reason) => reject(
+                    grouped.keys.firstWhere(
+                      (item) =>
+                          item.id == update.id &&
+                          item.comicType == update.comicType,
+                    ),
+                    reason,
+                  ),
+          );
+          for (final item in skippedComics.keys) {
+            for (final file in grouped.remove(item) ?? const <File>[]) {
+              overallBytes -= sizes[file]!;
+              files.remove(file);
+            }
+          }
+          if (grouped.isEmpty && skippedComics.isNotEmpty) {
+            throw NasPartialSyncError({
+              for (final entry in skippedComics.entries)
+                entry.key.title: entry.value,
+            }, const NasSyncResult(
+              uploadedFiles: 0,
+              skippedFiles: 0,
+              totalBytes: 0,
+            ));
           }
           final browser = _NasFileSizes(client);
           var dirty = false;
@@ -787,9 +875,8 @@ class NasManager with ChangeNotifier {
             for (final file in files) {
               checkCancelled?.call();
               lease.check();
-              final key =
-                  remotePaths[file] ??
-                  normalizeRemotePath(_relativeLocalPath(file.path));
+              final key = remotePaths[file] ?? _orphanKey(file);
+              if (key == null) continue;
               final remote = joinRemotePath([
                 connection.remotePath,
                 'library',
@@ -913,6 +1000,12 @@ class NasManager with ChangeNotifier {
         expectedConnection: connection,
         revision: revision,
       );
+      if (skippedComics.isNotEmpty) {
+        throw NasPartialSyncError({
+          for (final entry in skippedComics.entries)
+            entry.key.title: entry.value,
+        }, result);
+      }
       return result;
     } catch (error) {
       _lastError = error;
@@ -951,6 +1044,16 @@ class NasManager with ChangeNotifier {
             part.contains('.venera-backup-'),
       );
 
+  /// The NAS path of a file that belongs to no comic, or null when its name
+  /// cannot be stored there.
+  String? _orphanKey(File file) {
+    try {
+      return normalizeRemotePath(_relativeLocalPath(file.path));
+    } on FormatException {
+      return null;
+    }
+  }
+
   String _relativeLocalPath(String absolutePath) {
     return absolutePath
         .substring(LocalManager().path.length)
@@ -963,34 +1066,17 @@ class NasManager with ChangeNotifier {
     String metadataRoot,
   ) async {
     final indexPath = joinRemotePath([metadataRoot, 'library-index.json']);
-    final bytes = await client.readBytes(indexPath);
-    if (bytes != null) {
-      final decoded = jsonDecode(utf8.decode(bytes));
-      if (decoded is! Map) {
-        throw const FormatException('The NAS library index is invalid');
-      }
-      final index = Map<String, dynamic>.from(decoded);
-      if (index['comics'] is! List) {
-        throw const FormatException('The NAS library index is invalid');
-      }
-      return index;
+    final bytes = await readNasMetadata(client, indexPath);
+    if (bytes == null) return null;
+    final decoded = jsonDecode(utf8.decode(bytes));
+    if (decoded is! Map) {
+      throw const FormatException('The NAS library index is invalid');
     }
-
-    // The remote client APIs return null both for a missing file and for some
-    // read failures. Check the directory before treating null as a new NAS.
-    // If the index is present but unreadable, abort rather than replace it.
-    await client.ensureDirectory(metadataRoot);
-    final entries = await client.listDirectory(metadataRoot);
-    final indexExists = entries.any((entry) {
-      final name = entry.name.replaceAll('\\', '/').split('/').last;
-      return !entry.isDirectory && name == 'library-index.json';
-    });
-    if (indexExists) {
-      throw StateError(
-        'The existing NAS library index could not be read; refusing to overwrite it',
-      );
+    final index = Map<String, dynamic>.from(decoded);
+    if (index['comics'] is! List) {
+      throw const FormatException('The NAS library index is invalid');
     }
-    return null;
+    return index;
   }
 
   void _setProgress({

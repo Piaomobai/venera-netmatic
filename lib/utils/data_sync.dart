@@ -34,7 +34,8 @@ class DataSync with ChangeNotifier {
   @visibleForTesting
   DataSync.forTesting(Client client)
     : _client = client,
-      _move = ((client, from, to) => client.rename(from, to, false));
+      _move = ((client, from, to) => client.rename(from, to, false)),
+      _put = ((client, name, data) => client.write(name, data));
 
   Client? _client;
 
@@ -42,6 +43,16 @@ class DataSync with ChangeNotifier {
   /// destination twice, which breaks base URLs that contain `%`.
   Future<void> Function(Client client, String from, String to) _move =
       (client, from, to) => webDavMove(client, from, to, overwrite: false);
+
+  /// See [webDavPut]: the client's own write gives up on servers that do not
+  /// answer OPTIONS with 200 for a file that does not exist yet.
+  Future<void> Function(Client client, String name, Uint8List data) _put =
+      (client, name, data) => webDavPut(
+        client,
+        '/$name',
+        () => Stream.value(data),
+        data.length,
+      );
   int _generation = 0;
 
   /// Invalidates queued automatic work, including work for another endpoint.
@@ -220,7 +231,7 @@ class DataSync with ChangeNotifier {
       }
       if (!allowed()) return false;
       try {
-        await client.write(temporary, bytes);
+        await _put(client, temporary, bytes);
         if (!allowed()) {
           // Auto sync was turned off meanwhile: do not leave the partial
           // upload behind on the server.

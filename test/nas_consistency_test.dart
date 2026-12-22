@@ -343,6 +343,74 @@ void main() {
     },
   );
 
+  Future<LocalComic> localBook(String dir, String id) async {
+    final comic = book(dir, id: id);
+    await Directory(comic.baseDir).create(recursive: true);
+    await File('${comic.baseDir}/1.jpg').writeAsString(dir);
+    await LocalManager().add(comic);
+    return comic;
+  }
+
+  test('a full sync skips broken comics and uploads the others', () async {
+    final good = await localBook('partial-good', '11');
+    final empty = await localBook('partial-empty', '12');
+    final unstorable = await localBook('partial-colon', '13');
+    await Directory(empty.baseDir).delete(recursive: true);
+    await File('${unstorable.baseDir}/a:b.jpg').writeAsString('x');
+    addTearDown(() {
+      for (final comic in [good, empty, unstorable]) {
+        LocalManager().remove(comic.id, comic.comicType);
+      }
+    });
+
+    await expectLater(
+      manager.syncAll(_target.id),
+      throwsA(
+        isA<NasPartialSyncError>().having(
+          (e) => e.skipped.keys,
+          'skipped',
+          containsAll([empty.title, unstorable.title]),
+        ),
+      ),
+    );
+    final index = jsonDecode(utf8.decode(remote.files[_index]!));
+    expect((index['comics'] as List).map((c) => c['title']), [good.title]);
+    expect(remote.files.keys, contains('Venera/library/partial-good/1.jpg'));
+    expect(manager.isComicSynced(_target.id, good), isTrue);
+    expect(manager.isComicSynced(_target.id, unstorable), isFalse);
+    // A single upload reports its own problem directly.
+    await expectLater(
+      manager.uploadComicDirectory(_target.id, empty),
+      throwsA(isNot(isA<NasPartialSyncError>())),
+    );
+  });
+
+  test('an interrupted replacement does not empty the library', () async {
+    final first = await localBook('cut-first', '21');
+    final second = await localBook('cut-second', '22');
+    addTearDown(() {
+      LocalManager().remove(first.id, first.comicType);
+      LocalManager().remove(second.id, second.comicType);
+    });
+    await manager.uploadComicDirectory(_target.id, first);
+    // What FTP or SMB leave when cut off between the two renames.
+    for (final path in [_index, _manifest]) {
+      remote.files['$path.venera-backup-1'] = remote.files.remove(path)!;
+    }
+    expect((await library.loadComics()).map((c) => c.title), [first.title]);
+
+    await manager.uploadComicDirectory(_target.id, second);
+
+    expect(
+      (await library.loadComics()).map((c) => c.title),
+      containsAll([first.title, second.title]),
+    );
+    expect(
+      (await readNasManifest(remote, _target))!.keys,
+      containsAll(['cut-first/1.jpg', 'cut-second/1.jpg']),
+    );
+  });
+
   test(
     'same local number keeps A bytes and row, gives B one reusable local ID',
     () async {

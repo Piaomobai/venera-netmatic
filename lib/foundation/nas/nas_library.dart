@@ -228,7 +228,9 @@ class NasLibraryService {
       joinRemotePath([connection.remotePath, '_venera', 'library-index.json']);
 
   Future<List<NasLibraryComic>> loadComics() async {
-    final bytes = await _withClient((client) => client.readBytes(_indexPath));
+    final bytes = await _withClient(
+      (client) => readNasMetadata(client, _indexPath),
+    );
     if (bytes == null) {
       throw StateError('The NAS has no Venera library index yet');
     }

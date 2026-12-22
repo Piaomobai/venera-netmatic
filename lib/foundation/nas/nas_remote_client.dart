@@ -5,11 +5,11 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:dart_smb2/dart_smb2.dart';
-import 'package:ftpconnect/ftpconnect.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/utils/webdav_paths.dart';
 import 'package:webdav_client/webdav_client.dart' as webdav;
 
+import 'ftp_client.dart';
 import 'nas_connection.dart';
 
 typedef NasProgress = void Function(int sent, int total);
@@ -439,13 +439,16 @@ Future<List<NasRemoteEntry>?> _listIfExists(
     return await client.listDirectory(path);
   } catch (error, stack) {
     final normalized = normalizeRemotePath(path);
+    if (normalized.isEmpty) rethrow;
     final name = normalized.split('/').last;
-    List<NasRemoteEntry> siblings;
+    final List<NasRemoteEntry>? siblings;
     try {
-      siblings = await client.listDirectory(_parentOf(normalized));
+      // A new library may not even have its parent folder yet.
+      siblings = await _listIfExists(client, _parentOf(normalized));
     } catch (_) {
       Error.throwWithStackTrace(error, stack);
     }
+    if (siblings == null) return null;
     if (siblings.any((entry) => entry.name.split('/').last == name)) {
       Error.throwWithStackTrace(error, stack);
     }
@@ -765,6 +768,42 @@ String _parentOf(String path) {
 
 const _backupMark = '.venera-backup-';
 
+/// Reads a shared metadata file. FTP and SMB cannot replace a file in one
+/// step (see [replaceRemoteFileKeepingBackup]), so an interruption between the
+/// two renames leaves only the previous version under its backup name. Reading
+/// that keeps the next writer from treating the library as new and dropping
+/// the comics of other devices.
+///
+/// null means the file does not exist. A file that exists but cannot be read
+/// is an error.
+Future<Uint8List?> readNasMetadata(NasRemoteClient client, String path) async {
+  final bytes = await client.readBytes(path);
+  if (bytes != null) return bytes;
+  final directory = _parentOf(path);
+  final name = normalizeRemotePath(path).split('/').last;
+  final entries = await _listIfExists(client, directory);
+  if (entries == null) return null;
+  final names = [
+    for (final entry in entries)
+      if (!entry.isDirectory) entry.name.split('/').last,
+  ];
+  if (names.contains(name)) {
+    throw StateError('The existing NAS file $path could not be read');
+  }
+  // The timestamps have the same length, so the newest one sorts last.
+  final backups =
+      names.where((entry) => entry.startsWith('$name$_backupMark')).toList()
+        ..sort();
+  if (backups.isEmpty) return null;
+  final backup = await client.readBytes(
+    joinRemotePath([directory, backups.last]),
+  );
+  if (backup == null) {
+    throw StateError('The NAS backup of $path could not be read');
+  }
+  return backup;
+}
+
 String _temporaryUploadPath(String path) =>
     '$path.venera-uploading-${DateTime.now().microsecondsSinceEpoch}';
 
@@ -848,6 +887,14 @@ class _WebDavNasClient implements NasRemoteClient, NasExclusiveDirectories {
       ..setConnectTimeout(30000)
       ..setSendTimeout(_minSendTimeout.inMilliseconds)
       ..setReceiveTimeout(120000);
+    // Negotiate authentication with a request that has no body. A server that
+    // answers 401 without reading the PROPFIND body can reset the connection
+    // while it is still being sent, which fails with "Broken pipe".
+    try {
+      await _client.ping();
+    } catch (_) {
+      // Some servers reject OPTIONS; the listing below reports real errors.
+    }
     await _client.readDir('/');
   }
 
@@ -921,7 +968,7 @@ class _WebDavNasClient implements NasRemoteClient, NasExclusiveDirectories {
   @override
   Future<Uint8List?> readBytes(String path) async {
     try {
-      return Uint8List.fromList(await _client.read(_path(path)));
+      return Uint8List.fromList(await webDavGet(_client, _path(path)));
     } catch (_) {
       return null;
     }
@@ -956,10 +1003,13 @@ class _WebDavNasClient implements NasRemoteClient, NasExclusiveDirectories {
     await ensureDirectory(_parentOf(path));
     final temporary = _temporaryUploadPath(path);
     try {
-      _sendTimeoutFor(await file.length());
-      await _client.writeFromFile(
-        file.path,
+      final length = await file.length();
+      _sendTimeoutFor(length);
+      await webDavPut(
+        _client,
         _path(temporary),
+        file.openRead,
+        length,
         onProgress: onProgress,
       );
       if (preservePrevious) {
@@ -995,7 +1045,13 @@ class _WebDavNasClient implements NasRemoteClient, NasExclusiveDirectories {
     final temporary = _temporaryUploadPath(path);
     try {
       _sendTimeoutFor(data.length);
-      await _client.write(_path(temporary), data, onProgress: onProgress);
+      await webDavPut(
+        _client,
+        _path(temporary),
+        () => Stream.value(data),
+        data.length,
+        onProgress: onProgress,
+      );
       if (beforeCommit != null) await beforeCommit();
       await _rename(_path(temporary), _path(path), true);
     } catch (_) {
@@ -1014,7 +1070,7 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
   NasRemoteClient spawn() => _FtpNasClient(connection);
 
   final NasConnection connection;
-  late FTPConnect _client;
+  late FtpClient _client;
 
   /// The control connection dropped or a reply timed out. A late reply would
   /// then answer the next command, so the connection must not be used again.
@@ -1028,7 +1084,7 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
   /// Runs one step on a usable connection. The step that notices a broken
   /// connection fails; later ones, such as cleaning up and releasing the
   /// write lock, get one new connection.
-  Future<T> _run<T>(Future<T> Function(FTPConnect client) step) async {
+  Future<T> _run<T>(Future<T> Function(FtpClient client) step) async {
     if (_gone != null) throw StateError('FTP connection lost. $_gone');
     if (_broken) {
       try {
@@ -1040,10 +1096,8 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
     }
     try {
       return await step(_client);
-    } on FTPConnectException catch (error) {
-      // The library reports refused commands with the server's reply. Its
-      // other errors mean that no usable reply arrived.
-      if (!_refusals.contains(error.message.trim())) _drop();
+    } on FtpReplyException {
+      // The server refused the command; the connection is still in step.
       rethrow;
     } catch (_) {
       _drop();
@@ -1051,17 +1105,10 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
     }
   }
 
-  static const _refusals = {
-    'Connection refused.',
-    'Transfer Error.',
-    'Could not start Passive Mode',
-  };
-
   void _drop() {
     if (_broken) return;
     _broken = true;
-    // Not awaited: it says goodbye and waits for an answer until a timeout.
-    unawaited(_client.disconnect().then((_) {}, onError: (_) {}));
+    _client.destroy();
   }
 
   @override
@@ -1069,93 +1116,34 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
 
   Future<void> _open() async {
     if (_closed) throw StateError('FTP client is closed');
-    if (connection.protocol == NasProtocol.ftps &&
-        appdata.settings['ignoreBadCertificate'] != true) {
-      await _verifyFtpsCertificate(connection.host, connection.effectivePort);
-    }
-    _client = FTPConnect(
-      connection.host,
+    _client = FtpClient(
+      host: connection.host,
       port: connection.effectivePort,
-      user: connection.username,
-      pass: connection.password,
-      securityType: connection.protocol == NasProtocol.ftps
-          ? SecurityType.ftpes
-          : SecurityType.ftp,
-      timeout: 30,
+      username: connection.username,
+      password: connection.password,
+      secure: connection.protocol == NasProtocol.ftps,
+      allowBadCertificate: appdata.settings['ignoreBadCertificate'] == true,
     );
-    if (!await _client.connect()) throw Exception('FTP connection failed');
+    await _client.connect();
     _broken = false;
-  }
-
-  static Future<void> _verifyFtpsCertificate(String host, int port) async {
-    final socket = await Socket.connect(
-      host,
-      port,
-      timeout: const Duration(seconds: 15),
-    );
-    Socket? activeSocket = socket;
-    try {
-      final iterator = StreamIterator(
-        socket
-            .cast<List<int>>()
-            .transform(utf8.decoder)
-            .transform(const LineSplitter()),
-      );
-      Future<String> readReply(String expectedPrefix) async {
-        while (await iterator.moveNext().timeout(const Duration(seconds: 15))) {
-          final line = iterator.current;
-          if (line.length >= 4 && RegExp(r'^\d{3} ').hasMatch(line)) {
-            if (!line.startsWith(expectedPrefix)) {
-              throw TlsException('Unexpected FTPS handshake reply: $line');
-            }
-            return line;
-          }
-        }
-        throw const TlsException(
-          'FTPS server closed connection during TLS setup',
-        );
-      }
-
-      await readReply('220 ');
-      socket.write('AUTH TLS\r\n');
-      await socket.flush();
-      await readReply('234 ');
-      final secure = await SecureSocket.secure(
-        socket,
-        host: host,
-      ).timeout(const Duration(seconds: 15));
-      activeSocket = secure;
-    } finally {
-      activeSocket?.destroy();
-    }
   }
 
   @override
   Future<void> close() async {
     _closed = true;
-    if (!_broken) await _client.disconnect();
+    if (!_broken) await _client.close();
   }
 
   @override
-  Future<void> createExclusive(String path) async {
-    if (!await _run((c) => c.makeDirectory(_ftpPath(path)))) {
-      throw StateError('MKD rejected by NAS');
-    }
-  }
+  Future<void> createExclusive(String path) =>
+      _run((c) => c.makeDirectory(_ftpPath(path)));
 
   @override
-  Future<void> removeEmpty(String path) async {
-    if (!await _run((c) => c.deleteEmptyDirectory(_ftpPath(path)))) {
-      throw StateError('Could not release NAS write lock at $path');
-    }
-  }
+  Future<void> removeEmpty(String path) =>
+      _run((c) => c.removeDirectory(_ftpPath(path)));
 
   @override
-  Future<void> deleteFile(String path) async {
-    if (!await _run((c) => c.deleteFile(_ftpPath(path)))) {
-      throw StateError('Could not delete NAS file at $path');
-    }
-  }
+  Future<void> deleteFile(String path) => _run((c) => c.delete(_ftpPath(path)));
 
   final _directories = <String>{};
 
@@ -1166,9 +1154,15 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
       if (part.isEmpty) continue;
       current = '$current/$part';
       if (_directories.contains(current)) continue;
-      if (!await _run((c) => c.createFolderIfNotExist(current))) {
-        throw Exception('Could not create FTP directory: $current');
-      }
+      await _run((c) async {
+        if (await c.directoryExists(current)) return;
+        try {
+          await c.makeDirectory(current);
+        } on FtpReplyException {
+          // Another device may have created it in between.
+          if (!await c.directoryExists(current)) rethrow;
+        }
+      });
       _directories.add(current);
     }
   }
@@ -1185,7 +1179,7 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
   @override
   Future<Uint8List?> readBytes(String path) async {
     try {
-      return await _run((c) => c.downloadToBytes(_ftpPath(path)));
+      return await _run((c) => c.download(_ftpPath(path)));
     } catch (_) {
       return null;
     }
@@ -1193,13 +1187,12 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
 
   @override
   Future<List<NasRemoteEntry>> listDirectory(String path) async {
-    final entries = await _run((c) => c.listDirectoryContent(_ftpPath(path)));
+    final entries = await _run((c) => c.list(_ftpPath(path)));
     return entries
-        .where((entry) => entry.name != '.' && entry.name != '..')
         .map(
           (entry) => NasRemoteEntry(
             name: entry.name,
-            isDirectory: entry.type.name == 'dir',
+            isDirectory: entry.isDirectory,
             size: entry.size,
           ),
         )
@@ -1214,35 +1207,15 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
     Future<void> Function()? beforeCommit,
     bool preservePrevious = false,
   }) async {
-    await ensureDirectory(_parentOf(path));
-    final temporary = _ftpPath(_temporaryUploadPath(path));
-    final target = _ftpPath(path);
-    try {
-      final ok = await _run(
-        (c) => c.uploadFile(
-          file,
-          sRemoteName: temporary,
-          onProgress: onProgress == null
-              ? null
-              : (_, sent, total) => onProgress(sent, total),
-        ),
-      );
-      if (!ok) throw Exception('FTP upload failed: $path');
-      await replaceRemoteFileKeepingBackup(
-        beforeCommit: beforeCommit,
-        temporary: temporary,
-        target: target,
-        preservePrevious: preservePrevious,
-        exists: (remote) async => await _size(remote) != null,
-        rename: _rename,
-        delete: (remote) => _run((c) => c.deleteFile(remote)),
-      );
-    } catch (_) {
-      try {
-        await _run((c) => c.deleteFile(temporary));
-      } catch (_) {}
-      rethrow;
-    }
+    final length = await file.length();
+    await _upload(
+      file.openRead,
+      length,
+      path,
+      onProgress: onProgress,
+      beforeCommit: beforeCommit,
+      preservePrevious: preservePrevious,
+    );
   }
 
   @override
@@ -1251,56 +1224,48 @@ class _FtpNasClient implements NasRemoteClient, NasExclusiveDirectories {
     String path, {
     NasProgress? onProgress,
     Future<void> Function()? beforeCommit,
+  }) => _upload(
+    () => Stream.value(data),
+    data.length,
+    path,
+    onProgress: onProgress,
+    beforeCommit: beforeCommit,
+  );
+
+  Future<void> _upload(
+    Stream<List<int>> Function() body,
+    int length,
+    String path, {
+    NasProgress? onProgress,
+    Future<void> Function()? beforeCommit,
+    bool preservePrevious = false,
   }) async {
     await ensureDirectory(_parentOf(path));
     final temporary = _ftpPath(_temporaryUploadPath(path));
-    final target = _ftpPath(path);
     try {
-      final ok = await _run(
-        (c) => c.uploadData(
-          data,
-          temporary,
-          onProgress: onProgress == null
-              ? null
-              : (_, sent, total) => onProgress(sent, total),
-        ),
+      await _run(
+        (c) => c.upload(temporary, body(), length, onProgress: onProgress),
       );
-      if (!ok) throw Exception('FTP upload failed: $path');
       await replaceRemoteFileKeepingBackup(
         beforeCommit: beforeCommit,
         temporary: temporary,
-        target: target,
+        target: _ftpPath(path),
+        preservePrevious: preservePrevious,
         exists: (remote) async => await _size(remote) != null,
-        rename: _rename,
-        delete: (remote) => _run((c) => c.deleteFile(remote)),
+        rename: (from, to) => _run((c) => c.rename(from, to)),
+        delete: (remote) => _run((c) => c.delete(remote)),
       );
     } catch (_) {
       try {
-        await _run((c) => c.deleteFile(temporary));
+        await _run((c) => c.delete(temporary));
       } catch (_) {}
       rethrow;
     }
   }
 
-  Future<void> _rename(String from, String to) async {
-    if (!await _run((c) => c.rename(from, to))) {
-      throw StateError('FTP rename failed: $from -> $to');
-    }
-  }
-
-  /// Like the library's sizeFile, which also reports a lost connection as a
-  /// missing file. An existing target would then look absent.
-  Future<int?> _size(String path) => _run((c) async {
-    var reply = await c.sendCustomCommand('SIZE $path');
-    if (!reply.isSuccessCode()) {
-      // Some servers refuse SIZE in ASCII mode.
-      await c.setTransferType(TransferType.binary);
-      reply = await c.sendCustomCommand('SIZE $path');
-      await c.setTransferType(TransferType.auto);
-    }
-    if (!reply.isSuccessCode()) return null;
-    return int.tryParse(reply.message.replaceAll('213 ', '').trim());
-  });
+  /// A lost connection must not look like a missing file: an existing target
+  /// would then be treated as absent.
+  Future<int?> _size(String path) => _run((c) => c.size(path));
 
   String _ftpPath(String path) => '/${normalizeRemotePath(path)}';
 }
@@ -1370,7 +1335,14 @@ class _SmbNasClient implements NasRemoteClient, NasExclusiveDirectories {
       if (part.isEmpty) continue;
       current = current.isEmpty ? part : '$current/$part';
       if (_directories.contains(current)) continue;
-      if (!await pool.exists(current)) await pool.mkdir(current);
+      if (!await pool.exists(current)) {
+        try {
+          await pool.mkdir(current);
+        } catch (_) {
+          // Another device may have created it in between.
+          if (!await pool.exists(current)) rethrow;
+        }
+      }
       _directories.add(current);
     }
   }
