@@ -142,13 +142,9 @@ class ComicTile extends StatelessWidget {
   Widget build(BuildContext context) {
     var type = appdata.settings['comicDisplayMode'];
 
-    final child = PicacgRanking.card(
-      context,
-      comic,
-      (description) => type == 'detailed'
-          ? _buildDetailedMode(context, description ?? '')
-          : _buildBriefMode(context, description),
-    );
+    Widget child = type == 'detailed'
+        ? _buildDetailedMode(context)
+        : _buildBriefMode(context);
 
     var isFavorite = appdata.settings['showFavoriteStatusOnTile']
         ? LocalFavoritesManager().isExist(
@@ -226,10 +222,14 @@ class ComicTile extends StatelessWidget {
     );
   }
 
-  Widget _buildDetailedMode(BuildContext context, String description) {
+  Widget _buildDetailedMode(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constrains) {
         final height = constrains.maxHeight - 16;
+        final rankingLabel = picacgRankingLabel(
+          comic.sourceKey,
+          comic.description,
+        );
 
         Widget image = Container(
           width: height * 0.68,
@@ -270,7 +270,8 @@ class ComicTile extends StatelessWidget {
                         ? comic.title.replaceAll("\n", "")
                         : "[${comic.maxPage}P]${comic.title.replaceAll("\n", "")}",
                     subtitle: comic.subtitle ?? '',
-                    description: description,
+                    description: rankingLabel ?? comic.description,
+                    descriptionMaxLines: rankingLabel == null ? null : 1,
                     badge: badge ?? comic.language,
                     badgeColor: badge == null ? null : badgeColor,
                     tags: comic.tags,
@@ -292,7 +293,7 @@ class ComicTile extends StatelessWidget {
     );
   }
 
-  Widget _buildBriefMode(BuildContext context, String? description) {
+  Widget _buildBriefMode(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
         Widget image = Container(
@@ -329,10 +330,15 @@ class ComicTile extends StatelessWidget {
                     Align(
                       alignment: Alignment.bottomRight,
                       child: (() {
-                        if (description == null) return const SizedBox();
                         final subtitle = comic.subtitle
                             ?.replaceAll('\n', '')
                             .trim();
+                        final description =
+                            picacgRankingLabel(
+                              comic.sourceKey,
+                              comic.description,
+                            ) ??
+                            comic.description;
                         final text = description.isNotEmpty
                             ? description.split('|').join('\n')
                             : (subtitle?.isNotEmpty == true ? subtitle : null);
@@ -530,6 +536,7 @@ class _ComicDescription extends StatelessWidget {
     required this.subtitle,
     required this.description,
     required this.enableTranslate,
+    this.descriptionMaxLines,
     this.badge,
     this.badgeColor,
     this.maxLines = 2,
@@ -541,6 +548,7 @@ class _ComicDescription extends StatelessWidget {
   final String title;
   final String subtitle;
   final String description;
+  final int? descriptionMaxLines;
   final String? badge;
   final Color? badgeColor;
   final List<String>? tags;
@@ -668,7 +676,7 @@ class _ComicDescription extends StatelessWidget {
                   Text(
                     description,
                     style: const TextStyle(fontSize: 12.0),
-                    maxLines: tags.isEmpty ? 3 : 2,
+                    maxLines: descriptionMaxLines ?? (tags.isEmpty ? 3 : 2),
                     overflow: TextOverflow.ellipsis,
                   ),
                 ],
