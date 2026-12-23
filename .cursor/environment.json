@@ -1,0 +1,7 @@
+{
+  "platform": "macos",
+  "macos": {
+    "xcode": "16.4"
+  },
+  "install": "bash tool/cloud_mac_setup.sh"
+}
