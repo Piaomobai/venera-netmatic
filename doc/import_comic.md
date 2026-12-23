@@ -1,48 +1,39 @@
-# Import Comic
+# 导入漫画
 
-## Introduction
+**简体中文** | [English](import_comic.en.md)
 
-Venera supports importing comics from local files.
-However, the comic files must be in a specific format.
+## 简介
 
-## Restore Local Downloads
+Venera 支持从本地文件导入漫画，但漫画文件必须符合特定格式。
 
-If you migrated the app and kept the local download folder but lost `local.db`,
-you can restore the local database by scanning the current local path.
+<a id="restore-local-downloads"></a>
 
-- Open `Local` -> `Import` -> `Restore local downloads`.
-- The app scans the current local storage path and rebuilds entries.
-- It does not copy files or add favorites.
-- Duplicates (same title or directory) are skipped. Since 2.8.4 the scan
-  skips the entire folder of a registered comic, even when the cover is
-  inside its first chapter. The scan does not follow directory symlinks.
-- Comics nested one level deeper (for example `local/<source>/<comic>`) are
-  found as well.
-- Entries are stored relative to the local storage path, so they keep working
-  after the storage path is changed in Settings.
+## 恢复本地下载
 
-Make sure the local storage path in Settings points to the folder that contains
-the downloaded comics before running this.
+如果迁移应用后保留了本地下载文件夹，但丢失了 `local.db`，可以扫描当前本地路径来恢复本地数据库。
 
-### Cleaning up chapter duplicates from older scans
+- 打开“本地 → 导入 → 恢复本地下载”。
+- 应用扫描当前的本地存储路径并重建条目。
+- 不会复制文件，也不会添加收藏。
+- 重复项（标题或目录相同）会跳过。2.8.4 起，扫描会跳过已登记漫画的整个文件夹，即使封面在它的第一章里。扫描不跟随目录符号链接。
+- 也能找到多嵌套一层的漫画（例如 `local/<source>/<comic>`）。
+- 条目按相对于本地存储路径的路径保存，因此在设置中更换存储路径后仍可使用。
 
-If an existing book and its chapters appear as separate books, open the main
-book to verify that it still contains those chapters. Select only the duplicate
-entries and clear **Also remove files on disk** before confirming. Clear
-**Remove local favorite and history** as well if you wish to keep those records.
-Version 2.8.4 also protects directories shared with a book remaining in the
-library. It does not remove existing duplicates automatically or restore files
-already deleted.
+执行前，请确认设置中的本地存储路径指向存放已下载漫画的文件夹。
 
-If the database is missing and the book has no image at the root, import the
-book folder directly using single-directory import. Recovery scanning cannot
-reliably distinguish unregistered chapter folders from individual books.
+<a id="cleaning-up-chapter-duplicates-from-older-scans"></a>
 
-## Comic Directory
+### 清理旧版扫描产生的重复章节
 
-A directory considered as a comic directory only if it follows one of the following two types of structure:
+如果已有的书和它的章节分别显示成了单独的书，先打开主书，确认它仍包含这些章节。然后只选中重复的条目，确认前取消勾选**同时删除磁盘上的文件**。如需保留这些记录，也取消勾选**删除本地收藏和历史记录**。2.8.4 还会保护书库中其他书仍在共用的目录。它不会自动移除已有的重复条目，也不会恢复已经删除的文件。
 
-**Without Chapter**
+如果数据库已丢失，而书的根目录没有图片，请用单个目录导入的方式直接导入该书的文件夹。恢复扫描无法可靠地区分未登记的章节文件夹和单独的书。
+
+## 漫画目录
+
+只有符合以下两种结构之一的目录才会被视为漫画目录：
+
+**无章节**
 
 ```text
 comic_directory
@@ -53,7 +44,7 @@ comic_directory
 ├── ...
 ```
 
-**With Chapter**
+**有章节**
 
 ```text
 comic_directory
@@ -71,30 +62,26 @@ comic_directory
 ├── ...
 ```
 
-The file name can be anything, but the extension must be a valid image extension.
+文件名可以任意，但扩展名必须是有效的图片扩展名。
 
-The page order is determined by the file name. App will sort the files by name and display them in that order.
+页面顺序由文件名决定，应用按名称排序后显示。
 
-Cover image is optional.
+封面图片可选。
 
-If there is a file named `cover.[ext]` in the directory, it will be considered as the cover image.
-Otherwise, the first image will be considered as the cover image.
-A comic with chapters but no image in its root directory uses the first image
-of the first chapter as the cover.
+目录中有名为 `cover.[ext]` 的文件时，它会作为封面；否则使用第一张图片。有章节但根目录没有图片的漫画，使用第一章的第一张图片作封面。
 
-The name of directory will be used as comic title. And the name of chapter directory will be used as chapter title.
+目录名作为漫画标题，章节目录名作为章节标题。
 
-## Archive
+## 压缩包
 
-Venera supports importing comics from archive files.
+Venera 支持从压缩包导入漫画。
 
-The archive file must follow [Comic Book Archive](https://en.wikipedia.org/wiki/Comic_book_archive_file) format.
+压缩包必须符合 [Comic Book Archive](https://en.wikipedia.org/wiki/Comic_book_archive_file) 格式。
 
-Before a `.7z`/`.cb7` archive is extracted, its entry names are checked; an
-archive containing absolute paths or `..` is rejected. Chapters with the same
-title are kept as separate chapters.
+解压 `.7z`/`.cb7` 前会检查条目名称，含绝对路径或 `..` 的压缩包会被拒绝。标题相同的章节会保留为各自独立的章节。
 
-Currently, Venera supports the following archive formats:
+目前支持以下压缩包格式：
+
 - `.cbz`
 - `.cb7`
 - `.zip`

@@ -1,5 +1,7 @@
 # AI 接入 Headless
 
+**简体中文** | [English](headless_ai.en.md)
+
 本文说明如何让 AI 助手（Claude、ChatGPT、本地模型等）通过 Headless 查询漫画源、书库和下载队列，包括 MCP 接入、等待与重试、请求节流，以及可选的输出规则。命令本身的用法见 [Headless CLI](headless_doc.md)，部署见 [Docker 与 Headless 服务](docker_headless.md)。
 
 ## 设计原则

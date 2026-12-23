@@ -1,5 +1,7 @@
 # Docker 与 Headless 服务
 
+**简体中文** | [English](docker_headless.en.md)
+
 此方案继续使用 Flutter Linux 桌面引擎，在容器内启动 Xvfb 虚拟显示、Mesa 软件渲染和会话 D-Bus。宿主机只需 Docker Engine 与 Compose v2，无需安装桌面。它还不是纯 Dart 服务，也不是零图形依赖的运行时。
 
 附带的密钥生成器、验证脚本和客户端示例使用 Python 3；生产服务自身的 Python 运行时已在镜像内。

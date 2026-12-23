@@ -1,9 +1,8 @@
-# Scheduled tasks, ranking monitor, and silent incremental download
+# 定时任务、排行监控与静默增量下载
 
-Historical design and verification notes for `lib/foundation/scheduler/`.
-The original design targeted Venera 1.6.3 on Windows. The test counts and
-build logs below describe that development period. For current commands and
-deployment instructions, see the [Headless CLI](headless_doc.md#定时任务).
+**简体中文** | [English](scheduled_tasks.en.md)
+
+本文除使用方法外，还包含 `lib/foundation/scheduler/` 的历史设计与验证记录。最初的设计针对 Windows 上的 Venera 1.6.3，下文的测试数量和构建日志反映的是当时的开发阶段。当前的命令和部署方法见 [Headless CLI](headless_doc.md#定时任务)。
 
 ## 排行监控使用方法
 
@@ -30,30 +29,26 @@ deployment instructions, see the [Headless CLI](headless_doc.md#定时任务).
 
 增量下载、排行监控和追更遇到限流（HTTP 429 等）时，本轮立即停止请求该漫画源；其他错误（例如登录过期）连续 5 次后同样停止。单部漫画不存在（404）不计入。限流后不做快速重试，等下一次计划运行。追更的后台检查会在 1 小时内跳过这个漫画源，手动检查不受影响。
 
-## Goal
+## 目标
 
-1. A scheduling engine with persistent task definitions and run history.
-2. A ranking monitor that periodically scans comic sources' ranking categories
-   and detects newly-appeared entries.
-3. Incremental silent downloading: only fetch chapters that appeared since the
-   last run, into venera's existing local structured storage.
-4. A visual task-queue page to create / edit / monitor / stop tasks.
-5. A local file-management page for the downloaded library.
+1. 一个带持久化任务定义和运行记录的调度引擎。
+2. 一个定期扫描漫画源排行分类、发现新上榜条目的排行监控。
+3. 静默增量下载：只获取上次运行之后新出现的章节，存入 Venera 现有的本地结构化存储。
+4. 一个可视化的任务队列页面，用于创建、编辑、监控和停止任务。
+5. 一个管理已下载书库文件的本地文件管理页面。
 
-## Phases
+## 阶段
 
-| Phase | Content | State |
+| 阶段 | 内容 | 状态 |
 |---|---|---|
-| 1 | Cron engine + schedule model + task model + store + engine | analyzed, tested, verified end-to-end through the built binary |
-| 2 | Ranking monitor task | paging and configuration unit-tested; a Windows GUI run against picacg verified source discovery, ranking reads and the run summary |
-| 3 | Incremental silent download task | delta and configuration unit-tested; historical live testing verified ranking-triggered enqueueing. Completion of a newly queued download and the separate incremental runner still need a documented live check |
-| 4 | Visual task queue + file manager + headless CLI + wiring | analyzed, widget-tested, renders in the built app |
+| 1 | Cron 引擎 + 排程模型 + 任务模型 + 存储 + 引擎 | 已分析、已测试，并用构建出的程序做过端到端验证 |
+| 2 | 排行监控任务 | 分页和配置有单元测试；在 Windows GUI 中对 picacg 实际运行，验证了漫画源发现、排行读取和运行摘要 |
+| 3 | 静默增量下载任务 | 增量计算和配置有单元测试；历史实测验证了排行触发的入队。新入队下载的完成情况和独立的增量 runner 仍需要有记录的实测 |
+| 4 | 可视化任务队列 + 文件管理 + Headless CLI + 接入 | 已分析、有组件测试，能在构建出的应用中渲染 |
 
-All four phases were implemented. The original Windows build succeeded and
-the scheduler commands ran in that executable. See [the historical verification
-results](#verification-status) for the checks performed.
+四个阶段均已实现。最初的 Windows 构建成功，调度命令可在该程序中运行。所做的检查见[历史验证结果](#验证状态)。
 
-Files added:
+新增的文件：
 
 ```text
 lib/foundation/scheduler/cron.dart                        CronExpression
@@ -75,7 +70,7 @@ test/scheduler_engine_test.dart                           store + engine tests
 test/scheduler_runners_test.dart                          runner config tests
 ```
 
-Files modified:
+修改的文件：
 
 ```text
 lib/init.dart              checkUpdates() now calls _startScheduler()
@@ -87,27 +82,22 @@ windows/CMakeLists.txt     one add_compile_definitions line (see below)
 tool/e2e_scheduler.py      drives the built binary for end-to-end checks
 ```
 
-## Where the features are reachable
+## 功能入口
 
-| Feature | Entry point |
+| 功能 | 入口 |
 |---|---|
-| Task queue | Home card, or the clock icon in the nav rail |
-| Create / edit a task | "+" in the queue app bar, or "Edit" in a task's menu |
-| Run history + recent log | "Run history" in a task's menu |
-| File management | Home card, or the storage icon in the nav rail |
-| Chapter pruning | Storage page, per comic, "Manage chapters" |
-| Unattended run on Windows | `.\venera-netmatic.exe --headless --json scheduler rundue` |
+| 任务队列 | 首页卡片，或导航栏中的时钟图标 |
+| 创建 / 编辑任务 | 队列标题栏的“+”，或任务菜单中的“编辑” |
+| 运行记录 + 最近日志 | 任务菜单中的“运行记录” |
+| 文件管理 | 首页卡片，或导航栏中的存储图标 |
+| 清理章节 | 存储页面中每本漫画的“管理章节” |
+| Windows 上无人值守运行 | `.\venera-netmatic.exe --headless --json scheduler rundue` |
 
-The current CLI also supports task creation, editing, run history, and other
-operations. See [Headless scheduling commands](headless_doc.md#定时任务) for
-the full list and JSON output examples.
+> 2.8.6 起，导航栏不再显示定时任务图标，请使用首页卡片。
 
-The four navigation tabs in `main_page.dart` are deliberately left alone. Adding
-a fifth `PaneItemEntry` would also require extending `_pages` in step, since
-`pageBuilder: (index) => _pages[index]` indexes both lists in parallel, and it
-would shift the values of `appdata.settings['initialPage']` that the settings
-page offers. New destinations were added as `paneActions` instead, which needs
-no index bookkeeping.
+当前 CLI 还支持创建、编辑任务和查询运行记录等操作。完整列表和 JSON 输出示例见 [Headless 定时任务命令](headless_doc.md#定时任务)。
+
+`main_page.dart` 中的四个导航标签有意保持不变。增加第五个 `PaneItemEntry` 需要同步扩展 `_pages`，因为 `pageBuilder: (index) => _pages[index]` 按相同索引访问两个列表；这还会使设置页中 `appdata.settings['initialPage']` 的取值移位。因此新的入口加在 `paneActions` 中，不需要维护索引。
 
 ## 备份与恢复
 
@@ -117,11 +107,9 @@ no index bookkeeping.
 - WebDAV 下载与自动同步（`webdav down`）：只有本机还没有任何任务时才恢复，避免多台设备共用一份备份时互相覆盖各自的任务。
 - 旧版本导出的备份不含定时任务，导入后本机任务保持不变。
 
-## Layering
+## 分层
 
-`cron.dart` and `schedule.dart` are pure Dart with no Flutter and no venera
-imports, so they are unit-testable in isolation. Everything above them touches
-app state.
+`cron.dart` 和 `schedule.dart` 是纯 Dart 代码，不导入 Flutter 和 Venera 的任何内容，可以单独做单元测试。它们之上的各层都会接触应用状态。
 
 ```text
 cron.dart      CronExpression: parse, matches, next          (no deps)
@@ -132,9 +120,9 @@ engine.dart    tick loop, due-task dispatch, run bookkeeping  (imports all of th
 tasks/*.dart   concrete runners (ranking monitor, incremental download)
 ```
 
-## Verification status
+## 验证状态
 
-**Historical Windows build and test results**
+**历史 Windows 构建与测试结果**
 
 ```text
 Flutter 3.47.3 (stable) · Dart 3.13.3 · Rust 1.85.1 (pinned by rust-toolchain.toml)
@@ -144,55 +132,34 @@ flutter test           193 tests, all passing, 0 skipped
 flutter build windows --release  OK -> build\windows\x64\runner\Release\venera-netmatic.exe
 ```
 
-The ZIP used in this verification contained 49 entries and had SHA-256
-`6fed2554baa7f0d4d6b83f6629940fba467919cd8e5e2c89e91c6a1b3b99799f`.
-Its `data/app.so` was compared with the build output. The hash identifies that
-test artifact. Verify the version and hash of each later archive independently,
-even when it has the same filename.
+这次验证使用的 ZIP 包含 49 个条目，SHA-256 为 `6fed2554baa7f0d4d6b83f6629940fba467919cd8e5e2c89e91c6a1b3b99799f`。其中的 `data/app.so` 与构建输出做过比对。该哈希只对应那一次的测试产物，之后的每个压缩包即使文件名相同，也要单独核对版本和哈希。
 
-### Windows build prerequisites
+### Windows 构建前提
 
-The build needs four things, three of which were missing on the machine this
-was developed on:
+构建需要四样东西，其中三样在当时的开发机上没有：
 
-1. **Windows Developer Mode.** Flutter registers plugins with directory
-   symlinks, which an unprivileged process may only create when Developer Mode
-   is on. Without it the build stops immediately with "Building with plugins
-   requires symlink support". Enable with
-   `start ms-settings:developers`, or:
+1. **Windows 开发者模式。** Flutter 用目录符号链接注册插件，非特权进程只有在开启开发者模式后才能创建符号链接。未开启时构建会立即停止，并提示 "Building with plugins requires symlink support"。可用 `start ms-settings:developers` 打开设置，或执行：
    ```powershell
    reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" /t REG_DWORD /f /v AllowDevelopmentWithoutDevLicense /d 1
    ```
-   Note that PowerShell's `New-Item -ItemType SymbolicLink` still fails even
-   with Developer Mode on, because that cmdlet does not pass the
-   `SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE` flag. `mklink /D` succeeds, and
-   so does Flutter. Testing Developer Mode with `New-Item` gives a false negative.
-2. **NuGet**, required by `flutter_inappwebview_windows` to fetch
-   `Microsoft.Windows.CppWinRT`, `Microsoft.Web.WebView2` and friends.
-   `winget install --id Microsoft.NuGet`.
-3. **Rust**, required because `rhttp` compiles native code through cargokit.
-   `winget install --id Rustlang.Rustup`, then the project's pinned 1.85.1
-   toolchain installs itself on first use.
-4. **Visual Studio with the C++ workload** — VS 18 Build Tools already present.
+   注意：即使开启了开发者模式，PowerShell 的 `New-Item -ItemType SymbolicLink` 仍会失败，因为该命令不传递 `SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE` 标志。`mklink /D` 可以成功，Flutter 也可以。用 `New-Item` 检测开发者模式会得到错误的否定结果。
+2. **NuGet**，`flutter_inappwebview_windows` 需要它来获取 `Microsoft.Windows.CppWinRT`、`Microsoft.Web.WebView2` 等包。安装命令：`winget install --id Microsoft.NuGet`。
+3. **Rust**，因为 `rhttp` 通过 cargokit 编译原生代码。安装命令：`winget install --id Rustlang.Rustup`，首次使用时会自动安装项目固定的 1.85.1 工具链。
+4. **带 C++ 工作负载的 Visual Studio**：当时已有 VS 18 Build Tools。
 
-### One project change made for the build
+### 为构建所做的一处项目改动
 
-`windows/CMakeLists.txt` gained a single `add_compile_definitions` line:
+`windows/CMakeLists.txt` 增加了一行 `add_compile_definitions`：
 
 ```cmake
 add_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
 ```
 
-`local_auth_windows` includes the deprecated `<experimental/coroutine>` header,
-and MSVC 14.5x (Visual Studio 18) promotes that deprecation to a hard error
-(STL1011) which aborts the build. This is the mitigation the error message itself
-recommends. It must be set before `flutter/generated_plugins.cmake` adds the
-plugin subdirectories, because `add_compile_definitions` only affects targets
-created afterwards. It is scoped to the Windows build and touches no Dart code.
+`local_auth_windows` 包含已弃用的 `<experimental/coroutine>` 头文件，而 MSVC 14.5x（Visual Studio 18）把该弃用警告提升为硬错误（STL1011），导致构建中止。这一行正是错误信息本身建议的处理方式。它必须在 `flutter/generated_plugins.cmake` 添加插件子目录之前设置，因为 `add_compile_definitions` 只影响之后创建的目标。它只作用于 Windows 构建，不涉及 Dart 代码。
 
-### End-to-end verification against the built binary
+### 对构建产物的端到端验证
 
-`tool/e2e_scheduler.py` drives the real executable, not a test harness:
+`tool/e2e_scheduler.py` 驱动的是真实可执行文件，不是测试框架：
 
 ```text
 venera-netmatic.exe --headless scheduler list     -> {"total":0,...,"tasks":[]}
@@ -205,20 +172,13 @@ venera-netmatic.exe --headless scheduler rundue   -> lastState "skipped", lastRu
 #   message="No installed comic source exposes a ranking list"
 ```
 
-That exercises the SQLite schema (`scheduled_tasks`, `task_runs`, `seen_items`),
-task serialization round-trip, due-task dispatch, the runner, rescheduling and
-run-history persistence, all through the Windows binary. "skipped" rather than
-"failed" is correct: no comic sources are installed, so the ranking monitor has
-nothing to scan.
+这一过程在 Windows 程序中完整走过了 SQLite 表结构（`scheduled_tasks`、`task_runs`、`seen_items`）、任务序列化往返、到期任务分发、runner、重新排程和运行记录持久化。结果是 "skipped" 而不是 "failed"，这是正确的：没有安装漫画源，排行监控没有可扫描的内容。
 
-Launching the GUI with no arguments then leaving it for 20 seconds produces no
-exceptions on stderr — the app boots, initialises every manager and renders the
-Home page including both new cards.
+不带参数启动 GUI 并放置 20 秒，stderr 没有异常：应用启动、初始化每个管理器，并渲染包含两张新卡片的首页。
 
-#### Against a live comic source
+#### 对真实漫画源
 
-The ranking monitor has since been verified against a real source. With a Pica
-(哔咔) source installed, a `rankingMonitor` task run from the GUI produced:
+之后又用真实漫画源验证了排行监控。安装 Pica（哔咔）漫画源后，从 GUI 运行 `rankingMonitor` 任务，得到：
 
 ```text
 Running task "E2E ranking scan"
@@ -230,260 +190,125 @@ last_summary: {"sourcesScanned":1,"optionsScanned":1,"failedOptions":0,
                "favorited":0,"queuedForDownload":0,"detailFailures":0}
 ```
 
-So the full path works: source discovery, ranked-list paging (`load`, 1-based),
-`Res.subData` handling, the seen-items table, and the summary. The user reports
-that incremental downloads triggered from the UI also work.
+可见完整路径可用：漫画源发现、排行列表分页（`load`，从 1 开始）、`Res.subData` 处理、已见条目表和摘要。用户反馈从界面触发的增量下载也能工作。
 
-### When tasks actually run
+### 任务实际何时运行
 
-The engine is driven by an in-process timer, so it only runs while the app is
-open. Two mechanisms make that acceptable:
+引擎由进程内定时器驱动，因此只在应用打开时运行。有两个机制弥补这一点：
 
-* **Overdue catch-up (always on).** If a task's slot passed while the app was
-  closed, it runs on the next check. Verified end to end: a daily 12:00 task was
-  caught up when the app was opened at 12:24.
-* **`runOnStart` (opt-in, per task).** Marks an enabled task due at startup even
-  when its next slot is still in the future. This covers the case catch-up
-  cannot: an interval longer than a typical session, where the slot never
-  arrives while the app is open.
+* **逾期补跑（始终启用）。** 应用关闭期间错过的任务，会在下一次检查时运行。已做端到端验证：每天 12:00 的任务，在 12:24 打开应用时补跑。
+* **`runOnStart`（可选，按任务设置）。** 启动时把已启用的任务标为到期，即使它的下次运行时间还没到。它覆盖补跑无法处理的情况：间隔比通常的使用时长更长，应用打开期间永远等不到运行时间。
 
-The first check runs `initialCheckDelay` (3 s) after the engine starts rather
-than waiting a full `tickInterval` (20 s), so a startup run happens within a few
-seconds. Verified end to end with `tool/probe_run_on_start.py`: with the next
-slot 4 hours in the future and only `runOnStart` set, the task ran **5.8 seconds
-after launch** and then rescheduled to its normal slot.
+第一次检查在引擎启动 `initialCheckDelay`（3 秒）后进行，不必等满一个 `tickInterval`（20 秒），所以启动时的运行会在几秒内发生。用 `tool/probe_run_on_start.py` 做过端到端验证：下次运行时间在 4 小时之后、只设置了 `runOnStart` 时，任务在**启动后 5.8 秒**运行，然后重新排到正常时间。
 
-Previously this check waited a full tick. That delay, plus a slow first start
-(QuickJS parsing the installed comic sources), is what made an overdue task look
-like it had not run at all in a 40-second observation window.
+以前这次检查要等满一个周期。这段延迟加上首次启动较慢（QuickJS 解析已安装的漫画源），使逾期任务在 40 秒的观察窗口内看起来完全没有运行。
 
-**Interrupted runs are closed on startup.** A run killed mid-flight never reaches
-`finishRun`, which left two inconsistent records: the task's `lastState` stayed
-`running`, and the matching `task_runs` row stayed `running` *forever*. The engine
-already repaired the task, but the history row was left showing a run that starts
-and never ends — which is exactly what the run-history UI renders. Startup now
-calls `SchedulerStore.closeInterruptedRuns()`, which marks those rows `cancelled`
-and stamps `finished_at` (via `MAX(started_at, now)`, so it can never precede
-`started_at`). It is idempotent, so a second startup is a no-op.
+**启动时会结束被中断的运行。** 运行中途被终止时不会执行到 `finishRun`，会留下两处不一致的记录：任务的 `lastState` 停留在 `running`，对应的 `task_runs` 行也**永远**停留在 `running`。引擎原本已会修复任务，但历史行仍显示为只有开始、没有结束的运行，而运行记录界面显示的正是它。现在启动时调用 `SchedulerStore.closeInterruptedRuns()`，把这些行标为 `cancelled` 并写入 `finished_at`（使用 `MAX(started_at, now)`，所以不会早于 `started_at`）。该操作是幂等的，第二次启动不会再改动。
 
-| Test file | Covers |
+| 测试文件 | 覆盖内容 |
 |---|---|
-| `cron_test.dart` | `CronExpression`, including the differential oracle |
-| `schedule_test.dart` | `ScheduleSpec`, `TaskDefinition`, `TaskRetryPolicy` |
-| `scheduler_runners_test.dart` | runner registration, identity, config validation |
-| `download_planner_test.dart` | the incremental chapter delta (feature 3's core) |
-| `ranking_monitor_test.dart` | ranking-list paging (feature 2's core) |
-| `scheduler_engine_test.dart` | SQLite store, tick loop, retry, interrupted-run recovery |
-| `local_layout_test.dart` | on-disk source/author/title layout, and pure source grouping |
-| `ui_widgets_test.dart` | the three UI pages, rendered and interacted with |
+| `cron_test.dart` | `CronExpression`，包括差分对照 |
+| `schedule_test.dart` | `ScheduleSpec`、`TaskDefinition`、`TaskRetryPolicy` |
+| `scheduler_runners_test.dart` | runner 注册、标识、配置校验 |
+| `download_planner_test.dart` | 章节增量计算（功能 3 的核心） |
+| `ranking_monitor_test.dart` | 排行列表分页（功能 2 的核心） |
+| `scheduler_engine_test.dart` | SQLite 存储、定时循环、重试、中断运行的恢复 |
+| `local_layout_test.dart` | 磁盘上的源/作者/标题布局，以及纯逻辑的按源分组 |
+| `ui_widgets_test.dart` | 三个界面页面的渲染和交互 |
 
-Two pieces of logic were deliberately refactored to make them testable, because
-neither could be reached from a plain test:
+有两处逻辑为了便于测试而专门重构，因为普通测试原本都无法触及：
 
-* `ComicDownloadPlanner.computeDelta` is now a pure function over primitives.
-  Previously the delta was computed inline against `LocalManager`, which needs
-  `path_provider` and a real library on disk, so the single most important
-  decision in the feature — *which chapters to fetch* — had no test at all.
-* `RankingMonitorRunner.scanOption` is now static and loader-injected.
-  `RankingData` already took its loaders as constructor arguments, so fakes can
-  exercise both paging conventions without a network or a comic source.
+* `ComicDownloadPlanner.computeDelta` 现在是只使用基本类型的纯函数。以前增量是直接对 `LocalManager` 计算的，需要 `path_provider` 和磁盘上真实的书库，因此该功能中最重要的决定，即*获取哪些章节*，完全没有测试。
+* `RankingMonitorRunner.scanOption` 现在是静态方法，加载函数由外部注入。`RankingData` 原本就通过构造参数接收加载函数，因此可以用假函数测试两种分页约定，不需要网络或漫画源。
 
-At the time of that build, `pubspec.yaml` pinned `environment: flutter: 3.41.4`;
-pub treated that bare version as a *minimum*, so Flutter 3.47.3 resolved
-without changes.
+那次构建时，`pubspec.yaml` 固定了 `environment: flutter: 3.41.4`。pub 把这种不带范围的版本视为*最低版本*，所以 Flutter 3.47.3 无需改动即可解析。
 
-All 13 analyzer issues recorded above were pre-existing in untouched files at
-that commit — 8 `deprecated_member_use` in `utils/io.dart`, `components/image.dart`,
-`pages/reader/comic_image.dart` and `pages/favorites/favorite_actions.dart`,
-2 `unawaited_return_in_try_block` in `cached_image.dart` and `app_dio.dart`,
-1 `unused_import` in `history.dart`, and one pre-existing analyzer error in
-`network/file_downloader.dart:187` (`return_without_value`). The scheduler code
-added none.
+上面记录的 13 个分析器问题都是该提交中未改动文件原有的：`utils/io.dart`、`components/image.dart`、`pages/reader/comic_image.dart` 和 `pages/favorites/favorite_actions.dart` 中的 8 个 `deprecated_member_use`，`cached_image.dart` 和 `app_dio.dart` 中的 2 个 `unawaited_return_in_try_block`，`history.dart` 中的 1 个 `unused_import`，以及 `network/file_downloader.dart:187` 原有的 1 个分析器错误（`return_without_value`）。调度代码没有新增问题。
 
-### What the real toolchain caught that no static check could
+### 真实工具链发现、静态检查无法发现的问题
 
-This is the payoff for finally compiling. Every item below was invisible to the
-Node harnesses in `cron-verify/`, which check brackets, translation keys and
-parameter *names* but cannot type-check.
+这是终于能够编译带来的收获。以下每一项在 `cron-verify/` 的 Node 检查脚本中都看不到，这些脚本能检查括号、翻译键和参数*名称*，但不能做类型检查。
 
-| # | Bug | Kind |
+| # | 问题 | 类型 |
 |---|---|---|
-| 1 | `store.dart` used `ScheduleSpec` without importing `schedule.dart` | **compile error** — Dart imports are not transitive, so importing `task.dart` did not bring it in |
-| 2 | `copyWith(nextRunAt: null)` was a no-op, because `copyWith` reads `nextRunAt ?? this.nextRunAt` | **logic bug** — disabling a task never cleared its next run; caught by the engine test |
-| 3 | `createTask` never called `runner.validateConfig` | **logic bug** — a task could be persisted with an invalid config and fail on every run |
-| 4 | `ScheduleSpec.weekly` range-checked *after* `normalizeWeekday`, so `8` and `14` wrapped to valid days | **logic bug** |
-| 5 | `decodeTaskList` threw `FormatException` on malformed JSON instead of returning empty | **logic bug** in a persistence path |
-| 6 | two unused imports, two `unnecessary_brace_in_string_interps`, one doc-comment `<id>` read as HTML | lints |
-| 7 | `StorageManagerPage` read `LocalManager().path`, a `late` field set by `LocalManager.init()` | **runtime crash** — `LateInitializationError` thrown from `build()` |
-| 8 | `StorageManagerPage` read `CacheManager().currentSize`, which derives from `App.cachePath`, another `late` field | **runtime crash** |
-| 9 | both Home cards returned a `Column` but were placed in `home_page.dart`'s `slivers:` list | **runtime layout crash** — "A RenderViewport expected a child of type RenderSliver but received RenderFlex" |
+| 1 | `store.dart` 使用了 `ScheduleSpec` 但没有导入 `schedule.dart` | **编译错误**：Dart 的导入不传递，导入 `task.dart` 不会带入它 |
+| 2 | `copyWith(nextRunAt: null)` 不起作用，因为 `copyWith` 读取的是 `nextRunAt ?? this.nextRunAt` | **逻辑错误**：停用任务不会清除下次运行时间，由引擎测试发现 |
+| 3 | `createTask` 从未调用 `runner.validateConfig` | **逻辑错误**：任务可能带着无效配置保存，每次运行都失败 |
+| 4 | `ScheduleSpec.weekly` 在 `normalizeWeekday` *之后*才检查范围，`8` 和 `14` 会折回成有效的日期 | **逻辑错误** |
+| 5 | `decodeTaskList` 遇到格式错误的 JSON 抛出 `FormatException`，而不是返回空列表 | 持久化路径中的**逻辑错误** |
+| 6 | 两个未使用的导入、两处 `unnecessary_brace_in_string_interps`、一处文档注释中的 `<id>` 被当作 HTML | 代码规范提示 |
+| 7 | `StorageManagerPage` 读取了 `LocalManager().path`，这是由 `LocalManager.init()` 设置的 `late` 字段 | **运行时崩溃**：`build()` 抛出 `LateInitializationError` |
+| 8 | `StorageManagerPage` 读取了 `CacheManager().currentSize`，它来自另一个 `late` 字段 `App.cachePath` | **运行时崩溃** |
+| 9 | 两张首页卡片都返回 `Column`，却放在 `home_page.dart` 的 `slivers:` 列表中 | **运行时布局崩溃**："A RenderViewport expected a child of type RenderSliver but received RenderFlex" |
 
-Items 7 and 8 were found by the **widget tests**, not by `flutter analyze`, and
-not by any static check. `flutter analyze` is perfectly happy with a `late` field
-read; only executing `build()` reveals it. Both are now guarded, so the pages
-degrade gracefully instead of throwing when an optional subsystem is not ready,
-and that guard is what makes the pages testable at all.
+第 7、8 项由**组件测试**发现，`flutter analyze` 和其他静态检查都没有发现。`flutter analyze` 完全接受读取 `late` 字段，只有执行 `build()` 才会暴露。现在两处都有保护，可选子系统未就绪时页面会正常降级而不是抛出异常，也正因为有这层保护，这些页面才能测试。
 
-Item 9 was missed by *both* `flutter analyze` **and** the widget tests, and was
-only caught by launching the built Windows app. The reason is instructive: a
-widget that returns a `Column` is a perfectly valid `Widget`, so it type-checks,
-and my widget tests rendered `SchedulerPage`, `TaskEditorPage` and
-`StorageManagerPage` but never a card inside a `slivers:` list. There is now a
-regression test that pumps each card into a real `CustomScrollView(slivers: [...])`
-— which is exactly the failing condition — so the gap is closed.
+第 9 项 `flutter analyze` **和**组件测试都没有发现，只有启动构建出的 Windows 应用才发现。原因值得记住：返回 `Column` 的组件是完全有效的 `Widget`，类型检查会通过；而组件测试渲染了 `SchedulerPage`、`TaskEditorPage` 和 `StorageManagerPage`，却从未在 `slivers:` 列表中渲染过卡片。现在有一个回归测试把每张卡片放进真实的 `CustomScrollView(slivers: [...])`，正是当时失败的条件，这个缺口已经补上。
 
-Widget tests also exposed dead code: `task_editor_page.dart` seeded the weekly
-schedule with Monday, but the seed only ran when the schedule type was *already*
-weekly, which is never true for a new task. Removing it was the correct fix, and
-the behaviour it was trying to create — an explicit weekday choice — is now
-covered by a test that asserts saving is refused until a day is picked.
+组件测试还发现了无效代码：`task_editor_page.dart` 为每周排程预设了星期一，但只有排程类型*已经*是每周时才会执行，对新任务永远不成立。正确的修复是删除它。它想实现的行为，即明确选择星期，现在由一个测试覆盖：选择日期之前不允许保存。
 
-Test bugs the toolchain also exposed: coverage-floor assertions calibrated for
-sample counts I later reduced, an assumption that *every* runner's default config
-is valid (incremental download's deliberately is not, since a favourites folder
-cannot be guessed), and an expectation that weekday `7` would be rejected — it is
-a valid alias for Sunday.
+工具链也暴露了测试自身的问题：覆盖下限断言按之后被减少的样本数设定；假设*每个* runner 的默认配置都有效（增量下载有意不是，因为收藏夹无法猜测）；以及预期星期 `7` 会被拒绝，而它是星期日的有效别名。
 
-### Tests need sqlite3.dll
+### 测试需要 sqlite3.dll
 
-`test/scheduler_engine_test.dart` needs the native sqlite3 library. In the built
-app `sqlite3_flutter_libs` places `sqlite3.dll` next to the executable, but
-`flutter test` runs on the host VM, where it is not on the search path. The tests
-probe for it once and print an explicit `SKIPPED` notice rather than reporting a
-false failure. To make them actually run, put a `sqlite3.dll` on `PATH`; Python's
-works:
+`test/scheduler_engine_test.dart` 需要原生 sqlite3 库。在构建出的应用中，`sqlite3_flutter_libs` 会把 `sqlite3.dll` 放在可执行文件旁边；但 `flutter test` 运行在宿主 VM 中，它不在搜索路径里。测试会探测一次，找不到时明确输出 `SKIPPED`，不会误报失败。要实际运行这些测试，请把 `sqlite3.dll` 放到 `PATH` 中，Python 自带的即可：
 
 ```powershell
 $env:Path = "$env:LOCALAPPDATA\Programs\Python\Python313\DLLs;$env:Path"
 flutter test
 ```
 
-### Verification still needed
+### 仍需验证
 
-- **UI checks across screen sizes.** The built app started, and a task was edited
-  in the real window. Widget tests cover the queue and editor. A systematic
-  click-through at different window sizes remains pending.
-- **`autoFavorite` has not been exercised.** The ranking monitor's code path that
-  adds new comics to a favourites folder is covered only by config validation.
-  It needs a run that actually detects a new comic, which is not something a test
-  can force against a live source.
-- **Download completion.** The ranking-triggered test confirmed a new task was
-  persisted in the download queue. A fresh download still needs to be observed
-  through completed file writes, and the incremental runner needs its own
-  live-source result.
+- **不同屏幕尺寸的界面检查。** 构建出的应用可以启动，也在真实窗口中编辑过任务。组件测试覆盖了队列和编辑器。尚未在不同窗口尺寸下系统地逐项点击。
+- **`autoFavorite` 尚未实际执行过。** 排行监控把新漫画加入收藏夹的代码路径只有配置校验覆盖，需要一次真正发现新漫画的运行，而测试无法让真实漫画源产生这种情况。
+- **下载完成。** 排行触发的测试确认了新任务已持久化到下载队列。仍需观察一次全新下载直到文件写入完成，增量 runner 也需要自己的真实漫画源结果。
 
-### Supporting static checks
+### 辅助静态检查
 
-`CronExpression` uses a fast "advance to the next candidate" algorithm, which is
-easy to get subtly wrong. Every result is therefore cross-checked against an
-independently written brute-force oracle (expand each field by testing every
-candidate value; find the next run by scanning minute by minute).
+`CronExpression` 使用快速的“跳到下一个候选时间”算法，很容易出现细微错误。因此每个结果都与独立编写的暴力对照实现交叉核对（逐个测试候选值来展开每个字段，逐分钟扫描来查找下次运行时间）。
 
-- `test/cron_test.dart` runs that differential comparison as a permanent test.
-- Before the Dart toolchain was available the same algorithm was mirrored to
-  JavaScript and validated in `cron-verify/` at the workspace root:
-  13,079,634 comparisons, 0 failures. That harness also caught a real bug —
-  folding day-of-week `7 -> 0` *before* iterating collapsed `*/2` from
-  `{0,2,4,6}` to `{0}`. Normalization must be applied per collected value,
-  never to the range bounds.
-- `cron-verify/check_expectations.js` validates the concrete expected values
-  hard-coded in `test/cron_test.dart` against the verified engine, so a
-  mis-computed expectation cannot be baked into the test suite.
-- `cron-verify/check_dart.js` performs the strongest check possible without the
-  SDK: it masks comments and string-literal text (handling nested same-quote
-  interpolation, multi-line interpolation and raw triple-quoted strings), then
-  verifies bracket balance and nesting. It was validated in both directions —
-  it detects injected missing braces, unterminated strings and mismatched
-  brackets with correct line numbers, and reports zero problems across all 153
-  Dart files in this repository.
-- `cron-verify/check_translations.js` validates `assets/translation.json`:
-  `JSON.parse` accepts duplicate object keys silently (last wins), so a mistyped
-  key would be ignored at runtime with no error. The script scans the file as
-  text to detect duplicates, checks that `zh_CN` and `zh_TW` carry identical key
-  sets, and reports which `.tl` strings in the UI files have no translation.
-  It caught a real duplicate (`Clear Cache` already existed, and a second entry
-  was added) and exposed an adjacent-string-literal bug in which `.tl` bound to
-  only half of a concatenated helper string.
-- `cron-verify/check_api.js` checks every call site in the scheduler files
-  against venera's real signatures. It indexes all 548 classes and the top-level
-  functions in `lib/`, recording the named parameters of each constructor and
-  method, then verifies for each call that every `name:` argument is declared,
-  every `required` named parameter is supplied, and the positional argument
-  count is in range. It resolves `Appbar`, `Button.filled`, `Button.icon`,
-  `Select`, `OptionChip`, `MenuButton`, `showConfirmDialog`, `openComicFolder`
-  and the rest of the venera surface used here.
+- `test/cron_test.dart` 把这种差分比较作为永久测试运行。
+- 在有 Dart 工具链之前，同一算法曾移植到 JavaScript，在工作区根目录的 `cron-verify/` 中验证：13,079,634 次比较，0 次失败。该脚本还发现了一个真实问题：在遍历*之前*就把星期字段的 `7 -> 0` 折叠，会使 `*/2` 从 `{0,2,4,6}` 变成 `{0}`。规范化必须对收集到的每个值进行，不能对范围边界进行。
+- `cron-verify/check_expectations.js` 用已验证的引擎核对 `test/cron_test.dart` 中写死的预期值，避免把算错的预期写进测试。
+- `cron-verify/check_dart.js` 在没有 SDK 的情况下做尽可能强的检查：先屏蔽注释和字符串文本（处理嵌套的同类引号插值、多行插值和原始三引号字符串），再验证括号的配对和嵌套。它做过双向验证：能发现人为注入的缺失花括号、未结束的字符串和不匹配的括号，并给出正确行号；对本仓库全部 153 个 Dart 文件报告零问题。
+- `cron-verify/check_translations.js` 检查 `assets/translation.json`：`JSON.parse` 会默默接受重复的对象键（以最后一个为准），写错的键在运行时会被忽略而不报错。该脚本把文件当作文本扫描以发现重复键，检查 `zh_CN` 与 `zh_TW` 的键集合是否相同，并报告界面文件中哪些 `.tl` 字符串没有翻译。它发现了一个真实的重复键（`Clear Cache` 原已存在，又添加了一次），并暴露了一个相邻字符串字面量问题：`.tl` 只作用于拼接的提示字符串的一半。
+- `cron-verify/check_api.js` 对照 Venera 的真实签名检查调度文件中的每个调用。它索引 `lib/` 中全部 548 个类和顶层函数，记录每个构造函数和方法的命名参数，再逐个调用验证：每个 `name:` 参数都有声明，每个 `required` 命名参数都已提供，位置参数数量在范围内。它能解析 `Appbar`、`Button.filled`、`Button.icon`、`Select`、`OptionChip`、`MenuButton`、`showConfirmDialog`、`openComicFolder` 以及这里用到的其他 Venera 接口。
 
-  Getting this tool honest took four rounds of fixing **its own** bugs, each
-  found by noticing that pristine venera files were being flagged:
-  a constructor *declaration* looks exactly like a call; `static` methods have
-  no declared return type, so `Log.error` was invisible; a default value such as
-  `Duration d = const Duration(minutes: 5)` sits at the same brace depth as the
-  declaration containing it and was indexed as a declaration in its own right;
-  and `Future<void> showConfirmDialog(` was skipped because the `>` closing a
-  generic return type was mistaken for an operator. Only after those fixes does
-  it report clean on the scheduler code, and
-  `cron-verify/fixtures/api_calls.dart` exists to prove it still fails on bad
-  input — it detects all four injected error kinds while passing the correct
-  calls in the same file.
-- `cron-verify/test_mask.js` self-tests the shared lexical masking module. It
-  caught a wrong assumption about `splitTopLevel` (it operates on masked text,
-  where string bodies are already blanked, so it does not need to skip commas
-  inside literals).
+  让这个工具可信，经过了四轮对**它自身**问题的修复，每一轮都是因为发现未改动的 Venera 文件也被标记：构造函数的*声明*看起来与调用完全一样；`static` 方法没有识别出返回类型，因此看不到 `Log.error`；`Duration d = const Duration(minutes: 5)` 这样的默认值与包含它的声明处于同一花括号深度，被当成了单独的声明；`Future<void> showConfirmDialog(` 被跳过，因为泛型返回类型结尾的 `>` 被误认为运算符。修复之后，它对调度代码才报告没有问题；`cron-verify/fixtures/api_calls.dart` 用来证明它遇到错误输入仍会失败：能发现全部四种注入的错误，同时放行同一文件中的正确调用。
+- `cron-verify/test_mask.js` 自测共用的词法屏蔽模块。它发现了对 `splitTopLevel` 的一个错误假设（它处理的是已屏蔽文本，字符串内容已被清空，所以不需要跳过字面量中的逗号）。
 
-Run all of them at once:
+一次运行全部检查：
 
 ```powershell
 cd cron-verify
 powershell -NoProfile -ExecutionPolicy Bypass -File check_all.ps1
 ```
 
-`check_all.ps1` also runs both **negative** tests, asserting that the structural
-checker still reports 3 of 3 deliberately broken fixtures and the API checker
-still reports 4 of 4 deliberately wrong calls. A checker that passes on good
-input proves nothing on its own.
+`check_all.ps1` 还会运行两个**反向**测试，断言结构检查器仍能报告 3 个故意损坏的样例中的 3 个，API 检查器仍能报告 4 个故意写错的调用中的 4 个。只能通过正确输入的检查器本身证明不了什么。
 
-**The static checkers supplement the compiler, they do not replace it.** They
-cannot type-check, resolve a name to a type, check nullability, or see any API
-outside venera's own `lib/` — which includes every Flutter widget used by the UI
-(`Scaffold`, `Column`, `TextField`, `CheckboxListTile`,
-`LinearProgressIndicator`, …). Those were matched by reading the Flutter API's
-shape. `cron-verify/` earns its place because it caught the cron day-of-week bug
-and pinned the algorithm before Dart was available; `flutter analyze` and
-`flutter test` are now the authority.
+**静态检查是编译器的补充，不能取代编译器。** 它们不能做类型检查、不能把名称解析为类型、不能检查可空性，也看不到 Venera 自己 `lib/` 以外的任何 API，包括界面使用的所有 Flutter 组件（`Scaffold`、`Column`、`TextField`、`CheckboxListTile`、`LinearProgressIndicator` 等），这些是对照 Flutter API 的形式核对的。`cron-verify/` 的价值在于：在有 Dart 之前就发现了 cron 星期问题并确定了算法。现在以 `flutter analyze` 和 `flutter test` 的结果为准。
 
-## Remembered comics
+## 已记住的漫画
 
-The monitor stores separate actions in `seen_items`. A re-listed title refreshes
-the timestamp of an existing record without creating a download record.
-`ranking:<sourceKey>` records a completed local copy or a durable queue entry.
-`ranking-favorite:<sourceKey>` records the folder and title after successful
-collection or a confirmed duplicate. `ranking-attempt:<sourceKey>` tracks
-pending attempts per task. The next run tries untouched titles first and
-orders retries by oldest attempt. The Forget action clears all three records
-for the selected sources.
+监控在 `seen_items` 中分别保存不同的操作。再次上榜的漫画会刷新已有记录的时间，不会创建下载记录。`ranking:<sourceKey>` 记录已完成的本地副本或已持久化的队列条目。`ranking-favorite:<sourceKey>` 在收藏成功或确认重复后记录收藏夹和标题。`ranking-attempt:<sourceKey>` 按任务跟踪未完成的尝试。下次运行先处理未尝试过的漫画，重试则按最早尝试的顺序进行。“清空”操作会清除所选漫画源的这三种记录。
 
-If both actions are off, titles remain available for future runs. A failed
-handoff requests a retry. The run summary counts completed titles separately
-from downloads remembered by the monitor.
+两项操作都关闭时，漫画留待以后的运行处理。交接失败会请求重试。运行摘要把已完成的漫画与监控记住的下载分开计数。
 
-### Live verification through download enqueueing
+### 到下载入队为止的实测
 
-Against picacg, whose ranking page is 40 entries:
+对 picacg（排行页有 40 个条目）：
 
-| `autoDownload` | `maxNewPerRun` | run summary | `seen_items` |
+| `autoDownload` | `maxNewPerRun` | 运行摘要 | `seen_items` |
 |---|---|---|---|
-| off | 3 | `40 new, 40 left for the next run` | **0** |
-| on | 3 | `40 new, 3 processed, 1 queued, 2 already complete, 37 left for the next run` | **3** |
+| 关 | 3 | `40 new, 40 left for the next run` | **0** |
+| 开 | 3 | `40 new, 3 processed, 1 queued, 2 already complete, 37 left for the next run` | **3** |
 
-One run saved an `ImagesDownloadTask` in `downloading_tasks.json`. The other two
-processed comics already had their chapters on disk. Three comics were recorded
-as seen, leaving 37 for the next run.
+一次运行在 `downloading_tasks.json` 中保存了一个 `ImagesDownloadTask`，另外两本已处理的漫画章节原已在磁盘上。三本漫画记为已见，剩下 37 本留待下次运行。
 
-### Resetting it
+### 重置
 
-`SchedulerStore.clearSeen` had existed since the beginning and was never called
-from anywhere, so there was no way out of a bad record from the UI. The task
-editor now exposes it, under the ranking monitor's options:
+`SchedulerStore.clearSeen` 从一开始就存在，但从未被调用，因此以前无法从界面清除错误的记录。现在任务编辑页在排行监控的选项下提供该操作：
 
 ```text
 Remembered comics
@@ -491,23 +316,17 @@ Comics this task already reported. Forget them to download them again.
 3  ·  picacg: 3                                      [ Forget ]
 ```
 
-The count is per selected source and updates in place, so the reset is visible
-without reopening the editor.
+数量按所选漫画源分别显示并就地更新，无需重新打开编辑页就能看到重置结果。
 
-### Related behaviour
+### 相关行为
 
-* `forgetAfterDays` (default 90) prunes the record on its own, so a title that
-  leaves the ranking and later returns is reported again.
-* The ranking monitor has **no per-comic chapter limit**, unlike the incremental
-  download runner's `maxChaptersPerComic`. Enabling auto-download fetches each
-  newly detected comic in full, so a ranking page of 40 entries is a large first
-  download. Three comics per run is a safe starting point.
-* The run summary gained `upToDate`, `remembered` and `leftForNextRun`, so the
-  state of the record is legible from the run history alone.
+* `forgetAfterDays`（默认 90）会自动清理记录，离开排行后又回来的漫画会再次报告。
+* 与增量下载的 `maxChaptersPerComic` 不同，排行监控**没有每本漫画的章节上限**。开启自动下载后，每本新发现的漫画都会完整下载，因此 40 个条目的排行页首次下载量很大。建议从每次 3 本开始。
+* 运行摘要新增 `upToDate`、`remembered` 和 `leftForNextRun`，只看运行记录就能了解记录状态。
 
-## Library folder layout
+## 书库文件夹布局
 
-New downloads are grouped as:
+新下载的漫画按以下方式分组：
 
 ```text
 <library root>/
@@ -520,24 +339,17 @@ New downloads are grouped as:
           1.jpg
 ```
 
-so the library has a browsable hierarchy instead of one flat pile of folders.
+这样书库就有可浏览的层级，不再是一大堆平铺的文件夹。
 
-Naming rules:
+命名规则：
 
-* **Source folder** — the source's display name, sanitised. Falls back to
-  `Source <n>` when the source cannot be resolved, which happens when a comic was
-  downloaded from a source the user has since removed. `ComicType.sourceKey`
-  asserts that the source is installed, so it must not be used here.
-* **Author folder** — `ComicDetails.findAuthor()`, falling back to `subTitle`
-  then `uploader`. When there is no author at all the folder is
-  `Unknown Author`, a fixed ASCII name so it does not change with the app
-  language.
-* **Comic folder** — the title, deduplicated against existing sibling folders.
+* **漫画源文件夹**：漫画源的显示名称，经过文件名处理。无法解析漫画源时使用 `Source <n>`，例如下载漫画的源后来被用户移除。`ComicType.sourceKey` 会断言漫画源已安装，所以这里不能使用它。
+* **作者文件夹**：`ComicDetails.findAuthor()`，依次回退到 `subTitle` 和 `uploader`。完全没有作者时，文件夹名为 `Unknown Author`，使用固定的 ASCII 名称，不随应用语言变化。
+* **漫画文件夹**：标题，与已有的同级文件夹去重。
 
-### The change that made this possible
+### 使其成为可能的改动
 
-`LocalComic.directory` used to be either a leaf folder name or an absolute path,
-and `baseDir` decided which by testing for a separator:
+`LocalComic.directory` 以前要么是最末级文件夹名，要么是绝对路径，`baseDir` 通过检查是否含分隔符来判断：
 
 ```dart
 // before
@@ -546,32 +358,19 @@ String get baseDir => (directory.contains('/') || directory.contains('\\'))
     : FilePath.join(LocalManager().path, directory);
 ```
 
-A nested relative path like `picacg/author/title` therefore read as absolute, and
-every file access for such a comic would break. The check is now
-`FilePath.isAbsolute`, which fixes the ambiguity. `utils/pdf.dart` and
-`LocalComicImageProvider` had copies of the same heuristic and now use
-`comic.baseDir`.
+因此 `picacg/author/title` 这样的嵌套相对路径会被当成绝对路径，这类漫画的所有文件访问都会出错。现在改用 `FilePath.isAbsolute` 判断，消除了歧义。`utils/pdf.dart` 和 `LocalComicImageProvider` 中有同样的判断逻辑，现在改用 `comic.baseDir`。
 
-`LocalManager.deleteComic` and `batchDeleteComics` used
-`FilePath.join(path, c.directory)`, which is wrong for an absolute directory;
-they use `baseDir` now.
+`LocalManager.deleteComic` 和 `batchDeleteComics` 使用 `FilePath.join(path, c.directory)`，对绝对目录是错误的，现在使用 `baseDir`。
 
-### Existing comics are untouched
+### 已有漫画不受影响
 
-A stored `directory` of just `My Comic` still resolves to
-`<library root>/My Comic`, so nothing already downloaded moves or breaks. Old and
-new layouts coexist; only new downloads use the hierarchy. Migrating an existing
-library into the new shape is not implemented — it would mean moving files on
-disk.
+已保存的 `directory` 如果只是 `My Comic`，仍解析为 `<library root>/My Comic`，因此已下载的内容不会移动或损坏。新旧布局可以并存，只有新下载使用层级结构。尚未实现把已有书库迁移到新布局，因为那需要移动磁盘上的文件。
 
-`LocalManager.search` now also matches `directory`, so typing a source or author
-name finds everything under that folder.
+`LocalManager.search` 现在也匹配 `directory`，输入漫画源或作者名称可以找到该文件夹下的所有内容。
 
-## In-app grouping on the local comics page
+## 应用内本机页的分组
 
-The local comics page used to render one flat grid, which made the new on-disk
-hierarchy invisible inside the app: the folders were grouped but the UI was not.
-It now renders one titled section per source, styled after the Explore page:
+本机页以前显示为一个平铺网格，在应用内看不出磁盘上的新层级：文件夹已经分组，界面却没有。现在每个漫画源显示为一个带标题的分区，样式与发现页一致：
 
 ```text
 [Source A]                                    12
@@ -582,45 +381,30 @@ It now renders one titled section per source, styled after the Explore page:
   <grid>
 ```
 
-Layout details, so the style stays consistent with Explore:
+为与发现页保持一致的布局细节：
 
-* Section title — `SizedBox(height: 60)` containing a row with
-  `EdgeInsets.fromLTRB(16, 10, 5, 10)`, `fontSize: 20`, `w500`, plus a count
-  badge on the right.
-* Each group is a `SliverToBoxAdapter` header followed by the page's existing
-  grid, so the page still scrolls as one list.
+* 分区标题：`SizedBox(height: 60)`，内含一行，边距为 `EdgeInsets.fromLTRB(16, 10, 5, 10)`，`fontSize: 20`、`w500`，右侧有数量标记。
+* 每组由一个 `SliverToBoxAdapter` 标题和页面原有的网格组成，因此整页仍作为一个列表滚动。
 
-Ordering and naming rules:
+排序和命名规则：
 
-* **Group key comes from `comicType`, not from `directory`.** A comic's
-  `directory` is a relative path that may or may not carry the hierarchy (old
-  comics do not), so parsing it would scatter pre-hierarchy comics into a bogus
-  group. `comicType` is exact, and `LocalManager.sourceFolderName` is the same
-  function that names the folders on disk, so the UI and the file manager agree.
-* **Locally imported comics sort last**; named sources sort alphabetically,
-  case-insensitively.
-* **Within a group the page's existing sort is preserved** — grouping must not
-  silently reorder what the user already chose.
-* `LocalComicsPage.groupBySource` is a public static so it can be tested as pure
-  logic, independently of sliver laziness.
+* **分组键来自 `comicType`，不是 `directory`。** 漫画的 `directory` 是相对路径，可能带层级也可能不带（旧漫画没有），解析它会把层级化之前的漫画分散到错误的分组。`comicType` 是准确的，而 `LocalManager.sourceFolderName` 与命名磁盘文件夹的是同一个函数，因此界面与文件管理器一致。
+* **本地导入的漫画排在最后**，有名称的漫画源按字母顺序排列，不区分大小写。
+* **组内保留页面原有的排序**，分组不能悄悄改变用户已选择的顺序。
+* `LocalComicsPage.groupBySource` 是公开的静态方法，可以作为纯逻辑测试，不受 sliver 惰性加载影响。
 
-### A latent crash this surfaced
+### 由此暴露的潜在崩溃
 
-`ComicTile` reads `comic.sourceKey`, which for `LocalComic` delegated to
-`ComicType.sourceKey`, which does `comicSource!`:
+`ComicTile` 读取 `comic.sourceKey`，`LocalComic` 把它委托给 `ComicType.sourceKey`，后者使用了 `comicSource!`：
 
 ```dart
 // lib/foundation/comic_type.dart
 String get sourceKey => this == local ? "local" : comicSource!.key;
 ```
 
-`ComicType.comicSource` returns `ComicSource.fromIntKey(value)`, which is `null`
-for any key that is not currently installed. So **a comic downloaded from a
-source the user later uninstalled crashed the whole local comics page** with
-`Null check operator used on a null value`, not just its own tile. The grouping
-work made this visible because the widget test seeds exactly that case.
+`ComicType.comicSource` 返回 `ComicSource.fromIntKey(value)`，对当前未安装的任何键都是 `null`。因此，**用户下载漫画后又卸载了对应漫画源时，整个本机页会崩溃**，报 `Null check operator used on a null value`，而不只是那一张卡片。组件测试正好准备了这种数据，所以分组改动时暴露了这个问题。
 
-`FavoriteItem` had already solved this and `LocalComic` simply had not:
+`FavoriteItem` 早已解决了这个问题，只是 `LocalComic` 没有：
 
 ```dart
 // lib/foundation/local.dart — now matches FavoriteItem
@@ -629,43 +413,28 @@ String get sourceKey => comicType == ComicType.local
     : comicType.comicSource?.key ?? "Unknown:${comicType.value}";
 ```
 
-The tap handler in `local_comics_page.dart` had the same shape of problem: it
-re-derived the type with `ComicType.fromKey(c.sourceKey)!` and then null-asserted
-the lookup. Re-deriving cannot round-trip for an orphaned comic, so the lookup
-now null-checks and reports `Comic not found` instead of crashing.
+`local_comics_page.dart` 的点击处理也有同类问题：它用 `ComicType.fromKey(c.sourceKey)!` 重新推导类型，再对查找结果做非空断言。对漫画源已卸载的漫画，重新推导无法得到原值，因此现在先做空值检查，显示 `Comic not found` 而不是崩溃。
 
-Both are covered by `test/ui_widgets_test.dart` → *a comic from an uninstalled
-source still reports a source key*, which was confirmed to fail with the exact
-`Null check operator` error before the fix and pass after it.
+两处都由 `test/ui_widgets_test.dart` 中的 *a comic from an uninstalled source still reports a source key* 覆盖，已确认修复前会以同样的 `Null check operator` 错误失败，修复后通过。
 
-## Key integration contracts
+## 关键集成约定
 
-These were read out of the source and are load-bearing. Line numbers refer to
-the unmodified 1.6.3 tree.
+以下内容是从源码中整理出来的，实现依赖于它们。行号对应未修改的 1.6.3 源码。
 
-### Init ordering
+### 初始化顺序
 
-`Init.ensureInit()` (`lib/utils/init.dart:12-19`) only *awaits* an init someone
-else started; if `init()` was never called it awaits a `Completer` that is never
-completed, so it **hangs forever**. Always call the real `init()` /
-`App.initComponents()`, or `ComicSourceManager().init()` explicitly.
-`lib/headless.dart:33` shows the working pattern: `await init();` first.
+`Init.ensureInit()`（`lib/utils/init.dart:12-19`）只是*等待*别处已启动的初始化。如果从未调用 `init()`，它等待的 `Completer` 永远不会完成，因此会**一直挂起**。始终调用真正的 `init()` / `App.initComponents()`，或显式调用 `ComicSourceManager().init()`。`lib/headless.dart:33` 是正确的写法：先 `await init();`。
 
-### Comic sources and ranking
+### 漫画源与排行
 
-`lib/foundation/comic_source/comic_source.dart` is a library with `part` files
-(`category.dart`, `favorites.dart`, `parser.dart`, `models.dart`, `types.dart`),
-so `CategoryData`, `RankingData`, `ComicDetails`, `ComicChapters`, `Comic` and
-`ComicID` all come from that one import. `CatalogData` does not exist.
+`lib/foundation/comic_source/comic_source.dart` 是由多个 `part` 文件（`category.dart`、`favorites.dart`、`parser.dart`、`models.dart`、`types.dart`）组成的库，因此 `CategoryData`、`RankingData`、`ComicDetails`、`ComicChapters`、`Comic` 和 `ComicID` 都来自这一个导入。`CatalogData` 不存在。
 
 ```dart
 static List<ComicSource> all();            // comic_source.dart:111
 static ComicSource? find(String key);      // comic_source.dart:113
 ```
 
-Ranking is reachable per source as
-`source.categoryComicsData?.rankingData`, whose type is
-(`comic_source.dart:487-496`):
+每个漫画源的排行通过 `source.categoryComicsData?.rankingData` 访问，其类型为（`comic_source.dart:487-496`）：
 
 ```dart
 class RankingData {
@@ -676,10 +445,7 @@ class RankingData {
 }
 ```
 
-`enableRankingPage` lives on `CategoryData` (`category.dart:10`), **not** on
-`RankingData`. `parser.dart` sets exactly one of `load` / `loadWithNext`
-(`605-660`). The UI gates only on `enableRankingPage` and then null-asserts
-(`ranking_page.dart:24-25`), which can throw; detect ranking support robustly:
+`enableRankingPage` 在 `CategoryData`（`category.dart:10`）上，**不在** `RankingData` 上。`parser.dart` 只会设置 `load` / `loadWithNext` 中的一个（`605-660`）。界面只检查 `enableRankingPage`，然后做非空断言（`ranking_page.dart:24-25`），可能抛出异常。应这样可靠地判断是否支持排行：
 
 ```dart
 source.categoryData != null &&
@@ -688,33 +454,22 @@ rankingData.options.isNotEmpty &&
 (rankingData.load != null || rankingData.loadWithNext != null)
 ```
 
-`Res<T>` (`lib/foundation/res.dart`): `error` is a **getter** (`errorMessage !=
-null`), `data` **throws** when null, use `dataOrNull` or check `error` first.
-`subData` is `dynamic` and carries `maxPage` (for `load`) or the next cursor
-(for `loadWithNext`).
+`Res<T>`（`lib/foundation/res.dart`）：`error` 是 **getter**（`errorMessage != null`），`data` 为空时会**抛出异常**，请使用 `dataOrNull` 或先检查 `error`。`subData` 是 `dynamic`，携带 `maxPage`（用于 `load`）或下一个游标（用于 `loadWithNext`）。
 
-Comic detail and pages:
+漫画详情与页面：
 
 ```dart
 final r = await source.loadComicInfo!(comicId);        // Res<ComicDetails>
 final r = await source.loadComicPages!(comicId, ep);   // Res<List<String>>, ep nullable
 ```
 
-`ComicDetails` (`models.dart:139+`): the id field is **`comicId`**, and `id` is a
-getter returning it. Update time is `String? findUpdateTime()` (sync,
-`models.dart:301`), returning `"YYYY-M-D"` with no zero padding. `comicType` is
-`ComicType(sourceKey.hashCode)`.
+`ComicDetails`（`models.dart:139+`）：ID 字段是 **`comicId`**，`id` 是返回它的 getter。更新时间为 `String? findUpdateTime()`（同步，`models.dart:301`），返回不补零的 `"YYYY-M-D"`。`comicType` 为 `ComicType(sourceKey.hashCode)`。
 
-`ComicChapters` (`models.dart:334+`): `ids` is the ordered chapter-id list,
-`allChapters` maps id -> title, and a chapter id is what is passed as the `ep`
-argument and what becomes the on-disk directory name after
-`LocalManager.getChapterDirectoryName`. Pass `null` for comics with no chapters.
+`ComicChapters`（`models.dart:334+`）：`ids` 是有序的章节 ID 列表，`allChapters` 是 ID 到标题的映射。章节 ID 作为 `ep` 参数传入，并经 `LocalManager.getChapterDirectoryName` 处理后成为磁盘目录名。没有章节的漫画传 `null`。
 
-### Favorites
+### 收藏
 
-`LocalFavoritesManager()` is a singleton (`favorites.dart:205-211`); `init()` is
-required and is run by `App.initComponents()`. A **folder is a SQLite table
-name** (`local_favorite.db`); there is no `Folder` class.
+`LocalFavoritesManager()` 是单例（`favorites.dart:205-211`），必须执行 `init()`，由 `App.initComponents()` 调用。**收藏夹就是一个 SQLite 表名**（`local_favorite.db`），没有 `Folder` 类。
 
 ```dart
 bool addComic(String folder, FavoriteItem comic, [int? order, String? updateTime]);  // :601
@@ -725,23 +480,15 @@ void notifyChanges();                                                           
 void prepareTableForFollowUpdates(String table, [bool clearData = true]);             // :1118
 ```
 
-`prepareTableForFollowUpdates` adds the `last_update_time` / `has_new_update` /
-`last_check_time` columns and **must** be called for any folder used with
-`getComicsWithUpdatesInfo`; otherwise the row lookup throws. `addComic` throws
-`Exception("Folder does not exists")` when the table is missing.
+`prepareTableForFollowUpdates` 会添加 `last_update_time`、`has_new_update`、`last_check_time` 列。凡是使用 `getComicsWithUpdatesInfo` 的收藏夹都**必须**先调用它，否则查询行时会抛出异常。表不存在时，`addComic` 抛出 `Exception("Folder does not exists")`。
 
-`updateTime`, `lastCheckTime` and `hasNewUpdate` exist only on
-`FavoriteItemWithUpdateInfo` (`favorites.dart:161`), never on `FavoriteItem`.
+`updateTime`、`lastCheckTime` 和 `hasNewUpdate` 只存在于 `FavoriteItemWithUpdateInfo`（`favorites.dart:161`），`FavoriteItem` 上没有。
 
-The app's own periodic checker is `FollowUpdatesService` in
-`lib/pages/follow_updates_page.dart:537-591` — a static class whose
-`initChecker()` starts an **uncancellable** `Timer.periodic(Duration(minutes:
-10))`. Its state is library-private, so the scheduler cannot coordinate with it
-via its `_isChecking` guard; the two will coexist unless that timer is disabled.
+应用自带的定期检查是 `lib/pages/follow_updates_page.dart:537-591` 中的 `FollowUpdatesService`。它是静态类，`initChecker()` 会启动一个**无法取消**的 `Timer.periodic(Duration(minutes: 10))`。它的状态是库私有的，调度器无法通过其 `_isChecking` 标志协调。除非停用该定时器，否则两者会并存。
 
-### Download engine
+### 下载引擎
 
-`ImagesDownloadTask` (`lib/network/download.dart:76-516`):
+`ImagesDownloadTask`（`lib/network/download.dart:76-516`）：
 
 ```dart
 ImagesDownloadTask({
@@ -753,14 +500,9 @@ ImagesDownloadTask({
 });
 ```
 
-`resume()`, `pause()` and `cancel()` return immediately. Await `task.settled`
-to let in-flight operations finish. `await LocalManager().addTask(task)`
-persists the queue before reporting success. It returns false for a duplicate
-and throws on a storage error. With auto-start enabled the queue resumes its
-head. Recovery checks the files behind the saved page cursor.
+`resume()`、`pause()` 和 `cancel()` 会立即返回，用 `await task.settled` 等待进行中的操作结束。`await LocalManager().addTask(task)` 在报告成功之前先持久化队列；重复任务返回 false，存储错误时抛出异常。启用自动开始时，队列会恢复队首任务。恢复时会检查已保存页面游标之前的文件。
 
-The caller
-must filter:
+调用方必须自行过滤：
 
 ```dart
 final type = ComicType(source.key.hashCode);
@@ -775,19 +517,13 @@ if (missing.isNotEmpty) {
 }
 ```
 
-`LocalManager.add()` merges the previous row's `downloadedChapters` into the new
-one (`local.dart:316-336`), so the union is preserved while only the delta is
-fetched. `isDownloaded` (`local.dart:455`) is the other reader.
+`LocalManager.add()` 会把原记录的 `downloadedChapters` 合并到新记录（`local.dart:316-336`），因此只获取增量也能保留并集。另一处读取它的是 `isDownloaded`（`local.dart:455`）。
 
-After a successful download `_isRunning` stays `true`, so the same instance can
-never be resumed again — a new task must be constructed for further chapters.
+下载成功后 `_isRunning` 保持为 `true`，同一实例不能再次恢复。要下载更多章节，必须构造新任务。
 
-### Persistence
+### 持久化
 
-`LocalManager._db` is **private** (`local.dart:185`), so the scheduler cannot
-reuse that connection. Precedent (`cache_manager.dart:71-90`,
-`cookie_jar.dart:14-32`) is to open a separate file, so the scheduler owns
-`'${App.dataPath}/scheduler.db'`.
+`LocalManager._db` 是**私有**的（`local.dart:185`），调度器不能复用该连接。已有做法（`cache_manager.dart:71-90`、`cookie_jar.dart:14-32`）是打开单独的文件，因此调度器使用自己的 `'${App.dataPath}/scheduler.db'`。
 
 ```dart
 _db = sqlite3.open('${App.dataPath}/scheduler.db');
@@ -796,162 +532,63 @@ _db.select('SELECT ... WHERE x = ?', [value]);   // ResultSet, ListMixin<Row>
 _db.execute('INSERT OR REPLACE INTO t VALUES (?, ?);', [a, b]);
 ```
 
-`sqlite3.open` is a method on the global `Sqlite3` instance from
-`package:sqlite3/sqlite3.dart`. On Windows nothing needs initializing:
-`package:sqlite3` loads `sqlite3.dll`, and `sqlite3_flutter_libs` bundles it
-next to the executable (`windows/build.iss:73`). Transactions are plain strings
-(`'BEGIN TRANSACTION;'` / `'COMMIT;'` / `'ROLLBACK;'`); there is no helper, no
-WAL, and nesting is not supported.
+`sqlite3.open` 是 `package:sqlite3/sqlite3.dart` 中全局 `Sqlite3` 实例的方法。Windows 上无需初始化：`package:sqlite3` 加载 `sqlite3.dll`，`sqlite3_flutter_libs` 把它打包到可执行文件旁边（`windows/build.iss:73`）。事务使用普通字符串（`'BEGIN TRANSACTION;'` / `'COMMIT;'` / `'ROLLBACK;'`），没有辅助方法，没有 WAL，也不支持嵌套。
 
-`Row` supports both `row[0] as String` (positional) and `row["column"]`
-(by name, returns `dynamic` without auto-cast).
+`Row` 同时支持 `row[0] as String`（按位置）和 `row["column"]`（按名称，返回 `dynamic`，不自动转换类型）。
 
-Schema migrations follow `history.dart:223-225`: read `PRAGMA table_info(t)` and
-`alter table t add column ...` when a column is absent.
+表结构迁移沿用 `history.dart:223-225` 的做法：读取 `PRAGMA table_info(t)`，缺少列时执行 `alter table t add column ...`。
 
-### Settings
+### 设置
 
-`appdata.settings['key'] = value` only mutates memory and calls
-`notifyListeners()`; **`appdata.saveData()` must be called to persist**, and with
-the default `sync: true` it requests an upload only when automatic sync is enabled. For
-device-local scheduler state prefer the scheduler's own SQLite file, or
-`appdata.implicitData['k'] = v` + `appdata.writeImplicitData()`.
+`appdata.settings['key'] = value` 只修改内存并调用 `notifyListeners()`，**必须调用 `appdata.saveData()` 才会持久化**。默认 `sync: true` 时，只有开启自动同步才会请求上传。仅属于本设备的调度状态，优先使用调度器自己的 SQLite 文件，或 `appdata.implicitData['k'] = v` 加 `appdata.writeImplicitData()`。
 
-`saveData(false)` skips the WebDAV upload.
+`saveData(false)` 会跳过 WebDAV 上传。
 
-### Notifications and logging
+### 通知与日志
 
-- `Log.logs` (`log.dart:23`) is a live in-memory `List<LogItem>` capped at 500,
-  but there is **no listener, stream, or ChangeNotifier** — per-task run logs
-  must be polled (remember `Log.logs.length`, read the tail) or recorded by the
-  engine itself. `Log.isMuted = true` (used by headless mode, `headless.dart:20`)
-  suppresses both the buffer and the file, so it must stay false when run logs
-  are wanted.
-- `App.rootContext.showMessage(message: "...")` is the only context-free toast
-  (`context.dart:41`, re-exported by `app.dart:12-13`). It requires the root
-  Navigator to be mounted, so it **throws in headless mode / before the first
-  frame** and must be guarded. There is no OS notification support at all.
+- `Log.logs`（`log.dart:23`）是内存中的实时 `List<LogItem>`，上限 500 条，但**没有监听器、stream 或 ChangeNotifier**。每个任务的运行日志必须轮询（记住 `Log.logs.length`，再读取尾部），或由引擎自己记录。`Log.isMuted = true`（Headless 模式使用，`headless.dart:20`）会同时停止写入缓冲区和文件，因此需要运行日志时必须保持为 false。
+- `App.rootContext.showMessage(message: "...")` 是唯一不需要 context 的提示（`context.dart:41`，由 `app.dart:12-13` 再导出）。它要求根 Navigator 已挂载，因此**在 Headless 模式下或第一帧之前会抛出异常**，必须加保护。完全没有操作系统通知支持。
 
-### UI integration
+### 界面集成
 
-- `components/components.dart` contains **no `export` statements** — it is a
-  `part`-based library. A page needs explicit imports of
-  `foundation/app.dart` (which exports `context.dart` and `widget_utils.dart`,
-  giving `context.to`, `App`, `ts`, `.paddingHorizontal`, `.toSliver`),
-  `foundation/appdata.dart`, and `utils/translations.dart`.
-- `Future<T?> to<T>(Widget Function() builder)` (`context.dart:17`) — **no named
-  parameters**. Use `App.rootContext.to(() => const MyPage())` for a full-screen
-  page.
-- `Appbar` (`appbar.dart:3-28`) takes only `title` (required `Widget`),
-  `leading`, `actions`, `backgroundColor`, `style`. There is **no `bottom`**.
-- Tabs: `main_page.dart` `_pages` (47-58) and `paneItems` (68-89) are
-  index-aligned and must be extended together.
-- A Home-page card is one more `const _X()` entry in the `slivers:` list of
-  `home_page.dart:31-43`; `_Local` (332) is the template. "Downloading" is
-  opened with `showPopUpWidget(context, const DownloadingPage())`, not a route.
-- Settings sub-pages must be `part of 'settings_page.dart';` to reach the
-  private helpers (`_SwitchSetting`, `_SliderSetting`, `_CallbackSetting`,
-  `_SettingPartTitle`); only `SelectSetting` is public. Registering one touches
-  four places: `categories`, `icons`, `_buildSettingsContent`, and
-  `_SettingsDetailPage._buildPage`.
-- `"text".tl` falls back to the source string when a key is missing, so new
-  English strings work with no JSON edit. `assets/translation.json` has only
-  `zh_CN` and `zh_TW`; `tlEN` would throw and is never used.
-- There is no `RefreshIndicator` anywhere; use `ComicList(refreshHandlerCallback:)`
-  plus an `IconButton(Icons.refresh)`.
+- `components/components.dart` **没有任何 `export` 语句**，它是基于 `part` 的库。页面需要显式导入 `foundation/app.dart`（它导出 `context.dart` 和 `widget_utils.dart`，提供 `context.to`、`App`、`ts`、`.paddingHorizontal`、`.toSliver`）、`foundation/appdata.dart` 和 `utils/translations.dart`。
+- `Future<T?> to<T>(Widget Function() builder)`（`context.dart:17`）**没有命名参数**。全屏页面使用 `App.rootContext.to(() => const MyPage())`。
+- `Appbar`（`appbar.dart:3-28`）只接受 `title`（必填的 `Widget`）、`leading`、`actions`、`backgroundColor`、`style`，**没有 `bottom`**。
+- 标签页：`main_page.dart` 的 `_pages`（47-58）和 `paneItems`（68-89）按索引对应，必须同时扩展。
+- 首页卡片就是在 `home_page.dart:31-43` 的 `slivers:` 列表中再加一个 `const _X()`，可参考 `_Local`（332）。“下载中”用 `showPopUpWidget(context, const DownloadingPage())` 打开，不是路由。
+- 设置子页面必须是 `part of 'settings_page.dart';`，才能使用私有辅助组件（`_SwitchSetting`、`_SliderSetting`、`_CallbackSetting`、`_SettingPartTitle`），只有 `SelectSetting` 是公开的。注册一个子页面要改四处：`categories`、`icons`、`_buildSettingsContent` 和 `_SettingsDetailPage._buildPage`。
+- 缺少翻译键时，`"text".tl` 回退为原字符串，因此新增英文字符串不改 JSON 也能工作。`assets/translation.json` 只有 `zh_CN` 和 `zh_TW`；`tlEN` 会抛出异常，从未使用。
+- 任何地方都没有 `RefreshIndicator`，请使用 `ComicList(refreshHandlerCallback:)` 加 `IconButton(Icons.refresh)`。
 
-### File management
+### 文件管理
 
-- `DirectoryExtension.size` — `Future<int> get size` (`io.dart:87-96`) walks the
-  directory and sums file lengths. Windows-safe. There is no free-space helper
-  and no `DiskSpace` type.
-- `bytesToReadableString(int)` (`io.dart:427-437`).
-- `Directory.joinFile(name)` exists; `File.joinFile` does not.
-- `detectFileType(List<int>)` returns a `FileType` whose `.ext` **includes** the
-  leading dot, and is `"."` when the MIME is unknown.
-- `import 'package:venera_netmatic/utils/io.dart'` re-exports `dart:io` and
-  `dart:typed_data`, so `File`/`Directory` are plain `dart:io` types.
-  `AndroidDirectory`, `AndroidFile` and `SAFTTaskWorker` come from
-  `package:flutter_saf` and must not be used on Windows.
-- `LocalManager().deleteComic(...)`, `deleteComicChapters(...)` and
-  `batchDeleteComics(...)` already handle on-disk deletion, favorites and
-  history; reuse them rather than deleting directories directly.
+- `DirectoryExtension.size`：`Future<int> get size`（`io.dart:87-96`）遍历目录并累加文件长度，可在 Windows 上使用。没有查询剩余空间的辅助方法，也没有 `DiskSpace` 类型。
+- `bytesToReadableString(int)`（`io.dart:427-437`）。
+- 有 `Directory.joinFile(name)`，没有 `File.joinFile`。
+- `detectFileType(List<int>)` 返回的 `FileType` 中，`.ext` **包含**开头的点，MIME 未知时为 `"."`。
+- `import 'package:venera_netmatic/utils/io.dart'` 会再导出 `dart:io` 和 `dart:typed_data`，因此 `File`/`Directory` 就是普通的 `dart:io` 类型。`AndroidDirectory`、`AndroidFile` 和 `SAFTTaskWorker` 来自 `package:flutter_saf`，不能在 Windows 上使用。
+- `LocalManager().deleteComic(...)`、`deleteComicChapters(...)` 和 `batchDeleteComics(...)` 已处理磁盘删除、收藏和历史记录，请复用它们，不要直接删除目录。
 
-## Risks
+## 风险
 
-- **Only a debug build exists.** `flutter build windows --debug` succeeds, but
-  `--release` (which additionally runs AOT compilation) has not been attempted,
-  so no shippable artifact has been produced. Everything below in this section
-  is about *runtime* behaviour no test currently exercises.
-- **The UI starts cleanly but has never been driven interactively.** Launching
-  the built app for 20 seconds produces no exceptions, and widget tests exercise
-  the pages and their interactions, but nobody has clicked through a real window
-  at a real screen size. Layout problems that only appear at particular window
-  sizes would not have been caught.
-- **Integration coverage.** `test/durable_ranking_test.dart` uses a fake source
-  with real SQLite databases. `tool/headless_smoke_test.py` exercises the
-  compiled download runner against an isolated loopback server.
+以下是当时记录的风险，其中部分条目已被后来的开发和验证取代。
 
-### A widget-test gotcha worth recording
+- **只有 debug 构建。** `flutter build windows --debug` 成功，但尚未尝试 `--release`（会额外执行 AOT 编译），因此没有可发布的产物。本节以下内容都是目前没有测试覆盖的*运行时*行为。
+- **界面能正常启动，但从未交互操作过。** 启动构建出的应用 20 秒没有异常，组件测试也覆盖了页面及其交互，但没有人在真实屏幕尺寸的真实窗口中逐项点击过。只在特定窗口尺寸下出现的布局问题不会被发现。
+- **集成覆盖。** `test/durable_ranking_test.dart` 使用假漫画源和真实 SQLite 数据库。`tool/headless_smoke_test.py` 用隔离的回环服务器测试编译后的下载 runner。
+- **无法取消的 10 分钟更新定时器。** `FollowUpdatesService` 与调度器同时运行，可能重复检查更新。
+- **`addTask` 的恢复语义。** 下载队列是串行的，`addTask` 不会启动新任务，因此引擎不能假设任务入队后就已开始。
+- **访问频率限制。** 排行扫描会访问第三方网站。引擎需要按漫画源限制并发并加入节流延迟，参考 `follow_updates.dart:119-137`（容量为 10 的 channel，5 个消费者，每 5 项节流一次）。目前 runner 使用固定的请求间隔（`throttleMs`，默认 300 毫秒），引擎一次只运行一个任务。
+- **排行名额。** 超出 `maxNewPerRun` 的漫画再次上榜时仍可处理。如果某本漫画在下次运行前离开了所有扫描页，在重新出现之前无法再次发现。
+- **排行监控不调用 `ensureInit()`。** 如果 `init()` 从未启动，`Init.ensureInit()` 等待的 `Completer` 永远不会完成（`utils/init.dart:12-19`），在 runner 中调用可能一直挂起。因此 runner 直接读取 `ComicSource.all()`，为空时返回 `skipped`。在应用中它总有内容，因为 `LocalManager.init()` 最后会执行 `ComicSourceManager().ensureInit()`（`local.dart:297`）。
+- **“已入队”不等于“已下载”。** 两个 runner 都报告加入下载队列的任务数。下载是否成功由下载管理器负责，可在现有的下载页面查看。两个 runner 都不等待完成，因此定时运行会远早于文件下载完成而结束。
+- **被中断的运行即告结束，不会续跑。** 引擎不是作业队列：被取消或中断的运行按此记录并重新排程。任务级的幂等性来自增量计算（已保存的章节不会再次获取），不是来自检查点。
+- **引擎只在应用打开时运行。** 它由进程内的 `Timer.periodic` 驱动，关闭 Venera 会停止所有定时工作。Headless 的 `scheduler rundue` 命令是无人值守的方式，需要全天候运行时可接入 Windows 任务计划程序。单独的常驻服务需要重新实现 QuickJS 漫画源运行环境和网络层，因此没有采用。
+- **统计书库大小的开销大。** `Directory.size` 会遍历整个目录树并读取每个文件的信息，没有缓存或增量版本，因此每次打开存储页面都会重新统计。扫描是异步的并显示进度，但书库很大时，打开页面仍要遍历全部目录。
+- **排行监控默认只读取第一个选项。** `options` 配置为空时，每个漫画源扫描 `ranking.options.keys.first`，因为有些漫画源选项很多，全部扫描会使请求数成倍增加。需要覆盖更多时，请显式设置 `options`。
+- **`pagesPerOption` 依赖文档约定的分页语义，而不是类型。** `ranking.load` 的第一页是 1（`ComicList` 使用 `int _page = 1`），只有 `Res.subData` 是 `int` 时才视为 `maxPage`。`ranking.loadWithNext` 的第一个游标是 `null`，只有 `subData` 是非空 `String` 时才视为下一个游标。漫画源返回其他内容时分页会提前结束，这样是安全的，但可能少读。
+- **界面从未渲染过。** `scheduler_page.dart`、`task_editor_page.dart`、`scheduler_home_card.dart` 和 `storage_manager_page.dart` 是这项工作中验证最少的部分：这里使用的工具都无法发现布局、溢出和运行时组件错误。它们之下的纯 Dart 层则测试充分。
 
-`find.byKey` and `find.text` skip **offstage** widgets by default, and widgets
-scrolled below the fold count as offstage even though they are fully built. The
-first widget test run reported "`Found 0 widgets with key [<'task-save'>]`" for a
-button that was demonstrably present in the element tree. The fix is either to
-raise the test surface — `tester.view.physicalSize = const Size(1400, 3200)` —
-or to scroll the target into view. This is worth knowing because the failure
-message actively misleads: it looks like a missing widget, not an off-screen one.
-- **Uncancellable 10-minute update timer.** `FollowUpdatesService` keeps running
-  alongside the scheduler; duplicate update checks are possible.
-- **`addTask` resume semantics.** The download queue is serialised and
-  `addTask` does not start the new task, so the engine must not assume a
-  container task began when it was enqueued.
-- **Rate limiting.** Ranking scans hit third-party sites. The engine needs
-  per-source concurrency limits and throttle delays, mirroring
-  `follow_updates.dart:119-137` (channel of 10, 5 consumers, throttled every 5
-  items). The runners currently throttle with a fixed inter-request delay
-  (`throttleMs`, default 300 ms) and the engine runs one task at a time.
-- **Ranking quotas.** Titles beyond `maxNewPerRun` remain eligible when
-  listed again. A title that leaves all scanned pages before the next run
-  cannot be rediscovered until it reappears.
-- **The ranking monitor does not call `ensureInit()`.** `Init.ensureInit()`
-  awaits a `Completer` that is never completed if `init()` was never started
-  (`utils/init.dart:12-19`), so calling it from a runner could hang forever.
-  Instead the runner reads `ComicSource.all()` and returns a `skipped` outcome
-  when it is empty. In the app this is always populated, because
-  `LocalManager.init()` finishes with `ComicSourceManager().ensureInit()`
-  (`local.dart:297`).
-- **"Queued" is not "downloaded".** Both runners report how many tasks they
-  added to the download queue. Whether those downloads succeed is the download
-  manager's business, visible on the existing Downloading page. Neither runner
-  waits for completion, so a scheduled run finishes long before the bytes do.
-- **Interrupted runs are terminal, not resumable.** The engine is not a job
-  queue: a run that is cancelled or interrupted is recorded as such and
-  rescheduled. Task-level idempotency comes from the incremental delta (already
-  stored chapters are never re-fetched), not from checkpointing.
-- **The engine only runs while the app is open.** It is driven by an
-  in-process `Timer.periodic`, so closing venera stops all scheduled work. The
-  headless `scheduler rundue` command is the unattended path; wire it to Windows
-  Task Scheduler if true 24/7 operation is wanted. A separate always-on service
-  would have to reimplement the QuickJS comic-source runtime and the network
-  stack, which is why it was not chosen.
-- **Measuring the library size is expensive.** `Directory.size` walks the whole
-  tree and stats every file, and there is no cached or incremental variant, so
-  the Storage page re-measures on every visit. The scan is async and shows
-  progress, but on a very large library opening the page still costs a full
-  directory walk.
-- **The ranking monitor reads the first option only by default.** With an empty
-  `options` config it scans `ranking.options.keys.first` per source, because
-  some sources expose many options and scanning all of them multiplies the
-  request count. Set `options` explicitly to cover more.
-- **`pagesPerOption` relies on documented page semantics, not on a type.** For
-  `ranking.load` the first page is 1 (`ComicList` uses `int _page = 1`), and
-  `Res.subData` is treated as `maxPage` only when it is an `int`. For
-  `ranking.loadWithNext` the first cursor is `null` and `subData` is read as the
-  next cursor only when it is a non-empty `String`. A source that returns
-  something else simply terminates paging early, which is safe but may under-read.
-- **The UI has never been rendered.** `scheduler_page.dart`,
-  `task_editor_page.dart`, `scheduler_home_card.dart` and
-  `storage_manager_page.dart` are the least verified part of this work: layout,
-  overflow and runtime widget errors cannot be caught by any tool used here. The
-  pure-Dart layers beneath them are the well-tested part.
+### 值得记录的组件测试陷阱
+
+`find.byKey` 和 `find.text` 默认跳过 **offstage** 组件，而滚动到可视区域之外的组件即使已完整构建也算 offstage。第一次运行组件测试时，明明存在于元素树中的按钮却报告 "`Found 0 widgets with key [<'task-save'>]`"。解决方法是增大测试画面，例如 `tester.view.physicalSize = const Size(1400, 3200)`，或把目标滚动到可见位置。值得记录是因为这条失败信息会误导人：看起来像组件缺失，而不是组件在屏幕外。

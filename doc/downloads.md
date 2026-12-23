@@ -1,6 +1,8 @@
 # 下载队列
 
-适用于 Android、iOS、macOS、Windows、Linux 的图形界面；Headless CLI、HTTP API 与 Docker 的队列行为见[末尾一节](#headless-cli、http-api-与-docker)。
+**简体中文** | [English](downloads.en.md)
+
+适用于 Android、iOS、macOS、Windows、Linux 的图形界面；Headless CLI、HTTP API 与 Docker 的队列行为见[末尾一节](#headless-clihttp-api-与-docker)。
 
 下载任务在首页点“N 个任务”打开。队列一次只下载一本，排在最前面的是当前任务。
 

@@ -1,33 +1,34 @@
-# Comic Source
+# 漫画源开发
 
-## Introduction
+**简体中文** | [English](comic_source.en.md)
 
-Venera is a comic reader that can read comics from various sources.
+## 简介
 
-All comic sources are written in javascript.
+Venera 是可以从多种来源读取漫画的阅读器。
 
-Venera uses [flutter_qjs](https://github.com/wgh136/flutter_qjs) as js engine which is forked from [ekibun](https://github.com/ekibun/flutter_qjs).
+所有漫画源都用 JavaScript 编写。
 
-This document will describe how to write a comic source for Venera.
+Venera 使用 [flutter_qjs](https://github.com/wgh136/flutter_qjs) 作为 JS 引擎，它是 [ekibun](https://github.com/ekibun/flutter_qjs) 版本的分支。
 
-## Comic Source List
+本文说明如何为 Venera 编写漫画源。
 
-Venera can display a list of comic sources in the app.
+## 漫画源列表
 
-You can use the following repo url:
+Venera 可以在应用内显示漫画源列表。
+
+可以使用以下仓库地址：
 
 ```text
 https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main/index.json
 ```
 
-The repo is maintained by the Venera team.
+该仓库由 Venera 团队维护。
 
-> The link is a mirror of the original repo. To contribute your comic source, please visit the [original repo](https://github.com/venera-app/venera-configs)
+> 上面的链接是原仓库的镜像。要贡献漫画源，请前往[原仓库](https://github.com/venera-app/venera-configs)。
 
-You should provide a repository url to let the app load the comic source list.
-The url should point to a JSON file that contains the list of comic sources.
+需要提供仓库地址，应用才能加载漫画源列表。该地址应指向一个包含漫画源列表的 JSON 文件。
 
-The JSON file should have the following format:
+JSON 文件的格式如下：
 
 ```json
 [
@@ -41,73 +42,73 @@ The JSON file should have the following format:
 ]
 ```
 
-Only one of `url` and `filename` should be provided.
-The description field is optional.
+`url` 和 `filename` 只需提供其中一个。`description` 字段可选。
 
-## Create a Comic Source
+## 创建漫画源
 
-### Preparation
+### 准备
 
-- Install Venera. Using flutter to run the project is recommended since it's easier to debug.
-- An editor that supports javascript.
-- Download template and venera javascript api from [here](https://github.com/venera-app/venera-configs).
+- 安装 Venera。建议用 Flutter 运行项目，便于调试。
+- 一个支持 JavaScript 的编辑器。
+- 从[这里](https://github.com/venera-app/venera-configs)下载模板和 Venera JavaScript API。
 
-### Start Writing
+### 开始编写
 
-The template contains detailed comments and examples. You can refer to it when writing your own comic source.
+模板中有详细的注释和示例，编写自己的漫画源时可以参考。
 
-Here is a brief introduction to the template:
+下面简要介绍模板内容：
 
-> Note: Javascript api document is [here](js_api.md).
+> 说明：JavaScript API 文档见[这里](js_api.md)。
 
-#### Write basic information
+#### 填写基本信息
 
 ```javascript
 class NewComicSource extends ComicSource {
-    // Note: The fields which are marked as [Optional] should be removed if not used
+    // 说明：标有 [可选] 的字段不使用时应删除
 
-    // name of the source
+    // 漫画源名称
     name = ""
 
-    // unique id of the source
+    // 漫画源的唯一 ID
     key = ""
 
     version = "1.0.0"
 
     minAppVersion = "1.0.0"
 
-    // update url
+    // 更新地址
     url = ""
 // ...
 }
 ```
 
-In this part, you need to do the following:
-- Change the class name to your source name.
-- Fill in the name, key, version, minAppVersion, and url fields.
+这一部分需要：
 
-#### init function
+- 把类名改成你的漫画源名称；
+- 填写 name、key、version、minAppVersion 和 url 字段。
+
+#### init 函数
 
 ```javascript
     /**
-     * [Optional] init function
+     * [可选] 初始化函数
      */
     init() {
 
     }
 ```
 
-The function will be called when the source is initialized. You can do some initialization work here.
+漫画源初始化时会调用该函数，可以在这里做初始化工作。
 
-Remove this function if not used.
+不使用时请删除该函数。
 
-#### Account
+#### 账号
 
 ```javascript
-// [Optional] account related
+// [可选] 账号相关
     account = {
         /**
-         * [Optional] login with account and password, return any value to indicate success
+         * [可选] 用账号和密码登录，返回任意值表示成功
          * @param account {string}
          * @param pwd {string}
          * @returns {Promise<any>}
@@ -117,9 +118,9 @@ Remove this function if not used.
         },
 
         /**
-         * [Optional] Validate the currently saved session without logging in.
-         * Used by headless login/verify. Return false for an expired session;
-         * throw for network/server failures. Do not return account data.
+         * [可选] 在不登录的情况下校验当前保存的会话。
+         * 供 Headless 登录和校验使用。会话过期时返回 false；
+         * 网络或服务器故障时抛出异常。不要返回账号数据。
          * @returns {Promise<boolean>}
          */
         validateSession: async () => {
@@ -127,21 +128,21 @@ Remove this function if not used.
         },
 
         /**
-         * [Optional] login with webview
+         * [可选] 用 WebView 登录
          */
         loginWithWebview: {
             url: "",
             /**
-             * check login status
-             * @param url {string} - current url
-             * @param title {string} - current title
-             * @returns {boolean} - return true if login success
+             * 检查登录状态
+             * @param url {string} - 当前 URL
+             * @param title {string} - 当前标题
+             * @returns {boolean} - 登录成功时返回 true
              */
             checkStatus: (url, title) => {
 
             },
             /**
-             * [Optional] Callback when login success
+             * [可选] 登录成功时的回调
              */
             onLoginSuccess: () => {
 
@@ -149,8 +150,8 @@ Remove this function if not used.
         },
 
         /**
-         * [Optional] login with cookies
-         * Note: If `this.account.login` is implemented, this will be ignored
+         * [可选] 用 Cookie 登录
+         * 说明：实现了 `this.account.login` 时，此项会被忽略
          */
         loginWithCookies: {
             fields: [
@@ -160,10 +161,10 @@ Remove this function if not used.
                 "star",
             ],
             /**
-             * Validate cookies, return false if cookies are invalid.
+             * 校验 Cookie，无效时返回 false。
              *
-             * Use `Network.setCookies` to set cookies before validate.
-             * @param values {string[]} - same order as `fields`
+             * 校验前用 `Network.setCookies` 设置 Cookie。
+             * @param values {string[]} - 顺序与 `fields` 相同
              * @returns {Promise<boolean>}
              */
             validate: async (values) => {
@@ -172,154 +173,151 @@ Remove this function if not used.
         },
 
         /**
-         * logout function, clear account related data
+         * 退出登录函数，清除账号相关数据
          */
         logout: () => {
 
         },
 
-        // {string?} - register url
+        // {string?} - 注册地址
         registerWebsite: null
     }
 ```
 
-In this part, you can implement login, logout, and register functions.
+这一部分可以实现登录、退出登录和注册功能。
 
-Remove this part if not used.
+不使用时请删除这一部分。
 
-Headless login supports password and Cookie methods. Login must throw on failure
-(an explicit `false` is also treated as failure in headless). A WebView or other
-required UI interaction returns `interaction_required`. Logout may return a
-Promise; headless awaits it before clearing the local session. See
-[Headless account lifecycle](headless_auth.md) for input formats and retry rules.
+Headless 登录支持密码和 Cookie 两种方式。登录失败时必须抛出异常（在 Headless 中，明确返回 `false` 也按失败处理）。需要 WebView 或其他界面交互时返回 `interaction_required`。logout 可以返回 Promise，Headless 会等它结束后再清除本地会话。输入格式和重试规则见 [Headless 漫画源登录](headless_auth.md)。
 
-#### Explore page
+#### 发现页
 
 ```javascript
-    // explore page list
+    // 发现页列表
     explore = [
         {
-            // title of the page.
-            // title is used to identify the page, it should be unique
+            // 页面标题。
+            // 标题用于标识页面，必须唯一
             title: "",
 
-            /// multiPartPage or multiPageComicList or mixed
+            /// multiPartPage、multiPageComicList 或 mixed
             type: "multiPartPage",
 
             /**
-             * load function
-             * @param page {number | null} - page number, null for `singlePageWithMultiPart` type
+             * 加载函数
+             * @param page {number | null} - 页码，`singlePageWithMultiPart` 类型时为 null
              * @returns {{}}
-             * - for `multiPartPage` type, return {title: string, comics: Comic[], viewMore: string?}[]
-             * - for `multiPageComicList` type, for each page(1-based), return {comics: Comic[], maxPage: number}
-             * - for `mixed` type, use param `page` as index. for each index(0-based), return {data: [], maxPage: number?}, data is an array contains Comic[] or {title: string, comics: Comic[], viewMore: string?}
+             * - `multiPartPage` 类型返回 {title: string, comics: Comic[], viewMore: string?}[]
+             * - `multiPageComicList` 类型的每一页（从 1 开始）返回 {comics: Comic[], maxPage: number}
+             * - `mixed` 类型用参数 `page` 作索引，每个索引（从 0 开始）返回 {data: [], maxPage: number?}，data 是由 Comic[] 或下列对象组成的数组：{title: string, comics: Comic[], viewMore: string?}
              */
             load: async (page) => {
 
             },
 
             /**
-             * Only use for `multiPageComicList` type.
-             * `loadNext` would be ignored if `load` function is implemented.
-             * @param next {string | null} - next page token, null if first page
-             * @returns {Promise<{comics: Comic[], next: string?}>} - next is null if no next page.
+             * 仅用于 `multiPageComicList` 类型。
+             * 实现了 `load` 函数时，`loadNext` 会被忽略。
+             * @param next {string | null} - 下一页标记，第一页为 null
+             * @returns {Promise<{comics: Comic[], next: string?}>} - 没有下一页时 next 为 null
              */
             loadNext(next) {},
         }
     ]
 ```
 
-In this part, you can implement the explore page.
+这一部分可以实现发现页。
 
-A comic source can have multiple explore pages.
+一个漫画源可以有多个发现页。
 
-There are three types of explore pages:
-- multiPartPage: An explore page contains multiple parts, each part contains multiple comics.
-- multiPageComicList: An explore page contains multiple comics, the comics are loaded page by page.
-- mixed: An explore page contains multiple parts, each part can be a list of comics or a block of comics which have a title and a view more button.
+发现页有三种类型：
 
-#### Category Page
+- multiPartPage：页面包含多个部分，每个部分包含多本漫画。
+- multiPageComicList：页面包含多本漫画，逐页加载。
+- mixed：页面包含多个部分，每个部分可以是漫画列表，也可以是带标题和“查看更多”按钮的漫画块。
+
+#### 分类页
 
 ```javascript
-    // categories
+    // 分类
     category = {
-        /// title of the category page, used to identify the page, it should be unique
+        /// 分类页标题，用于标识页面，必须唯一
         title: "",
         parts: [
             {
-                // title of the part
+                // 该部分的标题
                 name: "Theme",
 
-                // fixed or random
-                // if random, need to provide `randomNumber` field, which indicates the number of comics to display at the same time
+                // fixed 或 random
+                // 为 random 时需要提供 `randomNumber` 字段，表示同时显示的数量
                 type: "fixed",
 
-                // number of comics to display at the same time
+                // 同时显示的数量
                 // randomNumber: 5,
 
                 categories: ["All", "Adventure", "School"],
 
-                // category or search
-                // if `category`, use categoryComics.load to load comics
-                // if `search`, use search.load to load comics
+                // category 或 search
+                // 为 `category` 时用 categoryComics.load 加载漫画
+                // 为 `search` 时用 search.load 加载漫画
                 itemType: "category",
 
-                // [Optional] {string[]?} must have same length as categories, used to provide loading param for each category
+                // [可选] {string[]?} 长度必须与 categories 相同，为每个分类提供加载参数
                 categoryParams: ["all", "adventure", "school"],
 
-                // [Optional] {string} cannot be used with `categoryParams`, set all category params to this value
+                // [可选] {string} 不能与 `categoryParams` 同时使用，把所有分类的参数设为该值
                 groupParam: null,
             }
         ],
-        // enable ranking page
+        // 启用排行页
         enableRankingPage: false,
     }
 ```
 
-Category page is a static page that contains multiple parts, each part contains multiple categories.
+分类页是静态页面，包含多个部分，每个部分包含多个分类。
 
-A comic source can only have one category page.
+一个漫画源只能有一个分类页。
 
-#### Category Comics Page
+#### 分类漫画页
 
 ```javascript
-    /// category comic loading related
+    /// 分类漫画加载相关
     categoryComics = {
         /**
-         * load comics of a category
-         * @param category {string} - category name
-         * @param param {string?} - category param
-         * @param options {string[]} - options from optionList
-         * @param page {number} - page number
+         * 加载某个分类的漫画
+         * @param category {string} - 分类名称
+         * @param param {string?} - 分类参数
+         * @param options {string[]} - 来自 optionList 的选项
+         * @param page {number} - 页码
          * @returns {Promise<{comics: Comic[], maxPage: number}>}
          */
         load: async (category, param, options, page) => {
 
         },
-        // provide options for category comic loading
+        // 提供分类漫画加载的选项
         optionList: [
             {
-                // For a single option, use `-` to separate the value and text, left for value, right for text
+                // 单个选项用 `-` 分隔值和文字，左边是值，右边是文字
                 options: [
                     "newToOld-New to Old",
                     "oldToNew-Old to New"
                 ],
-                // [Optional] {string[]} - show this option only when the value not in the list
+                // [可选] {string[]} - 仅当值不在列表中时显示此选项
                 notShowWhen: null,
-                // [Optional] {string[]} - show this option only when the value in the list
+                // [可选] {string[]} - 仅当值在列表中时显示此选项
                 showWhen: null
             }
         ],
         ranking: {
-            // For a single option, use `-` to separate the value and text, left for value, right for text
+            // 单个选项用 `-` 分隔值和文字，左边是值，右边是文字
             options: [
                 "day-Day",
                 "week-Week"
             ],
             /**
-             * load ranking comics
-             * @param option {string} - option from optionList
-             * @param page {number} - page number
+             * 加载排行漫画
+             * @param option {string} - 来自 optionList 的选项
+             * @param page {number} - 页码
              * @returns {Promise<{comics: Comic[], maxPage: number}>}
              */
             load: async (option, page) => {
@@ -329,19 +327,19 @@ A comic source can only have one category page.
     }
 ```
 
-When user clicks on a category, the category comics page will be displayed.
+用户点击分类后，会显示分类漫画页。
 
-This part is used to load comics of a category.
+这一部分用于加载某个分类的漫画。
 
-#### Search
+#### 搜索
 
 ```javascript
-    /// search related
+    /// 搜索相关
     search = {
         /**
-         * load search result
+         * 加载搜索结果
          * @param keyword {string}
-         * @param options {(string | null)[]} - options from optionList
+         * @param options {(string | null)[]} - 来自 optionList 的选项
          * @param page {number}
          * @returns {Promise<{comics: Comic[], maxPage: number}>}
          */
@@ -350,10 +348,10 @@ This part is used to load comics of a category.
         },
 
         /**
-         * load search result with next page token.
-         * The field will be ignored if `load` function is implemented.
+         * 用下一页标记加载搜索结果。
+         * 实现了 `load` 函数时，此字段会被忽略。
          * @param keyword {string}
-         * @param options {(string)[]} - options from optionList
+         * @param options {(string)[]} - 来自 optionList 的选项
          * @param next {string | null}
          * @returns {Promise<{comics: Comic[], maxPage: number}>}
          */
@@ -361,101 +359,101 @@ This part is used to load comics of a category.
 
         },
 
-        // provide options for search
+        // 提供搜索选项
         optionList: [
             {
-                // [Optional] default is `select`
-                // type: select, multi-select, dropdown
-                // For select, there is only one selected value
-                // For multi-select, there are multiple selected values or none. The `load` function will receive a json string which is an array of selected values
-                // For dropdown, there is one selected value at most. If no selected value, the `load` function will receive a null
+                // [可选] 默认为 `select`
+                // 类型：select、multi-select、dropdown
+                // select 只有一个选中值
+                // multi-select 可以有多个选中值或没有。`load` 函数会收到由选中值数组组成的 JSON 字符串
+                // dropdown 最多一个选中值。没有选中值时，`load` 函数收到 null
                 type: "select",
-                // For a single option, use `-` to separate the value and text, left for value, right for text
+                // 单个选项用 `-` 分隔值和文字，左边是值，右边是文字
                 options: [
                     "0-time",
                     "1-popular"
                 ],
-                // option label
+                // 选项标签
                 label: "sort",
-                // default selected options
+                // 默认选中的选项
                 default: null,
             }
         ],
 
-        // enable tags suggestions
+        // 启用标签建议
         enableTagsSuggestions: false,
-        // [Optional] handle tag suggestion click
+        // [可选] 处理标签建议的点击
         onTagSuggestionSelected: (namespace, tag) => {
-            // return the text to insert into search box
+            // 返回要插入搜索框的文字
             return `${namespace}:${tag}`
         },
     }
 ```
 
-This part is used to load search results.
+这一部分用于加载搜索结果。
 
-`load` and `loadNext` functions are used to load search results.
+`load` 和 `loadNext` 函数用于加载搜索结果。
 
-If `load` function is implemented, `loadNext` function will be ignored.
+实现了 `load` 函数时，`loadNext` 函数会被忽略。
 
-#### Favorites
+#### 收藏
 
 ```javascript
-    // favorite related
+    // 收藏相关
     favorites = {
-        // whether support multi folders
+        // 是否支持多个收藏夹
         multiFolder: false,
         /**
-         * add or delete favorite.
-         * throw `Login expired` to indicate login expired, App will automatically re-login and re-add/delete favorite
+         * 添加或删除收藏。
+         * 抛出 `Login expired` 表示登录过期，应用会自动重新登录并重新添加/删除收藏
          * @param comicId {string}
          * @param folderId {string}
-         * @param isAdding {boolean} - true for add, false for delete
+         * @param isAdding {boolean} - true 为添加，false 为删除
          * @param favoriteId {string?} - [Comic.favoriteId]
-         * @returns {Promise<any>} - return any value to indicate success
+         * @returns {Promise<any>} - 返回任意值表示成功
          */
         addOrDelFavorite: async (comicId, folderId, isAdding, favoriteId) => {
 
         },
         /**
-         * load favorite folders.
-         * throw `Login expired` to indicate login expired, App will automatically re-login retry.
-         * if comicId is not null, return favorite folders which contains the comic.
+         * 加载收藏夹。
+         * 抛出 `Login expired` 表示登录过期，应用会自动重新登录并重试。
+         * comicId 不为 null 时，返回包含该漫画的收藏夹。
          * @param comicId {string?}
-         * @returns {Promise<{folders: {[p: string]: string}, favorited: string[]}>} - `folders` is a map of folder id to folder name, `favorited` is a list of folder id which contains the comic
+         * @returns {Promise<{folders: {[p: string]: string}, favorited: string[]}>} - `folders` 是收藏夹 ID 到名称的映射，`favorited` 是包含该漫画的收藏夹 ID 列表
          */
         loadFolders: async (comicId) => {
 
         },
         /**
-         * add a folder
+         * 添加收藏夹
          * @param name {string}
-         * @returns {Promise<any>} - return any value to indicate success
+         * @returns {Promise<any>} - 返回任意值表示成功
          */
         addFolder: async (name) => {
 
         },
         /**
-         * delete a folder
+         * 删除收藏夹
          * @param folderId {string}
-         * @returns {Promise<void>} - return any value to indicate success
+         * @returns {Promise<void>} - 返回任意值表示成功
          */
         deleteFolder: async (folderId) => {
 
         },
         /**
-         * load comics in a folder
-         * throw `Login expired` to indicate login expired, App will automatically re-login retry.
+         * 加载收藏夹中的漫画
+         * 抛出 `Login expired` 表示登录过期，应用会自动重新登录并重试。
          * @param page {number}
-         * @param folder {string?} - folder id, null for non-multi-folder
+         * @param folder {string?} - 收藏夹 ID，不支持多个收藏夹时为 null
          * @returns {Promise<{comics: Comic[], maxPage: number}>}
          */
         loadComics: async (page, folder) => {
 
         },
         /**
-         * load comics with next page token
-         * @param next {string | null} - next page token, null for first page
+         * 用下一页标记加载漫画
+         * @param next {string | null} - 下一页标记，第一页为 null
          * @param folder {string}
          * @returns {Promise<{comics: Comic[], next: string?}>}
          */
@@ -465,18 +463,17 @@ If `load` function is implemented, `loadNext` function will be ignored.
     }
 ```
 
-This part is used to manage network favorites of the source.
+这一部分用于管理漫画源的网络收藏。
 
-`load` and `loadNext` functions are used to load search results.
-If `load` function is implemented, `loadNext` function will be ignored.
+`loadComics` 和 `loadNext` 函数用于加载收藏夹中的漫画。实现了 `loadComics` 函数时，`loadNext` 函数会被忽略。
 
-#### Comic Details
+#### 漫画详情
 
 ```javascript
-    /// single comic related
+    /// 单本漫画相关
     comic = {
         /**
-         * load comic info
+         * 加载漫画信息
          * @param id {string}
          * @returns {Promise<ComicDetails>}
          */
@@ -484,31 +481,31 @@ If `load` function is implemented, `loadNext` function will be ignored.
 
         },
         /**
-         * [Optional] load thumbnails of a comic
+         * [可选] 加载漫画的缩略图
          *
-         * To render a part of an image as thumbnail, return `${url}@x=${start}-${end}&y=${start}-${end}`
-         * - If width is not provided, use full width
-         * - If height is not provided, use full height
+         * 要把图片的一部分用作缩略图，返回 `${url}@x=${start}-${end}&y=${start}-${end}`
+         * - 未提供宽度时使用完整宽度
+         * - 未提供高度时使用完整高度
          * @param id {string}
-         * @param next {string?} - next page token, null for first page
-         * @returns {Promise<{thumbnails: string[], next: string?}>} - `next` is next page token, null for no more
+         * @param next {string?} - 下一页标记，第一页为 null
+         * @returns {Promise<{thumbnails: string[], next: string?}>} - `next` 是下一页标记，没有更多时为 null
          */
         loadThumbnails: async (id, next) => {
 
         },
 
         /**
-         * rate a comic
+         * 给漫画评分
          * @param id
-         * @param rating {number} - [0-10] app use 5 stars, 1 rating = 0.5 stars,
-         * @returns {Promise<any>} - return any value to indicate success
+         * @param rating {number} - [0-10]，应用使用 5 星制，1 分 = 0.5 星
+         * @returns {Promise<any>} - 返回任意值表示成功
          */
         starRating: async (id, rating) => {
 
         },
 
         /**
-         * load images of a chapter
+         * 加载章节的图片
          * @param comicId {string}
          * @param epId {string?}
          * @returns {Promise<{images: string[]}>}
@@ -517,7 +514,7 @@ If `load` function is implemented, `loadNext` function will be ignored.
 
         },
         /**
-         * [Optional] provide configs for an image loading
+         * [可选] 提供图片加载配置
          * @param url
          * @param comicId
          * @param epId
@@ -527,80 +524,80 @@ If `load` function is implemented, `loadNext` function will be ignored.
             return {}
         },
         /**
-         * [Optional] provide configs for a thumbnail loading
+         * [可选] 提供缩略图加载配置
          * @param url {string}
          * @returns {ImageLoadingConfig | Promise<ImageLoadingConfig>}
          *
-         * `ImageLoadingConfig.modifyImage` and `ImageLoadingConfig.onLoadFailed` will be ignored.
-         * They are not supported for thumbnails.
+         * `ImageLoadingConfig.modifyImage` 和 `ImageLoadingConfig.onLoadFailed` 会被忽略，
+         * 缩略图不支持这两项。
          */
         onThumbnailLoad: (url) => {
             return {}
         },
         /**
-         * [Optional] like or unlike a comic
+         * [可选] 点赞或取消点赞漫画
          * @param id {string}
-         * @param isLike {boolean} - true for like, false for unlike
+         * @param isLike {boolean} - true 为点赞，false 为取消
          * @returns {Promise<void>}
          */
         likeComic: async (id, isLike) =>  {
 
         },
         /**
-         * [Optional] load comments
+         * [可选] 加载评论
          *
-         * Since app version 1.0.6, rich text is supported in comments.
-         * Following html tags are supported: ['a', 'b', 'i', 'u', 's', 'br', 'span', 'img'].
-         * span tag supports style attribute, but only support font-weight, font-style, text-decoration.
-         * All images will be placed at the end of the comment.
-         * Auto link detection is enabled, but only http/https links are supported.
+         * 自应用版本 1.0.6 起，评论支持富文本。
+         * 支持以下 HTML 标签：['a', 'b', 'i', 'u', 's', 'br', 'span', 'img'].
+         * span 标签支持 style 属性，但仅支持 font-weight、font-style、text-decoration。
+         * 所有图片都会放在评论末尾。
+         * 会自动识别链接，但仅支持 http/https 链接。
          * @param comicId {string}
          * @param subId {string?} - ComicDetails.subId
          * @param page {number}
-         * @param replyTo {string?} - commentId to reply, not null when reply to a comment
+         * @param replyTo {string?} - 要回复的评论 ID，回复评论时不为 null
          * @returns {Promise<{comments: Comment[], maxPage: number?}>}
          */
         loadComments: async (comicId, subId, page, replyTo) => {
 
         },
         /**
-         * [Optional] send a comment, return any value to indicate success
+         * [可选] 发送评论，返回任意值表示成功
          * @param comicId {string}
          * @param subId {string?} - ComicDetails.subId
          * @param content {string}
-         * @param replyTo {string?} - commentId to reply, not null when reply to a comment
+         * @param replyTo {string?} - 要回复的评论 ID，回复评论时不为 null
          * @returns {Promise<any>}
          */
         sendComment: async (comicId, subId, content, replyTo) => {
 
         },
         /**
-         * [Optional] load chapter comments
+         * [可选] 加载章节评论
          *
-         * Chapter comments are displayed in the reader.
-         * Same rich text support as loadComments.
+         * 章节评论显示在阅读器中。
+         * 富文本支持与 loadComments 相同。
          *
-         * Note: To control reply functionality:
-         * - If a comment does not support replies, set its `id` to null/undefined
-         * - Or set its `replyCount` to null/undefined
-         * - The reply button will only show when both `id` and `replyCount` are present
+         * 说明：控制回复功能的方法：
+         * - 评论不支持回复时，把它的 `id` 设为 null/undefined
+         * - 或把它的 `replyCount` 设为 null/undefined
+         * - 只有 `id` 和 `replyCount` 都存在时才显示回复按钮
          *
          * @param comicId {string}
-         * @param epId {string} - chapter id
+         * @param epId {string} - 章节 ID
          * @param page {number}
-         * @param replyTo {string?} - commentId to reply, not null when reply to a comment
+         * @param replyTo {string?} - 要回复的评论 ID，回复评论时不为 null
          * @returns {Promise<{comments: Comment[], maxPage: number?}>}
          *
          * @example
-         * // Example for comments without reply support:
+         * // 不支持回复的评论示例：
          * return {
          *   comments: data.list.map(e => ({
          *     userName: e.user_name,
          *     avatar: e.user_avatar,
          *     content: e.comment,
          *     time: e.create_at,
-         *     replyCount: null,  // or undefined - no reply support
-         *     id: null,          // or undefined - no reply support
+         *     replyCount: null,  // 或 undefined - 不支持回复
+         *     id: null,          // 或 undefined - 不支持回复
          *   })),
          *   maxPage: Math.ceil(total / 20)
          * }
@@ -609,43 +606,43 @@ If `load` function is implemented, `loadNext` function will be ignored.
 
         },
         /**
-         * [Optional] send a chapter comment, return any value to indicate success
+         * [可选] 发送章节评论，返回任意值表示成功
          * @param comicId {string}
-         * @param epId {string} - chapter id
+         * @param epId {string} - 章节 ID
          * @param content {string}
-         * @param replyTo {string?} - commentId to reply, not null when reply to a comment
+         * @param replyTo {string?} - 要回复的评论 ID，回复评论时不为 null
          * @returns {Promise<any>}
          */
         sendChapterComment: async (comicId, epId, content, replyTo) => {
 
         },
         /**
-         * [Optional] like or unlike a comment
+         * [可选] 点赞或取消点赞评论
          * @param comicId {string}
          * @param subId {string?} - ComicDetails.subId
          * @param commentId {string}
-         * @param isLike {boolean} - true for like, false for unlike
+         * @param isLike {boolean} - true 为点赞，false 为取消
          * @returns {Promise<void>}
          */
         likeComment: async (comicId, subId, commentId, isLike) => {
 
         },
         /**
-         * [Optional] vote a comment
+         * [可选] 给评论投票
          * @param id {string} - comicId
          * @param subId {string?} - ComicDetails.subId
          * @param commentId {string} - commentId
-         * @param isUp {boolean} - true for up, false for down
-         * @param isCancel {boolean} - true for cancel, false for vote
-         * @returns {Promise<number>} - new score
+         * @param isUp {boolean} - true 为赞成，false 为反对
+         * @param isCancel {boolean} - true 为取消，false 为投票
+         * @returns {Promise<number>} - 新的分数
          */
         voteComment: async (id, subId, commentId, isUp, isCancel) => {
 
         },
-        // {string?} - regex string, used to identify comic id from user input
+        // {string?} - 正则表达式字符串，用于从用户输入中识别漫画 ID
         idMatch: null,
         /**
-         * [Optional] Handle tag click event
+         * [可选] 处理标签点击事件
          * @param namespace {string}
          * @param tag {string}
          * @returns {{action: string, keyword: string, param: string?}}
@@ -654,17 +651,17 @@ If `load` function is implemented, `loadNext` function will be ignored.
 
         },
         /**
-         * [Optional] Handle links
+         * [可选] 处理链接
          */
         link: {
             /**
-             * set accepted domains
+             * 设置接受的域名
              */
             domains: [
                 'example.com'
             ],
             /**
-             * parse url to comic id
+             * 把 URL 解析为漫画 ID
              * @param url {string}
              * @returns {string | null}
              */
@@ -672,20 +669,20 @@ If `load` function is implemented, `loadNext` function will be ignored.
 
             }
         },
-        // enable tags translate
+        // 启用标签翻译
         enableTagsTranslate: false,
     }
 
 ```
 
-This part is used to load comic details.
+这一部分用于加载漫画详情。
 
-#### Settings
+#### 设置
 
 ```javascript
     /*
-    [Optional] settings related
-    Use this.loadSetting to load setting
+    [可选] 设置相关
+    用 this.loadSetting 读取设置
     ```
     let setting1Value = this.loadSetting('setting1')
     console.log(setting1Value)
@@ -693,16 +690,16 @@ This part is used to load comic details.
      */
     settings = {
         setting1: {
-            // title
+            // 标题
             title: "Setting1",
-            // type: input, select, switch
+            // 类型：input、select、switch
             type: "select",
-            // options
+            // 选项
             options: [
                 {
-                    // value
+                    // 值
                     value: 'o1',
-                    // [Optional] text, if not set, use value as text
+                    // [可选] 文字，未设置时用 value 作文字
                     text: 'Option 1',
                 },
             ],
@@ -716,7 +713,7 @@ This part is used to load comic details.
         setting3: {
             title: "Setting3",
             type: "input",
-            validator: null, // string | null, regex string
+            validator: null, // string | null，正则表达式字符串
             default: '',
         },
         setting4: {
@@ -724,25 +721,24 @@ This part is used to load comic details.
             type: "callback",
             buttonText: "Click me",
             /**
-             * callback function
+             * 回调函数
              *
-             * If the callback function returns a Promise, the button will show a loading indicator until the promise is resolved.
+             * 回调函数返回 Promise 时，按钮会显示加载状态，直到 Promise 完成。
              * @returns {void | Promise<any>}
              */
             callback: () => {
-                // do something
+                // 执行操作
             }
         }
     }
 ```
 
-This part is used to provide settings for the source.
+这一部分用于提供漫画源的设置项。
 
-
-#### Translations
+#### 翻译
 
 ```javascript
-    // [Optional] translations for the strings in this config
+    // [可选] 本配置中字符串的翻译
     translation = {
         'zh_CN': {
             'Setting1': '设置1',
@@ -754,6 +750,6 @@ This part is used to provide settings for the source.
     }
 ```
 
-This part is used to provide translations for the source.
+这一部分用于提供漫画源的翻译。
 
-> Note: strings in the UI api will not be translated automatically. You need to translate them manually.
+> 说明：UI API 中的字符串不会自动翻译，需要自行翻译。

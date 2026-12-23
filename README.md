@@ -1,5 +1,7 @@
 # Venera Netmatic
 
+**简体中文** | [English](README.en.md)
+
 > **非官方修改版 / Unofficial modified derivative of Venera**
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPL%20v3-blue.svg)](LICENSE)
@@ -80,6 +82,8 @@ flutter build apk --no-pub
 
 ## 漫画源与文档
 
+每份文档都有简体中文版和英文版，可用页面开头的链接切换。中文文件名为 `名称.md`，英文文件名为 `名称.en.md`，修改文档时请同时更新两个版本。
+
 本仓库中的漫画源开发、漫画导入、Headless 模式等既有文档，主要继承自原项目 Venera 及相关社区衍生版本，并在本项目的功能演进中继续补充和修改。原始思想、接口设计与早期文档工作的功劳属于相应的原作者和贡献者；具体变更可参考本仓库文件内容与 Git 历史。
 
 这些文档可能尚未完全覆盖本修改版的行为。如果在使用漫画源、开发接口或其他功能时发现文档错误、兼容性问题，或希望补充说明，可以直接在本项目的 [Issues](https://github.com/Piaomobai/venera-netmatic/issues) 中提出，无需向已经归档的上游项目反馈。
@@ -95,7 +99,7 @@ flutter build apk --no-pub
 - [AI 接入 Headless](doc/headless_ai.md)
 - [下载队列](doc/downloads.md)
 - [本地书库、下载位置与 NAS 页面](doc/library_ui.md)
-- [导入漫画与恢复本地下载](doc/import_comic.md)（含[旧版重复章节清理方法](doc/import_comic.md#cleaning-up-chapter-duplicates-from-older-scans)）
+- [导入漫画与恢复本地下载](doc/import_comic.md)（含[旧版重复章节清理方法](doc/import_comic.md#清理旧版扫描产生的重复章节)）
 
 各平台构建和发布都依赖同一提交的静态分析、Flutter 回归测试及 Python 网关与客户端测试。为节省 Actions 额度，推送和 PR 不会自动触发任何工作流；`Analyze` 和 `Headless Docker` 需要时在 Actions 页面手动运行，发布工作流运行时会自动先跑 `Analyze`。手动运行 [多平台发布工作流](.github/workflows/test-release.yml) 时，选择要构建的提交并填入与 `pubspec.yaml` 一致的 `v<主版本>.<次版本>.<修订号>` 标签。`CHANGELOG.md` 必须有对应版本条目。已有标签须指向本次构建的提交；若同名 Release 已存在，工作流会直接失败中止，不会修改或覆盖既有 Release 及附件。发布新代码时请使用新版本和标签。
 

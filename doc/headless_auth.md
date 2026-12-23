@@ -1,5 +1,7 @@
 # Headless 漫画源登录
 
+**简体中文** | [English](headless_auth.en.md)
+
 账号操作由持有数据目录锁的 Flutter worker 执行。AI 和 API 网关不直接读写账号文件。以下命令和接口已经实现；密码登录及 Cookie 登录取决于源提供的能力，WebView/验证码交互返回 `interaction_required`。
 
 ## 准备与选源

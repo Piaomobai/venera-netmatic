@@ -1,5 +1,7 @@
 # Venera Headless CLI
 
+**简体中文** | [English](headless_doc.en.md)
+
 Headless 在桌面应用内运行，用于脚本、定时任务和 AI 工具适配。漫画源支持密码/Cookie 登录、验证、退出和换号重试，见 [Headless 登录流程](headless_auth.md)。已有 GUI 账号和 NAS 连接也可以复用。
 
 Linux 示例从发布包的 `bundle/` 目录运行，程序文件名为 `venera_netmatic`。也可以在任意目录用该文件的绝对路径运行。

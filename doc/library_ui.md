@@ -1,5 +1,7 @@
 # 本地书库、下载位置与 NAS 页面
 
+**简体中文** | [English](library_ui.en.md)
+
 本文说明本机页分组、存储管理、下载位置记忆和 NAS 漫画库页面的用法。这些都是图形界面功能，Android、iOS、macOS、Windows 和 Linux 的行为一致。Headless CLI、HTTP API 和 Docker 没有对应界面，下载到 NAS 仍由 `--nas` 参数或任务配置指定，见 [Headless 模式文档](headless_doc.md)。
 
 ## 本机页的分组
