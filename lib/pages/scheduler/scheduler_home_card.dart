@@ -109,7 +109,10 @@ class StorageHomeCard extends StatelessWidget {
   const StorageHomeCard({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      ListenableBuilder(listenable: LocalManager(), builder: _build);
+
+  Widget _build(BuildContext context, Widget? _) {
     int count;
     try {
       count = LocalManager().count;
