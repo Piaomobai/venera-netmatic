@@ -32,8 +32,6 @@ rm -rf "$out"
 mkdir -p "$out"
 
 xcodebuild -version
-# 云端 Mac 的钥匙串里存有 github.com 凭据，xcodebuild 下载 Swift 依赖时会弹窗等待，日志里看不到。
-echo "提示：如果弹出 xcodebuild 要使用钥匙串中 github.com 信息的窗口，点 Deny；依赖都是公开的，不需要密码。"
 flutter pub get --enforce-lockfile
 
 if [ "$target" != macos ]; then
