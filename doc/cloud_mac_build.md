@@ -37,6 +37,7 @@
    运行 bash tool/cloud_mac_setup.sh，然后运行 bash tool/cloud_mac_build.sh all。
    不要修改代码，不要提交、推送或创建 PR。
    如果失败，停下来并贴出最后 80 行日志。
+   构建时每隔一两分钟看一次桌面。如果弹出 xcodebuild 要使用钥匙串中 github.com 信息的窗口，点 Deny，不要输入密码。
    成功后列出 cloud-dist/ 中的文件和 SHA256SUMS.txt 的内容。
    ```
 
@@ -68,6 +69,7 @@ curl -u "$GROK_KEY:" "https://api.cursor.com/v1/agents/<agent-id>/artifacts/down
 - **没有 macOS 选项**：检查方案是否包含 Cloud Agents，以及是否开启了 Privacy Mode。
 - **提示没有可用的机器**：测试期间云端 Mac 数量有限，稍后再试。
 - **提示 iOS 平台未安装**：把 `.cursor/environment.json` 中的 Xcode 改为 `26.6` 再试。
+- **构建长时间没有进展**：打开 agent 的“桌面”标签，看有没有钥匙串弹窗（“xcodebuild wants to use your confidential information stored in "github.com" in your keychain”）。点 **Deny** 即可，iOS 和 macOS 各可能弹出一次。需要下载的 Swift 依赖都是公开的，不需要密码，也不要把任何密码发给 agent。日志停在 `Xcode is fetching Swift Package Manager dependencies` 或 `Fetching from https://github.com/...` 时通常就是这个原因。
 - **安装脚本超时**：默认上限 90 分钟，可在环境设置的 **Install timeout** 中调整。
 
 ## 用完之后
