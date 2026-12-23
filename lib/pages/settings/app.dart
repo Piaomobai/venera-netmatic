@@ -50,7 +50,7 @@ class _AppSettingsState extends State<AppSettings> {
             var res = await LocalManager().setNewPath(result);
             loadingDialog.close();
             if (res != null) {
-              context.showMessage(message: res);
+              context.showMessage(message: res.tl);
             } else {
               context.showMessage(message: "Path set successfully".tl);
               setState(() {});

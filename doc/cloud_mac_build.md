@@ -15,7 +15,7 @@
 
 ## 相关文件
 
-- `.cursor/environment.json`：把云端环境设为 macOS，使用 Xcode 16.4（与发布工作流的 `macos-15` 相同），并运行安装脚本。Grok Build 沿用 Cursor 的目录名。
+- `.cursor/environment.json`：把云端环境设为 macOS，指定 Xcode 16.4（与发布工作流的 `macos-15` 相同），并运行安装脚本。Grok Build 沿用 Cursor 的目录名。2026-12-23 实际构建用的是 Xcode 27.2，没有按这里的指定；实际版本以构建日志开头的 `xcodebuild -version` 为准。
 - `tool/cloud_mac_setup.sh`：安装 Flutter 3.47.3（核对 SHA-256）、Rust 和 Dart 依赖。可以重复运行。
 - `tool/cloud_mac_build.sh`：构建并打包，结果放在 `cloud-dist/`。
 - `tool/cloud_mac_env.sh`：两个脚本共用的版本号。升级 Flutter 时，与发布工作流的 `FLUTTER_VERSION` 一起修改。

@@ -249,8 +249,10 @@ class LocalManager with ChangeNotifier {
     }
     final currCanon = p.canonicalize(directory.absolute.path);
     final nextCanon = p.canonicalize(newDir.absolute.path);
-    if (currCanon == nextCanon ||
-        nextCanon.startsWith('$currCanon${Platform.pathSeparator}')) {
+    if (currCanon == nextCanon) {
+      return "This folder is already the storage path";
+    }
+    if (nextCanon.startsWith('$currCanon${Platform.pathSeparator}')) {
       return "Cannot move library inside itself";
     }
     if (!await newDir.list().isEmpty) {
