@@ -74,6 +74,8 @@ flutter build apk --no-pub
 
 For other platforms, use the corresponding Flutter build command, such as `flutter build macos`, `flutter build ios`, `flutter build windows`, or `flutter build linux`. Linux test machines need the SQLite shared library; on Ubuntu, install `libsqlite3-dev`.
 
+Windows builds also need Visual Studio with the C++ workload and [NuGet](https://www.nuget.org/downloads), with Developer Mode turned on in the system settings (Flutter needs to create symbolic links).
+
 ### Application IDs and upgrading
 
 - The application ID on Android, iOS, macOS, and Linux is `com.piaomobai.veneranetmatic`. The Dart/Linux package name is `venera_netmatic`, and the user-facing name remains **Venera Netmatic**.
@@ -91,7 +93,6 @@ These documents may not yet cover every behavior of this version. If you find a 
 - [Comic source development](doc/comic_source.en.md)
 - [Comic source JavaScript API](doc/js_api.en.md)
 - [Multi-device sync and recovery](doc/webdav_sync.en.md)
-- [2.7.2 fix acceptance checklist](doc/review_2.7.2.en.md)
 - [Scheduled tasks](doc/scheduled_tasks.en.md)
 - [Headless mode](doc/headless_doc.en.md)
 - [OPDS server and remote libraries](doc/opds_and_remote_library.en.md)
@@ -100,6 +101,7 @@ These documents may not yet cover every behavior of this version. If you find a 
 - [Download queue](doc/downloads.en.md)
 - [Local library, download location, and NAS pages](doc/library_ui.en.md)
 - [Importing comics and restoring local downloads](doc/import_comic.en.md) (including [how to clean up chapter duplicates from older scans](doc/import_comic.en.md#cleaning-up-chapter-duplicates-from-older-scans))
+- [2.7.2 fix acceptance checklist](doc/review_2.7.2.en.md) (historical record)
 
 Builds and releases for every platform depend on static analysis, Flutter regression tests, and the Python gateway and client tests passing on the same commit. To save Actions minutes, pushes and pull requests do not trigger any workflow automatically. Run `Analyze` and `Headless Docker` manually from the Actions page when needed; the release workflow runs `Analyze` first on its own. When you run the [multi-platform release workflow](.github/workflows/test-release.yml) manually, choose the commit to build and enter a `v<major>.<minor>.<patch>` tag that matches `pubspec.yaml`. `CHANGELOG.md` must contain an entry for that version. An existing tag must point to the commit being built. If a Release with the same name already exists, the workflow fails and stops without modifying or overwriting the existing Release or its assets. Use a new version and tag to publish new code.
 

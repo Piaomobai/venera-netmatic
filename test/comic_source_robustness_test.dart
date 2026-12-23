@@ -253,6 +253,47 @@ void main() {
       expect(keys(), ['a', 'b']);
     });
 
+    test('removing a favorite passes the favorite id to the source', () async {
+      await sourceFile('a.js').writeAsString(
+        script(
+          'a',
+          body:
+              'account = {login: () => true}\n    '
+              'favorites = {addOrDelFavorite: (...args) => '
+              '{ ComicSource.sources.a.received = args }, '
+              'loadComics: () => null}',
+        ),
+      );
+      await manager.reload();
+      final source = ComicSource.find('a')!;
+      source.data['account'] = ['user', 'password'];
+      final res = await source.favoriteData!.addOrDelFavorite!(
+        'comic',
+        'folder',
+        false,
+        'favorite',
+      );
+      expect(res.error, isFalse);
+      expect(
+        JsEngine().runCode('ComicSource.sources.a.received'),
+        ['comic', 'folder', false, 'favorite'],
+      );
+    });
+
+    test('an element node converts to an element', () {
+      expect(
+        JsEngine().runCode('''
+(() => {
+  const doc = new HtmlDocument('<div>text<b>bold</b></div>');
+  const nodes = doc.querySelector('div').nodes;
+  const result = nodes.map((n) => n.toElement()?.localName ?? n.type);
+  doc.dispose();
+  return result;
+})()'''),
+        ['text', 'b'],
+      );
+    });
+
     test('overlapping reloads register each source once', () async {
       await sourceFile('a.js').writeAsString(script('a'));
       await sourceFile('b.js').writeAsString(script('b'));

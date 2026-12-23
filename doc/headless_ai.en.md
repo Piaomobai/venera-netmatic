@@ -169,6 +169,20 @@ A failed result contains the following in `result`:
 
 Retryable error codes are `network_error`, `timeout`, `queue_timeout`, `queue_full`, `rate_limited`, `auth_rate_limited`, `interrupted`, `stopping`, `busy`, `worker_unavailable`, `nas_locked` (another device is writing to the NAS; `retryAfterMs` is 60000), and `source_error` whose message indicates a timeout, connection error, or HTTP 429/5xx. For missing resources (404/410), invalid arguments, required login, or Cloudflare verification, `retryable` is false; correct the arguments or ask the user to act first.
 
+When `retryable` is false, handle the common error codes as follows:
+
+| Code | What to do |
+|---|---|
+| `invalid_arguments` | Correct the arguments |
+| `not_found` | Check the ID of the comic, task, or connection |
+| `authentication_required`, `authentication_failed` | Log in to the comic source first, or check the account and password |
+| `interaction_required` | A person must act, for example log in on a web page or pass a captcha |
+| `not_configured` | Configure the feature in the app first, for example WebDAV |
+| `service_required` | The command only works through a resident worker |
+| `confirmation_required` | Confirm, then submit again with `--yes` |
+| `result_too_large` | Return fewer items at a time with `--limit` |
+| `nas_unlock_required`, `nas_partial` | See [the NAS commands](headless_doc.en.md) |
+
 HTTP status codes and the `Retry-After` header:
 
 | Status | When |

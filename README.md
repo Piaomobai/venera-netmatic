@@ -74,6 +74,8 @@ flutter build apk --no-pub
 
 其他平台可使用对应的 Flutter 构建命令，例如 `flutter build macos`、`flutter build ios`、`flutter build windows` 或 `flutter build linux`。Linux 测试机需提供 SQLite 动态库，Ubuntu 可安装 `libsqlite3-dev`。
 
+Windows 构建还需要带 C++ 工作负载的 Visual Studio 和 [NuGet](https://www.nuget.org/downloads)，并在系统设置中开启开发者模式（Flutter 需要创建符号链接）。
+
 ### 应用标识与升级说明
 
 - Android、iOS、macOS 与 Linux 应用标识为 `com.piaomobai.veneranetmatic`；Dart/Linux 包名为 `venera_netmatic`，面向用户的名称仍为 **Venera Netmatic**。
@@ -91,7 +93,6 @@ flutter build apk --no-pub
 - [漫画源开发文档](doc/comic_source.md)
 - [漫画源 JavaScript API](doc/js_api.md)
 - [多设备同步与故障恢复](doc/webdav_sync.md)
-- [2.7.2 修复验收清单](doc/review_2.7.2.md)
 - [定时任务文档](doc/scheduled_tasks.md)
 - [Headless 模式文档](doc/headless_doc.md)
 - [OPDS 服务与远程书库](doc/opds_and_remote_library.md)
@@ -100,6 +101,7 @@ flutter build apk --no-pub
 - [下载队列](doc/downloads.md)
 - [本地书库、下载位置与 NAS 页面](doc/library_ui.md)
 - [导入漫画与恢复本地下载](doc/import_comic.md)（含[旧版重复章节清理方法](doc/import_comic.md#清理旧版扫描产生的重复章节)）
+- [2.7.2 修复验收清单](doc/review_2.7.2.md)（历史记录）
 
 各平台构建和发布都依赖同一提交的静态分析、Flutter 回归测试及 Python 网关与客户端测试。为节省 Actions 额度，推送和 PR 不会自动触发任何工作流；`Analyze` 和 `Headless Docker` 需要时在 Actions 页面手动运行，发布工作流运行时会自动先跑 `Analyze`。手动运行 [多平台发布工作流](.github/workflows/test-release.yml) 时，选择要构建的提交并填入与 `pubspec.yaml` 一致的 `v<主版本>.<次版本>.<修订号>` 标签。`CHANGELOG.md` 必须有对应版本条目。已有标签须指向本次构建的提交；若同名 Release 已存在，工作流会直接失败中止，不会修改或覆盖既有 Release 及附件。发布新代码时请使用新版本和标签。
 

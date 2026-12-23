@@ -18,6 +18,7 @@ import 'package:venera_netmatic/pages/image_favorites_page/image_favorites_page.
 import 'package:venera_netmatic/pages/search_page.dart';
 import 'package:venera_netmatic/pages/scheduler/scheduler_home_card.dart';
 import 'package:venera_netmatic/utils/data_sync.dart';
+import 'package:venera_netmatic/utils/doc_link.dart';
 import 'package:venera_netmatic/utils/import_comic.dart';
 import 'package:venera_netmatic/utils/tags_translation.dart';
 import 'package:venera_netmatic/utils/translations.dart';
@@ -610,9 +611,7 @@ class _ImportComicsWidgetState extends State<_ImportComicsWidget> {
             ],
           ),
           onPressed: () {
-            launchUrlString(
-              "https://github.com/Piaomobai/venera-netmatic/blob/main/doc/import_comic.md",
-            );
+            launchUrlString(docUrl('import_comic'));
           },
         ).fixWidth(90).paddingRight(8),
         Button.filled(

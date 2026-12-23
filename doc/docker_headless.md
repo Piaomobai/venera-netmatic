@@ -171,7 +171,7 @@ worker 正常退出时停止接收请求，协作取消执行中的任务，等�
 
 请求取消或执行期限到达时立即标记 `stopRequested`，查询和排行榜源读取在异步等待中也检查取消。分页、详情、节流和 NAS 哈希分块有取消检查点。已经开始的上传文件/清单提交、文件安装或回滚须先安全结束，执行位在收尾完成前继续保留，防止超时后两个写操作重叠。同步执行的源脚本仍不能被 Dart 定时器强制抢占。
 
-自动调度每轮只处理一项任务；NAS 到期任务可推迟，逾期 5 分钟后恢复原到期顺序。Compose 为 worker 提供 120 秒停止宽限期，内部 supervisor 保留 Xvfb/D-Bus 至 worker 结束，90 秒仍未退出时才强制结束。网络特别慢时可同时增加 `VENERA_STOP_TIMEOUT` 和 `stop_grace_period`。
+自动调度每轮只处理一项任务；NAS 到期任务可推迟，逾期 5 分钟后恢复原到期顺序。Compose 为 worker 提供 120 秒停止宽限期，内部 supervisor 保留 Xvfb/D-Bus 至 worker 结束，90 秒仍未退出时才强制结束。网络特别慢时可在 Compose 的 worker 服务中同时增加环境变量 `VENERA_STOP_TIMEOUT`（写在 `environment` 下，只写入 `.env` 不生效）和 `stop_grace_period`。
 
 ```bash
 docker compose logs --tail 100 worker api
@@ -193,16 +193,19 @@ python3 tool/headless_compose_smoke.py
 
 GitHub Actions 的 `Headless Docker` 工作流执行 amd64 镜像构建及以上四项检查，不推送镜像或发布版本。为节省 Actions 额度，它不会在推送或 PR 时自动运行，需要时在 Actions 页面手动运行（Run workflow）。正式发布前仍需在目标 NAS 架构、Docker 版本、网络和存储权限下验证实际源登录及所用的 NAS 协议，fixture 不能替代这些环境检查。
 
-2026-11-03 本地验证使用 Colima 的 ARM64 Linux 虚拟机（真实 Linux 内核）和 Docker：328 项 Flutter 测试、14 组容器账号/查询流程、9 组容器 CLI、15 组服务和 8 组 Compose 检查均通过。macOS 使用真实 picacg 账号和服务完成 32 项 CLI、13 项 API 检查，包括登录、搜索、日/周/月排行、分类、标签查询、失效 token 恢复、退出后拒绝访问和重新登录。另有 14 组 macOS 模拟流程以及 13 条无窗口/焦点探针。测试账号配置已清理，报告不包含账号密码或 token；Linux 的账号/查询检查使用模拟 API。本次没有运行 amd64 工作流，也没有使用真实 NAS 账号测试远端服务。
+## 在没有网络的设备上部署
 
-容器测试发现并修复了干净构建缺少 Linux 插件注册文件，以及 Release 优化导致只写未读的锁句柄被提前回收的问题。现在在最终退出路径显式释放锁，确保运行期间句柄保持存活；相关生命周期行为参见 [Dart 文档](https://api.dart.dev/dart-ffi/Finalizable-class.html)。
-
-本地导出的 ARM64 镜像包 `Venera-headless-linux-arm64-images.tar.gz` 同时包含 worker 和 API 镜像，导入后可以跳过构建：
+构建镜像需要联网。目标设备无法联网时，可以在另一台相同架构的设备上构建，再把镜像复制过去：
 
 ```bash
-docker load -i Venera-headless-linux-arm64-images.tar.gz
+# 在联网的设备上
+docker compose build
+docker save venera-headless-worker:local venera-headless-api:local | gzip > venera-headless-images.tar.gz
+
+# 在目标设备上，于仓库根目录执行
+docker load -i venera-headless-images.tar.gz
 python3 tool/headless_setup.py
 docker compose up -d --no-build --wait
 ```
 
-镜像包仅适用于 ARM64。amd64 设备应在对应平台从 Dockerfile 构建，再执行上述验证。
+ARM64 和 amd64 的镜像不能混用。

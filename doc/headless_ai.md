@@ -169,6 +169,20 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 
 可以重试的错误码：`network_error`、`timeout`、`queue_timeout`、`queue_full`、`rate_limited`、`auth_rate_limited`、`interrupted`、`stopping`、`busy`、`worker_unavailable`、`nas_locked`（另一台设备正在写入 NAS，`retryAfterMs` 为 60000），以及消息显示为超时、连接错误、HTTP 429/5xx 的 `source_error`。资源不存在（404/410）、参数错误、需要登录或 Cloudflare 验证时 `retryable` 为 false，应先修正参数或请用户处理。
 
+`retryable` 为 false 时，常见错误码的处理方法：
+
+| 错误码 | 处理 |
+|---|---|
+| `invalid_arguments` | 修正参数 |
+| `not_found` | 核对漫画、任务或连接的 ID |
+| `authentication_required`、`authentication_failed` | 先登录漫画源，或核对账号密码 |
+| `interaction_required` | 需要人工操作，例如网页登录或人机验证 |
+| `not_configured` | 先在应用中配置对应功能，例如 WebDAV |
+| `service_required` | 命令只能通过常驻 worker 执行 |
+| `confirmation_required` | 确认后加 `--yes` 重新提交 |
+| `result_too_large` | 用 `--limit` 减少单次返回的数量 |
+| `nas_unlock_required`、`nas_partial` | 见 [NAS 命令说明](headless_doc.md) |
+
 HTTP 状态码与 `Retry-After` 响应头：
 
 | 状态 | 场景 |

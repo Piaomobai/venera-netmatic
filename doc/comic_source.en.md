@@ -88,6 +88,13 @@ In this part, you need to do the following:
 - Change the class name to your source name.
 - Fill in the name, key, version, minAppVersion, and url fields.
 
+Notes:
+
+- `class Name extends ComicSource` must be on one line without leading spaces, and must be the first line in the file that starts with `class`.
+- `key` may only contain letters, digits and underscores, and must not repeat the key of an installed source.
+- The app refuses to load the source if `minAppVersion` is higher than the app version.
+- An updated script must keep the same `key`, otherwise the update fails.
+
 #### init function
 
 ```javascript
@@ -152,7 +159,7 @@ Remove this function if not used.
 
         /**
          * [Optional] login with cookies
-         * Note: If `this.account.login` is implemented, this will be ignored
+         * Note: Do not provide this together with `this.account.login`
          */
         loginWithCookies: {
             fields: [
@@ -210,11 +217,11 @@ Promise; headless awaits it before clearing the local session. See
 
             /**
              * load function
-             * @param page {number | null} - page number, null for `singlePageWithMultiPart` type
+             * @param page {number | undefined} - page number, 1-based. Not passed for `multiPartPage` type
              * @returns {{}}
-             * - for `multiPartPage` type, return {title: string, comics: Comic[], viewMore: string?}[]
+             * - for `multiPartPage` type, return {title: string, comics: Comic[], viewMore: PageJumpTarget?}[]
              * - for `multiPageComicList` type, for each page(1-based), return {comics: Comic[], maxPage: number}
-             * - for `mixed` type, use param `page` as index. for each index(0-based), return {data: [], maxPage: number?}, data is an array contains Comic[] or {title: string, comics: Comic[], viewMore: string?}
+             * - for `mixed` type, for each page(1-based), return {data: [], maxPage: number?}, data is an array contains Comic[] or {title: string, comics: Comic[], viewMore: PageJumpTarget?}
              */
             load: async (page) => {
 
@@ -240,6 +247,10 @@ There are three types of explore pages:
 - multiPageComicList: An explore page contains multiple comics, the comics are loaded page by page.
 - mixed: An explore page contains multiple parts, each part can be a list of comics or a block of comics which have a title and a view more button.
 
+See [Jump targets](#jump-targets) for how to write `viewMore`. Without it, the view more button is not shown.
+
+The `singlePageWithMultiPart` type used by older scripts still loads. Its `load` returns `{title: Comic[]}`. Use `multiPartPage` in new scripts.
+
 #### Category Page
 
 ```javascript
@@ -252,18 +263,20 @@ There are three types of explore pages:
                 // title of the part
                 name: "Theme",
 
-                // fixed or random
-                // if random, need to provide `randomNumber` field, which indicates the number of comics to display at the same time
+                // fixed, random or dynamic
+                // if random, need to provide `randomNumber` field, which indicates the number of categories to display at the same time
+                // if dynamic, provide `loader` instead of `categories`, see below
                 type: "fixed",
 
-                // number of comics to display at the same time
+                // number of categories to display at the same time
                 // randomNumber: 5,
 
                 categories: ["All", "Adventure", "School"],
 
-                // category or search
+                // category, search or search_with_namespace
                 // if `category`, use categoryComics.load to load comics
                 // if `search`, use search.load to load comics
+                // if `search_with_namespace`, search for `name:category`, such as `Theme:School`
                 itemType: "category",
 
                 // [Optional] {string[]?} must have same length as categories, used to provide loading param for each category
@@ -278,9 +291,57 @@ There are three types of explore pages:
     }
 ```
 
-Category page is a static page that contains multiple parts, each part contains multiple categories.
+Category page contains multiple parts, each part contains multiple categories.
 
 A comic source can only have one category page.
+
+`categories` can also be an array of objects, which gives each category its own label and [jump target](#jump-targets). `itemType`, `categoryParams` and `groupParam` are not needed then:
+
+```javascript
+{
+    name: "Theme",
+    type: "fixed",
+    categories: [
+        {
+            label: "School",
+            target: {
+                page: "category",
+                attributes: {category: "School", param: "school"},
+            },
+        },
+    ],
+}
+```
+
+Use the `dynamic` type when the categories are generated at runtime. `loader` must synchronously return an array in the same format, not a Promise. If the data comes from the network, fetch and save it in `init`:
+
+```javascript
+{
+    name: "Tags",
+    type: "dynamic",
+    loader: () => {
+        let tags = this.loadData("tags") ?? []
+        return tags.map(tag => ({
+            label: tag,
+            target: {page: "search", attributes: {text: tag}},
+        }))
+    },
+}
+```
+
+#### Jump targets
+
+`viewMore`, the `target` of a category and the return value of `onClickTag` all use the same format (PageJumpTarget):
+
+```javascript
+// Open search results. options is optional, in the order of search.optionList
+{page: "search", attributes: {text: "keyword", options: ["0"]}}
+
+// Open the category comics page. param and options are optional
+{page: "category", attributes: {category: "School", param: "school", options: ["newToOld"]}}
+```
+
+The older forms still work: the objects `{action: "search", keyword: "keyword"}` and `{action: "category", keyword: "School", param: "school"}`, and the strings `search:keyword`, `category:School` and `category:School@school`. The keyword in a string cannot contain a colon.
 
 #### Category Comics Page
 
@@ -301,17 +362,29 @@ A comic source can only have one category page.
         // provide options for category comic loading
         optionList: [
             {
+                // [Optional] option label
+                label: "sort",
                 // For a single option, use `-` to separate the value and text, left for value, right for text
                 options: [
                     "newToOld-New to Old",
                     "oldToNew-Old to New"
                 ],
-                // [Optional] {string[]} - show this option only when the value not in the list
+                // [Optional] {string[]} - hide this option when the category name is in the list
                 notShowWhen: null,
-                // [Optional] {string[]} - show this option only when the value in the list
+                // [Optional] {string[]} - show this option only when the category name is in the list
                 showWhen: null
             }
         ],
+        /**
+         * [Optional] provide options per category, in the same format as optionList.
+         * @param category {string}
+         * @param param {string?}
+         * @returns {Object[] | Promise<Object[]>}
+         */
+        optionLoader: async (category, param) => {
+
+        },
+        // [Optional] ranking page, also set category.enableRankingPage to true
         ranking: {
             // For a single option, use `-` to separate the value and text, left for value, right for text
             options: [
@@ -320,11 +393,21 @@ A comic source can only have one category page.
             ],
             /**
              * load ranking comics
-             * @param option {string} - option from optionList
+             * @param option {string} - option from the options above
              * @param page {number} - page number
              * @returns {Promise<{comics: Comic[], maxPage: number}>}
              */
             load: async (option, page) => {
+
+            },
+            /**
+             * load ranking comics with next page token.
+             * The field will be ignored if `load` function is implemented.
+             * @param option {string}
+             * @param next {string | null} - next page token, null for first page
+             * @returns {Promise<{comics: Comic[], next: string?}>}
+             */
+            loadWithNext: async (option, next) => {
 
             }
         }
@@ -356,8 +439,8 @@ This part is used to load comics of a category.
          * The field will be ignored if `load` function is implemented.
          * @param keyword {string}
          * @param options {(string)[]} - options from optionList
-         * @param next {string | null}
-         * @returns {Promise<{comics: Comic[], maxPage: number}>}
+         * @param next {string | null} - next page token, null for first page
+         * @returns {Promise<{comics: Comic[], next: string?}>} - next is null if no next page.
          */
         loadNext: async (keyword, options, next) => {
 
@@ -406,14 +489,19 @@ If `load` function is implemented, `loadNext` function will be ignored.
     // favorite related
     favorites = {
         // whether support multi folders
+        // if false, loadFolders, addFolder and deleteFolder are not needed
         multiFolder: false,
+        // [Optional] true if the website lists favorites from oldest to newest, used when pulling network favorites to local
+        isOldToNewSort: false,
+        // [Optional] true if a comic can only be in one folder
+        singleFolderForSingleComic: false,
         /**
          * add or delete favorite.
          * throw `Login expired` to indicate login expired, App will automatically re-login and re-add/delete favorite
          * @param comicId {string}
          * @param folderId {string}
          * @param isAdding {boolean} - true for add, false for delete
-         * @param favoriteId {string?} - [Comic.favoriteId]
+         * @param favoriteId {string?} - [Comic.favoriteId], only provided from the network favorites page. Not passed by app 2.8.6 and earlier
          * @returns {Promise<any>} - return any value to indicate success
          */
         addOrDelFavorite: async (comicId, folderId, isAdding, favoriteId) => {
@@ -627,7 +715,7 @@ If `loadComics` function is implemented, `loadNext` function will be ignored.
          * @param subId {string?} - ComicDetails.subId
          * @param commentId {string}
          * @param isLike {boolean} - true for like, false for unlike
-         * @returns {Promise<void>}
+         * @returns {Promise<number | void>} - new like count, optional
          */
         likeComment: async (comicId, subId, commentId, isLike) => {
 
@@ -650,7 +738,7 @@ If `loadComics` function is implemented, `loadNext` function will be ignored.
          * [Optional] Handle tag click event
          * @param namespace {string}
          * @param tag {string}
-         * @returns {{action: string, keyword: string, param: string?}}
+         * @returns {PageJumpTarget} - see "Jump targets"
          */
         onClickTag: (namespace, tag) => {
 
@@ -676,6 +764,28 @@ If `loadComics` function is implemented, `loadNext` function will be ignored.
         },
         // enable tags translate
         enableTagsTranslate: false,
+        /**
+         * [Optional] download archives from the website. If provided, the download options on the details page list the archives
+         */
+        archive: {
+            /**
+             * get available archives
+             * @param comicId {string}
+             * @returns {Promise<{title: string, description: string, id: string}[]>}
+             */
+            getArchives: async (comicId) => {
+
+            },
+            /**
+             * get the download url of an archive
+             * @param comicId {string}
+             * @param archiveId {string} - id returned by getArchives
+             * @returns {Promise<string>}
+             */
+            getDownloadUrl: async (comicId, archiveId) => {
+
+            }
+        },
     }
 
 ```
@@ -697,7 +807,7 @@ This part is used to load comic details.
         setting1: {
             // title
             title: "Setting1",
-            // type: input, select, switch
+            // type: input, select, switch, callback
             type: "select",
             // options
             options: [
@@ -738,7 +848,7 @@ This part is used to load comic details.
     }
 ```
 
-This part is used to provide settings for the source.
+This part is used to provide settings for the source. If the options change at runtime, write `settings` as a getter: `get settings() { return {...} }`.
 
 
 #### Translations
@@ -758,4 +868,4 @@ This part is used to provide settings for the source.
 
 This part is used to provide translations for the source.
 
-> Note: strings in the UI api will not be translated automatically. You need to translate them manually.
+> Note: strings in the UI api will not be translated automatically. Translate them with `this.translate(key)`, which only looks up the exact current locale, such as `en_US`.

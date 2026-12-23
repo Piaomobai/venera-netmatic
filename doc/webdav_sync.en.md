@@ -55,7 +55,7 @@ Expiry is judged primarily by each device's own clock, so keep device clocks rou
 To unlock immediately, or when a lock does not expire automatically:
 
 1. Stop **all** writers and scheduled tasks, and make sure no upload is in progress.
-2. In the app: under "Settings → NAS Storage", tap the lock icon "Unlock NAS library" on the connection. The app first shows the holding device and start time, and removes the lock only after you confirm. It is not removed until NAS writes in progress on this device have finished.
+2. In the app: under "Settings → Network → NAS Storage", tap the lock icon "Unlock NAS library" on the connection. The app first shows the holding device and start time, and removes the lock only after you confirm. It is not removed until NAS writes in progress on this device have finished.
 3. In Headless: view the lock with `nas lock <connectionId>` first, then run `nas unlock <connectionId> --yes` once you are sure. Submit the same commands with `POST /v1/commands` over the HTTP gateway or `venera_command` over MCP. A read-only token can run only `nas lock`.
 4. Upload again.
 

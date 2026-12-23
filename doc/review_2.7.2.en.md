@@ -2,7 +2,7 @@
 
 [简体中文](review_2.7.2.md) | **English**
 
-This checklist records the changes made when upgrading from 2.7.1+21 (`3b016c9`) to 2.7.2+22. Of 20 items, 19 were fixed and R07 kept its original design. The behaviors below can be checked repeatedly. For upgrade steps and troubleshooting, see [Multi-device sync and recovery](webdav_sync.en.md).
+This checklist records the changes made when upgrading from 2.7.1+21 (`3b016c9`) to 2.7.2+22. Of 20 items, 19 were fixed and R07 kept its original design. This is a record from the 2.7.2 release; for later changes see the [changelog](../CHANGELOG.en.md). The behaviors below can be checked repeatedly. For upgrade steps and troubleshooting, see [Multi-device sync and recovery](webdav_sync.en.md).
 
 ## NAS library
 

@@ -118,5 +118,3 @@ docker run --rm venera-headless-worker:local --auth-self-test
 ```
 
 上述自动化脚本使用隔离配置、假账号和回环模拟 API，覆盖首次登录、换号失败和重试、校验、续期合并、退出、取消、超时、worker 崩溃和输出脱敏。`--picacg-script /path/to/picacg.js` 可使用真实源脚本对模拟 API 验证；不读取其 `.data`。该脚本不连接真实服务器；真实服务器需使用单独的隔离配置联测。
-
-已在 macOS 隔离配置中使用真实 picacg 账号和服务完成 CLI/API 联测：登录、搜索翻页与排序、日/周/月排行、分类目录与分类翻页、详情标签的搜索/分类目标、章节目录、强制失效 token 后的自动重登，以及退出、重新登录和显式 reauth 均通过。退出后搜索、排行和分类请求返回 `authentication_required`，重启后的本地状态保持 `logged_out`；测试配置已清除。该结果不代表其他源、验证码或账号风控分支已完成真实联测。

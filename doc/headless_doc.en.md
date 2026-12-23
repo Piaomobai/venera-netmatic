@@ -306,7 +306,7 @@ For first deployment and troubleshooting, see [Multi-device sync and recovery](w
 
 These commands wait for the operation to finish and return a persistent jobId. The protocol depends on the configured NAS connection.
 
-Automatic two-way conflict merging and propagation of remote deletions are not implemented, and neither is concurrency coordination for several devices updating the same NAS index at the same time.
+Automatic two-way conflict merging and propagation of remote deletions are not implemented. When several devices write to the same NAS at the same time, a write lock coordinates them: the later one returns `nas_locked` and can retry after a while. See [Write conflicts and dropped connections](webdav_sync.en.md#write-conflicts-and-dropped-connections).
 
 ## Remote libraries and OPDS server
 
@@ -395,7 +395,7 @@ python3 tool/headless_smoke_test.py \
   --profile-root '/directory/the/application/can/write'
 ```
 
-This test creates and cleans up a separate configuration under the given root directory and starts local HTTP/WebDAV test servers. It does not use real comic source accounts or a real NAS. For the sandboxed macOS app, put profile-root inside the app container. It has been run in a Linux ARM64 container. Windows, other Linux architectures, and desktop environments must be tested separately.
+This test creates and cleans up a separate configuration under the given root directory and starts local HTTP/WebDAV test servers. It does not use real comic source accounts or a real NAS. For the sandboxed macOS app, put profile-root inside the app container. Run it separately on each platform and architecture.
 
 macOS also has a regression check for windows and focus, covering rapid repeated commands, query errors, and resident task timeouts. It checks WindowServer windows, foreground activation events, and the app's activation policy:
 
@@ -403,5 +403,3 @@ macOS also has a regression check for windows and focus, covering rapid repeated
 swiftc -o /tmp/headless-window-probe tool/headless_window_probe.swift
 /tmp/headless-window-probe '/absolute/path/to/Venera Netmatic' '/writable/profile/root'
 ```
-
-Verification on 2026-11-03: 328 Flutter tests passed. 13 commands (including account interaction and the resident unified service) ran under a policy that prohibits activation, with 0 window or focus anomalies. On macOS, a real picacg account completed 32 CLI checks and 13 API checks covering login, search, rankings, categories, tags, token renewal, and logout. Linux ARM64 Docker passed 14 groups of account/query checks, 9 groups of CLI checks, 15 groups of service checks, and 8 groups of cross-container checks, including query priority, queue deadlines, execution timeouts, and cancellation while a ranking waits for a page. The real account's test configuration has been cleaned up. Account tests on Linux used a loopback mock API.

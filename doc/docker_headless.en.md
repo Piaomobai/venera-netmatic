@@ -171,7 +171,7 @@ Use `downloads list` for the queue, `downloads status` for the managed session, 
 
 When a request is canceled or reaches its execution deadline, `stopRequested` is set immediately, and queries and ranking source reads also check for cancellation while waiting asynchronously. Pagination, details, throttling, and NAS hashing chunks have cancellation checkpoints. An upload file or manifest commit, file installation, or rollback that has already started must finish safely first, and the execution slot is held until cleanup completes, so that two writes cannot overlap after a timeout. A source script running synchronously still cannot be preempted by a Dart timer.
 
-Automatic scheduling processes one task per round. Due NAS tasks may be postponed, and return to their original due order once they are 5 minutes overdue. Compose gives the worker a 120-second stop grace period. The internal supervisor keeps Xvfb and D-Bus until the worker ends, and kills it only if it has not exited after 90 seconds. If your network is very slow, increase both `VENERA_STOP_TIMEOUT` and `stop_grace_period`.
+Automatic scheduling processes one task per round. Due NAS tasks may be postponed, and return to their original due order once they are 5 minutes overdue. Compose gives the worker a 120-second stop grace period. The internal supervisor keeps Xvfb and D-Bus until the worker ends, and kills it only if it has not exited after 90 seconds. If your network is very slow, increase both the environment variable `VENERA_STOP_TIMEOUT` (under `environment`; setting it only in `.env` has no effect) and `stop_grace_period` of the worker service in Compose.
 
 ```bash
 docker compose logs --tail 100 worker api
@@ -193,16 +193,19 @@ The first two tests use a separate configuration and local HTTP/WebDAV fixtures,
 
 The GitHub Actions workflow `Headless Docker` builds the amd64 images and runs the four checks above. It does not push images or publish a version. To save Actions minutes it does not run automatically on pushes or pull requests; run it manually from the Actions page (Run workflow) when needed. Before a real release you still need to verify actual source logins and the NAS protocols you use on the target NAS architecture, Docker version, network, and storage permissions. Fixtures are no substitute for these environment checks.
 
-Local verification on 2026-11-03 used Colima's ARM64 Linux virtual machine (a real Linux kernel) and Docker. 328 Flutter tests, 14 groups of container account/query flows, 9 groups of container CLI checks, 15 groups of service checks, and 8 groups of Compose checks all passed. On macOS, a real picacg account and service completed 32 CLI checks and 13 API checks, including login, search, daily/weekly/monthly rankings, categories, tag queries, recovery from an expired token, access denied after logout, and logging in again. There were also 14 groups of simulated flows on macOS and 13 probes for windows and focus. The test account configuration has been cleaned up, and the report contains no account passwords or tokens. The account/query checks on Linux used a mock API. This run did not execute the amd64 workflow and did not test a remote service with a real NAS account.
+## Deploying on a device without network access
 
-Container testing found and fixed two problems: a clean build was missing the Linux plugin registration file, and Release optimization caused a lock handle that is written but never read to be reclaimed early. The lock is now released explicitly on the final exit path, which keeps the handle alive while the process runs. For the relevant lifetime behavior, see the [Dart documentation](https://api.dart.dev/dart-ffi/Finalizable-class.html).
-
-The locally exported ARM64 image package `Venera-headless-linux-arm64-images.tar.gz` contains both the worker and API images, so after importing it you can skip building:
+Building the images needs network access. If the target device has none, build on another device of the same architecture and copy the images:
 
 ```bash
-docker load -i Venera-headless-linux-arm64-images.tar.gz
+# On the device with network access
+docker compose build
+docker save venera-headless-worker:local venera-headless-api:local | gzip > venera-headless-images.tar.gz
+
+# On the target device, in the repository root
+docker load -i venera-headless-images.tar.gz
 python3 tool/headless_setup.py
 docker compose up -d --no-build --wait
 ```
 
-The image package is for ARM64 only. On amd64 devices, build from the Dockerfile on that platform and then run the verification above.
+ARM64 and amd64 images are not interchangeable.

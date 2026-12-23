@@ -970,7 +970,7 @@ class HtmlNode {
     toElement() {
         let k = sendMessage({
             method: "html",
-            function: "node_toElement",
+            function: "node_to_element",
             key: this.key,
             doc: this.doc,
         })

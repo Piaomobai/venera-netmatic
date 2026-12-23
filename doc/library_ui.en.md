@@ -26,7 +26,7 @@ Checkboxes appear only in multi-select mode. In that mode, tap a row to select o
 
 Once you have added a NAS connection, the app asks where to save each download. Tick "Remember my choice" to stop being asked.
 
-To change or clear the choice, open the "NAS Storage" page and, under "Download destination" below the connection list, choose "Ask every time", "Local storage", or a connection. The setting is stored on this device only.
+To change or clear the choice, open "Settings → Network → NAS Storage" and, under "Download destination" below the connection list, choose "Ask every time", "Local storage", or a connection. The setting is stored on this device only.
 
 ### When the NAS is unreachable
 

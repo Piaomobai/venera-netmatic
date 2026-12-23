@@ -6,6 +6,8 @@
 
 The Javascript API is a set of functions that used to interact application.
 
+Functions return their result synchronously unless they return a Promise. Browser globals such as `URL`, `atob`, `TextDecoder` and `clearTimeout` are not available; use the functions listed here.
+
 There are following parts in the API:
 - [Convert](#convert)
 - [Network](#network)
@@ -25,7 +27,15 @@ Convert a string to an ArrayBuffer.
 
 ### `Convert.decodeUtf8(value: ArrayBuffer): string`
 
-Convert an ArrayBuffer to a string.
+Convert an ArrayBuffer to a string (UTF-8).
+
+### `Convert.encodeGbk(str: string): ArrayBuffer`
+
+Convert a string to an ArrayBuffer (GBK).
+
+### `Convert.decodeGbk(value: ArrayBuffer): string`
+
+Convert an ArrayBuffer to a string (GBK).
 
 ### `Convert.encodeBase64(value: ArrayBuffer): string`
 
@@ -53,31 +63,49 @@ Calculate the sha512 hash of an ArrayBuffer.
 
 ### `Convert.hmac(key: ArrayBuffer, value: ArrayBuffer, hash: string): ArrayBuffer`
 
-Calculate the hmac hash of an ArrayBuffer.
+Calculate the hmac hash of an ArrayBuffer. `hash` is `md5`, `sha1`, `sha256` or `sha512`.
 
 ### `Convert.hmacString(key: ArrayBuffer, value: ArrayBuffer, hash: string): string`
 
-Calculate the hmac hash of an ArrayBuffer and return a string.
+Calculate the hmac hash of an ArrayBuffer and return a hex string. `hash` takes the same values as above.
+
+The AES functions do not handle padding: the data length must be a multiple of 16 bytes, so pad the data before encrypting and strip the padding after decrypting. `blockSize` for CFB and OFB is in bytes, usually 16.
+
+### `Convert.encryptAesEcb(value: ArrayBuffer, key: ArrayBuffer): ArrayBuffer`
+
+Encrypt an ArrayBuffer with AES ECB mode.
 
 ### `Convert.decryptAesEcb(value: ArrayBuffer, key: ArrayBuffer): ArrayBuffer`
 
 Decrypt an ArrayBuffer with AES ECB mode.
 
+### `Convert.encryptAesCbc(value: ArrayBuffer, key: ArrayBuffer, iv: ArrayBuffer): ArrayBuffer`
+
+Encrypt an ArrayBuffer with AES CBC mode.
+
 ### `Convert.decryptAesCbc(value: ArrayBuffer, key: ArrayBuffer, iv: ArrayBuffer): ArrayBuffer`
 
 Decrypt an ArrayBuffer with AES CBC mode.
 
-### `Convert.decryptAesCfb(value: ArrayBuffer, key: ArrayBuffer, iv: ArrayBuffer): ArrayBuffer`
+### `Convert.encryptAesCfb(value: ArrayBuffer, key: ArrayBuffer, iv: ArrayBuffer, blockSize: number): ArrayBuffer`
+
+Encrypt an ArrayBuffer with AES CFB mode.
+
+### `Convert.decryptAesCfb(value: ArrayBuffer, key: ArrayBuffer, iv: ArrayBuffer, blockSize: number): ArrayBuffer`
 
 Decrypt an ArrayBuffer with AES CFB mode.
 
-### `Convert.decryptAesOfb(value: ArrayBuffer, key: ArrayBuffer, iv: ArrayBuffer): ArrayBuffer`
+### `Convert.encryptAesOfb(value: ArrayBuffer, key: ArrayBuffer, blockSize: number): ArrayBuffer`
 
-Decrypt an ArrayBuffer with AES OFB mode.
+Encrypt an ArrayBuffer with AES OFB mode. It takes no `iv`.
 
-### `Convert.decryptRsa(value: ArrayBuffer, key: ArrayBuffer): ArrayBuffer`
+### `Convert.decryptAesOfb(value: ArrayBuffer, key: ArrayBuffer, blockSize: number): ArrayBuffer`
 
-Decrypt an ArrayBuffer with RSA.
+Decrypt an ArrayBuffer with AES OFB mode. It takes no `iv`.
+
+### `Convert.decryptRsa(value: ArrayBuffer, key: string): ArrayBuffer`
+
+Decrypt an ArrayBuffer with RSA (PKCS#1 v1.5 padding). `key` is a PKCS#8 private key as a base64 string, without the `-----BEGIN…` header and footer lines.
 
 ### `Convert.hexEncode(value: ArrayBuffer): string`
 
@@ -86,6 +114,8 @@ Convert an ArrayBuffer to a hex string.
 ## Network
 
 Network is a set of functions that used to send network requests and manage network resources.
+
+Network failures such as a timeout or a refused connection throw. HTTP error status codes do not, so check `status` yourself.
 
 ### `Network.fetchBytes(method: string, url: string, headers: object, data: ArrayBuffer): Promise<{status: number, headers: object, body: ArrayBuffer}>`
 
@@ -129,7 +159,7 @@ Delete cookies for a specific url.
 
 ### `fetch`
 
-The fetch function is a wrapper of the `Network.fetchBytes` function. Same as the `fetch` function in the browser.
+The fetch function is a wrapper of the `Network.fetchBytes` function, similar to the `fetch` function in the browser: `fetch(url, {method, headers, body})`. The returned object has `ok`, `status`, `headers`, `arrayBuffer()`, `text()` and `json()`. `headers` is a plain object, and `statusText` is always an empty string.
 
 ## Html
 
@@ -139,33 +169,29 @@ Api for parsing HTML.
 
 Create a HtmlDocument object from a html string.
 
-### `HtmlDocument.querySelector(selector: string): HtmlElement`
+### `HtmlDocument.querySelector(selector: string): HtmlElement | null`
 
-Find the first element that matches the selector.
+Find the first element that matches the selector. Returns null if there is no match.
 
 ### `HtmlDocument.querySelectorAll(selector: string): HtmlElement[]`
 
 Find all elements that match the selector.
 
-### `HtmlDocument.getElementById(id: string): HtmlElement`
+### `HtmlDocument.getElementById(id: string): HtmlElement | null`
 
-Find the element with the id.
+Find the element with the id. Returns null if it does not exist.
 
 ### `HtmlDocument.dispose(): void`
 
-Dispose the HtmlDocument object.
+Dispose the HtmlDocument object. Call it when you are done, otherwise the document stays in memory.
 
-### `HtmlElement.querySelector(selector: string): HtmlElement`
+### `HtmlElement.querySelector(selector: string): HtmlElement | null`
 
-Find the first element that matches the selector.
+Find the first element that matches the selector. Returns null if there is no match.
 
 ### `HtmlElement.querySelectorAll(selector: string): HtmlElement[]`
 
 Find all elements that match the selector.
-
-### `HtmlElement.getElementById(id: string): HtmlElement`
-
-Find the element with the id.
 
 ### `get HtmlElement.text(): string`
 
@@ -187,7 +213,7 @@ Get the child nodes
 
 Get the parent element
 
-### `get HtmlElement.innerHtml(): string`
+### `get HtmlElement.innerHTML(): string`
 
 Get the inner html
 
@@ -195,19 +221,19 @@ Get the inner html
 
 Get the class names
 
-### `get HtmlElement.id(): string | null`
+### `get HtmlElement.id(): string`
 
-Get the id
+Get the id. Empty string if there is none.
 
 ### `get HtmlElement.localName(): string`
 
 Get the local name
 
-### `get HtmlElement.previousSibling(): HtmlElement | null`
+### `get HtmlElement.previousElementSibling(): HtmlElement | null`
 
 Get the previous sibling
 
-### `get HtmlElement.nextSibling(): HtmlElement | null`
+### `get HtmlElement.nextElementSibling(): HtmlElement | null`
 
 Get the next sibling
 
@@ -217,7 +243,7 @@ Get the node type ("text", "element", "comment", "document", "unknown")
 
 ### `HtmlNode.toElement(): HtmlElement | null`
 
-Convert the node to an element
+Convert the node to an element. Returns null if the node is not an element. App 2.8.6 and earlier always return null.
 
 ### `get HtmlNode.text(): string`
 
@@ -231,27 +257,27 @@ Show a message.
 
 ### `UI.showDialog(title: string, content: string, actions: {text: string, callback: () => void | Promise<void>, style: "text"|"filled"|"danger"}[]): void`
 
-Show a dialog. Any action will close the dialog.
+Show a dialog. Any action will close the dialog. If a callback returns a Promise, the button shows a loading indicator until it settles.
 
 ### `UI.launchUrl(url: string): void`
 
-Open a url in external browser.
+Open a url in external browser. Only http and https are supported.
 
 ### `UI.showLoading(onCancel: () => void | null | undefined): number`
 
-Show a loading dialog.
+Show a loading dialog and return a number to pass to `UI.cancelLoading`. Without `onCancel`, the user cannot cancel it.
 
 ### `UI.cancelLoading(id: number): void`
 
 Cancel a loading dialog.
 
-### `UI.showInputDialog(title: string, validator: (string) => string | null | undefined): string | null`
+### `UI.showInputDialog(title: string, validator?: (string) => string | null | undefined, image?: string | ArrayBuffer): Promise<string | null>`
 
-Show an input dialog.
+Show an input dialog. If `validator` returns a string, the dialog shows it as an error. `image` is an image url or image data to show, such as a captcha. The result is null if the user cancels.
 
-### `UI.showSelectDialog(title: string, options: string[], initialIndex?: number): number | null`
+### `UI.showSelectDialog(title: string, options: string[], initialIndex?: number): Promise<number | null>`
 
-Show a select dialog.
+Show a select dialog. The result is the selected index, or null if the user cancels.
 
 ## Utils
 
@@ -261,7 +287,7 @@ create a time-based uuid.
 
 ### `randomInt(min: number, max: number): number`
 
-Generate a random integer between min and max.
+Generate a random integer between min (included) and max (excluded).
 
 ### `randomDouble(min: number, max: number): number`
 
@@ -269,7 +295,37 @@ Generate a random double between min and max.
 
 ### console
 
-Send log to application console. Same api as the browser console.
+Write to the application log, shown in "Settings → App → Logs". Only `console.log`, `console.warn` and `console.error` are available, and each takes a single argument.
+
+### `setTimeout(callback: () => void, delay: number): void`
+
+Run `callback` after `delay` milliseconds. It returns nothing and cannot be cancelled.
+
+### `setInterval(callback: () => void, delay: number): {cancel: () => void}`
+
+Run `callback` once immediately, then every `delay` milliseconds. Call `cancel()` on the returned object to stop it.
+
+### `setClipboard(text: string): Promise<void>`
+
+Set the clipboard text.
+
+### `getClipboard(): Promise<string | null>`
+
+Get the clipboard text.
+
+### `compute(func: string, ...args: any[]): Promise<any>`
+
+Run a function in a background thread, so that a slow computation does not block the interface. `func` is a string of JS code that evaluates to a function, and `args` are passed to it in order. The function cannot access variables of the source, and fails after 2 minutes.
+
+```javascript
+let sum = await compute('(a, b) => a + b', 1, 2)
+```
+
+### `APP`
+
+- `APP.version`: the app version, such as `2.8.6`;
+- `APP.locale`: the current language as `language_REGION`, such as `en_US`;
+- `APP.platform`: `android`, `ios`, `windows`, `macos` or `linux`.
 
 ## Types
 
@@ -334,7 +390,7 @@ function Comic({id, title, subtitle, subTitle, cover, tags, description, maxPage
  * @param cover {string}
  * @param description {string?}
  * @param tags {Map<string, string[]> | {} | null | undefined}
- * @param chapters {Map<string, string> | {} | null | undefined} - key: chapter id, value: chapter title
+ * @param chapters {Map<string, string> | {} | null | undefined} - key: chapter id, value: chapter title. For grouped chapters, key: group name, value: a map of chapter id to chapter title
  * @param isFavorite {boolean | null | undefined} - favorite status. If the comic source supports multiple folders, this field should be null
  * @param subId {string?} - a param which is passed to comments api
  * @param thumbnails {string[]?} - for multiple page thumbnails, set this to null, and use `loadThumbnails` api to load thumbnails
@@ -435,6 +491,29 @@ function ImageLoadingConfig({url, method, data, headers, onResponse, modifyImage
 }
 ```
 
+### `Image`
+
+Only available in the `ImageLoadingConfig.modifyImage` script. It is often used to restore scrambled images.
+
+- `image.width`, `image.height`: size in pixels;
+- `image.copyRange(x, y, width, height): Image | null`: copy a region;
+- `image.copyAndRotate90(): Image | null`: copy and rotate by 90 degrees;
+- `image.fillImageAt(x, y, image2): void`: draw `image2` at (x, y);
+- `image.fillImageRangeAt(x, y, image2, srcX, srcY, width, height): void`: draw a region of `image2` at (x, y);
+- `Image.empty(width, height): Image`: create a blank image.
+
+This example swaps the top and bottom halves:
+
+```javascript
+function modifyImage(image) {
+    let half = Math.floor(image.height / 2)
+    let result = Image.empty(image.width, image.height)
+    result.fillImageRangeAt(0, 0, image, 0, half, image.width, image.height - half)
+    result.fillImageRangeAt(0, image.height - half, image, 0, 0, image.width, half)
+    return result
+}
+```
+
 ### `ComicSource`
 
 ```javascript
@@ -510,6 +589,18 @@ class ComicSource {
             method: 'isLogged',
             key: this.key,
         });
+    }
+
+    translation = {}
+
+    /**
+     * Translate a string with the current locale using `translation`. Returns the string itself if there is no translation.
+     * @param key {string}
+     * @returns {string}
+     */
+    translate(key) {
+        let locale = APP.locale;
+        return this.translation[locale]?.[key] ?? key;
     }
 
     init() { }

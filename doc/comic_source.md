@@ -87,6 +87,13 @@ class NewComicSource extends ComicSource {
 - 把类名改成你的漫画源名称；
 - 填写 name、key、version、minAppVersion 和 url 字段。
 
+注意：
+
+- `class 类名 extends ComicSource` 必须写在同一行，行首不能有空格，且是文件中第一个以 `class` 开头的行；
+- `key` 只能包含字母、数字和下划线，不能与已安装的漫画源重复；
+- `minAppVersion` 高于当前应用版本时，应用会拒绝加载；
+- 更新后的脚本必须保持相同的 `key`，否则更新会失败。
+
 #### init 函数
 
 ```javascript
@@ -151,7 +158,7 @@ class NewComicSource extends ComicSource {
 
         /**
          * [可选] 用 Cookie 登录
-         * 说明：实现了 `this.account.login` 时，此项会被忽略
+         * 说明：不要与 `this.account.login` 同时提供
          */
         loginWithCookies: {
             fields: [
@@ -205,11 +212,11 @@ Headless 登录支持密码和 Cookie 两种方式。登录失败时必须抛出
 
             /**
              * 加载函数
-             * @param page {number | null} - 页码，`singlePageWithMultiPart` 类型时为 null
+             * @param page {number | undefined} - 页码，从 1 开始。`multiPartPage` 类型不传入此参数
              * @returns {{}}
-             * - `multiPartPage` 类型返回 {title: string, comics: Comic[], viewMore: string?}[]
+             * - `multiPartPage` 类型返回 {title: string, comics: Comic[], viewMore: PageJumpTarget?}[]
              * - `multiPageComicList` 类型的每一页（从 1 开始）返回 {comics: Comic[], maxPage: number}
-             * - `mixed` 类型用参数 `page` 作索引，每个索引（从 0 开始）返回 {data: [], maxPage: number?}，data 是由 Comic[] 或下列对象组成的数组：{title: string, comics: Comic[], viewMore: string?}
+             * - `mixed` 类型的每一页（从 1 开始）返回 {data: [], maxPage: number?}，data 是由 Comic[] 或下列对象组成的数组：{title: string, comics: Comic[], viewMore: PageJumpTarget?}
              */
             load: async (page) => {
 
@@ -236,6 +243,10 @@ Headless 登录支持密码和 Cookie 两种方式。登录失败时必须抛出
 - multiPageComicList：页面包含多本漫画，逐页加载。
 - mixed：页面包含多个部分，每个部分可以是漫画列表，也可以是带标题和“查看更多”按钮的漫画块。
 
+`viewMore` 的写法见[跳转目标](#跳转目标)，不提供时不显示“查看更多”按钮。
+
+旧脚本使用的 `singlePageWithMultiPart` 类型仍可加载，它的 `load` 返回 `{标题: Comic[]}`。新脚本请使用 `multiPartPage`。
+
 #### 分类页
 
 ```javascript
@@ -248,18 +259,20 @@ Headless 登录支持密码和 Cookie 两种方式。登录失败时必须抛出
                 // 该部分的标题
                 name: "Theme",
 
-                // fixed 或 random
+                // fixed、random 或 dynamic
                 // 为 random 时需要提供 `randomNumber` 字段，表示同时显示的数量
+                // 为 dynamic 时用 `loader` 代替 `categories`，见下文
                 type: "fixed",
 
-                // 同时显示的数量
+                // 同时显示的分类数量
                 // randomNumber: 5,
 
                 categories: ["All", "Adventure", "School"],
 
-                // category 或 search
+                // category、search 或 search_with_namespace
                 // 为 `category` 时用 categoryComics.load 加载漫画
                 // 为 `search` 时用 search.load 加载漫画
+                // 为 `search_with_namespace` 时搜索“name:分类”，例如 `Theme:School`
                 itemType: "category",
 
                 // [可选] {string[]?} 长度必须与 categories 相同，为每个分类提供加载参数
@@ -274,9 +287,57 @@ Headless 登录支持密码和 Cookie 两种方式。登录失败时必须抛出
     }
 ```
 
-分类页是静态页面，包含多个部分，每个部分包含多个分类。
+分类页包含多个部分，每个部分包含多个分类。
 
 一个漫画源只能有一个分类页。
+
+`categories` 也可以是对象数组，为每个分类单独指定显示文字和[跳转目标](#跳转目标)。此时不需要 `itemType`、`categoryParams` 和 `groupParam`：
+
+```javascript
+{
+    name: "Theme",
+    type: "fixed",
+    categories: [
+        {
+            label: "School",
+            target: {
+                page: "category",
+                attributes: {category: "School", param: "school"},
+            },
+        },
+    ],
+}
+```
+
+分类需要在运行时生成时，使用 `dynamic` 类型。`loader` 必须同步返回同样格式的数组，不能返回 Promise；数据需要联网获取时，可以在 `init` 中获取并保存：
+
+```javascript
+{
+    name: "Tags",
+    type: "dynamic",
+    loader: () => {
+        let tags = this.loadData("tags") ?? []
+        return tags.map(tag => ({
+            label: tag,
+            target: {page: "search", attributes: {text: tag}},
+        }))
+    },
+}
+```
+
+#### 跳转目标
+
+`viewMore`、分类的 `target` 和 `onClickTag` 的返回值都使用同一种格式（PageJumpTarget）：
+
+```javascript
+// 打开搜索结果。options 可选，按 search.optionList 的顺序提供
+{page: "search", attributes: {text: "关键词", options: ["0"]}}
+
+// 打开分类漫画页。param 和 options 可选
+{page: "category", attributes: {category: "School", param: "school", options: ["newToOld"]}}
+```
+
+旧写法仍可使用：对象 `{action: "search", keyword: "关键词"}`、`{action: "category", keyword: "School", param: "school"}`，以及字符串 `search:关键词`、`category:School`、`category:School@school`。字符串写法的关键词中不能包含冒号。
 
 #### 分类漫画页
 
@@ -297,17 +358,29 @@ Headless 登录支持密码和 Cookie 两种方式。登录失败时必须抛出
         // 提供分类漫画加载的选项
         optionList: [
             {
+                // [可选] 选项标签
+                label: "sort",
                 // 单个选项用 `-` 分隔值和文字，左边是值，右边是文字
                 options: [
                     "newToOld-New to Old",
                     "oldToNew-Old to New"
                 ],
-                // [可选] {string[]} - 仅当值不在列表中时显示此选项
+                // [可选] {string[]} - 分类名称在列表中时不显示此选项
                 notShowWhen: null,
-                // [可选] {string[]} - 仅当值在列表中时显示此选项
+                // [可选] {string[]} - 仅当分类名称在列表中时显示此选项
                 showWhen: null
             }
         ],
+        /**
+         * [可选] 按分类动态提供选项，返回值与 optionList 格式相同。
+         * @param category {string}
+         * @param param {string?}
+         * @returns {Object[] | Promise<Object[]>}
+         */
+        optionLoader: async (category, param) => {
+
+        },
+        // [可选] 排行页，需要同时把 category.enableRankingPage 设为 true
         ranking: {
             // 单个选项用 `-` 分隔值和文字，左边是值，右边是文字
             options: [
@@ -316,11 +389,21 @@ Headless 登录支持密码和 Cookie 两种方式。登录失败时必须抛出
             ],
             /**
              * 加载排行漫画
-             * @param option {string} - 来自 optionList 的选项
+             * @param option {string} - 来自上面 options 的选项
              * @param page {number} - 页码
              * @returns {Promise<{comics: Comic[], maxPage: number}>}
              */
             load: async (option, page) => {
+
+            },
+            /**
+             * 用下一页标记加载排行漫画。
+             * 实现了 `load` 函数时，此字段会被忽略。
+             * @param option {string}
+             * @param next {string | null} - 下一页标记，第一页为 null
+             * @returns {Promise<{comics: Comic[], next: string?}>}
+             */
+            loadWithNext: async (option, next) => {
 
             }
         }
@@ -352,8 +435,8 @@ Headless 登录支持密码和 Cookie 两种方式。登录失败时必须抛出
          * 实现了 `load` 函数时，此字段会被忽略。
          * @param keyword {string}
          * @param options {(string)[]} - 来自 optionList 的选项
-         * @param next {string | null}
-         * @returns {Promise<{comics: Comic[], maxPage: number}>}
+         * @param next {string | null} - 下一页标记，第一页为 null
+         * @returns {Promise<{comics: Comic[], next: string?}>} - 没有下一页时 next 为 null
          */
         loadNext: async (keyword, options, next) => {
 
@@ -402,14 +485,19 @@ Headless 登录支持密码和 Cookie 两种方式。登录失败时必须抛出
     // 收藏相关
     favorites = {
         // 是否支持多个收藏夹
+        // 为 false 时不需要 loadFolders、addFolder 和 deleteFolder
         multiFolder: false,
+        // [可选] 网站按从旧到新排列收藏时设为 true，影响拉取网络收藏到本地时的顺序
+        isOldToNewSort: false,
+        // [可选] 一本漫画只能放在一个收藏夹时设为 true
+        singleFolderForSingleComic: false,
         /**
          * 添加或删除收藏。
          * 抛出 `Login expired` 表示登录过期，应用会自动重新登录并重新添加/删除收藏
          * @param comicId {string}
          * @param folderId {string}
          * @param isAdding {boolean} - true 为添加，false 为删除
-         * @param favoriteId {string?} - [Comic.favoriteId]
+         * @param favoriteId {string?} - [Comic.favoriteId]，仅从网络收藏页操作时提供，App 2.8.6 及更早版本不会传入
          * @returns {Promise<any>} - 返回任意值表示成功
          */
         addOrDelFavorite: async (comicId, folderId, isAdding, favoriteId) => {
@@ -622,7 +710,7 @@ Headless 登录支持密码和 Cookie 两种方式。登录失败时必须抛出
          * @param subId {string?} - ComicDetails.subId
          * @param commentId {string}
          * @param isLike {boolean} - true 为点赞，false 为取消
-         * @returns {Promise<void>}
+         * @returns {Promise<number | void>} - 新的点赞数，可以不返回
          */
         likeComment: async (comicId, subId, commentId, isLike) => {
 
@@ -645,7 +733,7 @@ Headless 登录支持密码和 Cookie 两种方式。登录失败时必须抛出
          * [可选] 处理标签点击事件
          * @param namespace {string}
          * @param tag {string}
-         * @returns {{action: string, keyword: string, param: string?}}
+         * @returns {PageJumpTarget} - 见“跳转目标”
          */
         onClickTag: (namespace, tag) => {
 
@@ -671,6 +759,28 @@ Headless 登录支持密码和 Cookie 两种方式。登录失败时必须抛出
         },
         // 启用标签翻译
         enableTagsTranslate: false,
+        /**
+         * [可选] 从网站下载压缩包，提供后详情页的下载选项会显示压缩包列表
+         */
+        archive: {
+            /**
+             * 获取可下载的压缩包
+             * @param comicId {string}
+             * @returns {Promise<{title: string, description: string, id: string}[]>}
+             */
+            getArchives: async (comicId) => {
+
+            },
+            /**
+             * 获取压缩包的下载地址
+             * @param comicId {string}
+             * @param archiveId {string} - getArchives 返回的 id
+             * @returns {Promise<string>}
+             */
+            getDownloadUrl: async (comicId, archiveId) => {
+
+            }
+        },
     }
 
 ```
@@ -692,7 +802,7 @@ Headless 登录支持密码和 Cookie 两种方式。登录失败时必须抛出
         setting1: {
             // 标题
             title: "Setting1",
-            // 类型：input、select、switch
+            // 类型：input、select、switch、callback
             type: "select",
             // 选项
             options: [
@@ -733,7 +843,7 @@ Headless 登录支持密码和 Cookie 两种方式。登录失败时必须抛出
     }
 ```
 
-这一部分用于提供漫画源的设置项。
+这一部分用于提供漫画源的设置项。选项需要随运行状态变化时，可以把 `settings` 写成 getter：`get settings() { return {...} }`。
 
 #### 翻译
 
@@ -752,4 +862,4 @@ Headless 登录支持密码和 Cookie 两种方式。登录失败时必须抛出
 
 这一部分用于提供漫画源的翻译。
 
-> 说明：UI API 中的字符串不会自动翻译，需要自行翻译。
+> 说明：UI API 中的字符串不会自动翻译，需要用 `this.translate(key)` 翻译。它只查找与当前语言完全一致的键，例如 `en_US`。

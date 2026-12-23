@@ -7,6 +7,23 @@
 Venera supports importing comics from local files.
 However, the comic files must be in a specific format.
 
+## Import methods
+
+Tap "Import" on the "Local" card of the home page, then choose a method:
+
+| Method | What to select |
+| --- | --- |
+| Single Comic | The folder of one comic, see [Comic Directory](#comic-directory) |
+| Multiple Comics | A directory that contains several comic folders |
+| An archive file | One `cbz`, `zip`, `7z` or `cb7` file |
+| Multiple archive files | A folder of archive files. Subfolders are not searched |
+| EhViewer downloads | The `.db` database exported by EhViewer, then its download folder |
+| Restore local downloads | Nothing. The current local storage path is scanned, see [Restore Local Downloads](#restore-local-downloads) |
+
+- **Add to favorites**: also add the imported comics to the selected local favorite folder. "EhViewer downloads" and "Restore local downloads" do not have this option. An EhViewer import creates favorite folders whose names start with `(EhViewer)`, one per label.
+- **Copy to app local path**: on by default. If you turn it off, the app reads the original folder, and moving or deleting that folder makes the comic unreadable. iOS and macOS do not have this option and always copy.
+- **Comics with the same name**: folder imports skip a comic whose name already exists. Archive imports report that it already exists.
+
 ## Restore Local Downloads
 
 If you migrated the app and kept the local download folder but lost `local.db`,
@@ -18,8 +35,8 @@ you can restore the local database by scanning the current local path.
 - Duplicates (same title or directory) are skipped. Since 2.8.4 the scan
   skips the entire folder of a registered comic, even when the cover is
   inside its first chapter. The scan does not follow directory symlinks.
-- Comics nested one level deeper (for example `local/<source>/<comic>`) are
-  found as well.
+- Comics nested in subfolders are found as well, up to two levels deeper, for
+  example `local/<source>/<comic>` and `local/<source>/<author>/<comic>`.
 - Entries are stored relative to the local storage path, so they keep working
   after the storage path is changed in Settings.
 
@@ -79,12 +96,14 @@ The page order is determined by the file name. App will sort the files by name a
 
 Cover image is optional.
 
-If there is a file named `cover.[ext]` in the directory, it will be considered as the cover image.
+If there is an image in the root directory whose name starts with `cover`, it will be considered as the cover image.
 Otherwise, the first image will be considered as the cover image.
 A comic with chapters but no image in its root directory uses the first image
 of the first chapter as the cover.
 
 The name of directory will be used as comic title. And the name of chapter directory will be used as chapter title.
+
+A chapter directory must not contain subfolders, otherwise the comic is not imported. Pack deeper structures into an archive and import that instead.
 
 ## Archive
 
@@ -92,8 +111,8 @@ Venera supports importing comics from archive files.
 
 The archive file must follow [Comic Book Archive](https://en.wikipedia.org/wiki/Comic_book_archive_file) format.
 
-Before a `.7z`/`.cb7` archive is extracted, its entry names are checked; an
-archive containing absolute paths or `..` is rejected. Chapters with the same
+Before an archive is extracted, its entry names are checked; an archive
+containing absolute paths or `..` is rejected. Chapters with the same
 title are kept as separate chapters.
 
 Currently, Venera supports the following archive formats:
@@ -131,6 +150,26 @@ book.cbz
 
 Chapter names come from the folder names. The archive is split into chapters by folder only when there are no page images at its top level.
 Extra single folders wrapped around the content are removed automatically.
+
+### `metadata.json`
+
+An archive can have a `metadata.json` at its top level that sets the title, author, tags and chapters:
+
+```json
+{
+  "title": "Comic title",
+  "author": "Author",
+  "tags": ["tag1", "tag2"],
+  "chapters": [
+    {"title": "Chapter 1", "start": 1, "end": 20},
+    {"title": "Chapter 2", "start": 21, "end": 45}
+  ]
+}
+```
+
+`start` and `end` are positions of the images sorted by file name, starting at 1 and including both ends. The cover is not counted. Leave out `chapters` if there are none. If the file is missing or cannot be parsed, the file name is used as the title.
+
+A CBZ export writes both `metadata.json` and a `ComicInfo.xml` for other readers. `ComicInfo.xml` is not read on import.
 
 ### Chapter order on export
 
