@@ -1,6 +1,8 @@
 # 下载队列
 
-适用于 Android、iOS、macOS、Windows、Linux 的图形界面；Headless CLI、HTTP API 与 Docker 的队列行为见[末尾一节](#headless-cli、http-api-与-docker)。
+**简体中文** | [English](downloads.en.md)
+
+适用于 Android、iOS、macOS、Windows、Linux 的图形界面；Headless CLI、HTTP API 与 Docker 的队列行为见[末尾一节](#headless-clihttp-api-与-docker)。
 
 下载任务在首页点“N 个任务”打开。队列一次只下载一本，排在最前面的是当前任务。
 
@@ -16,7 +18,7 @@
 | 上传到 NAS 失败 | 出错的任务移到队尾，开始下一本。已下载的内容保留，再次开始时只补上传；也可以选“仅保留在本机”，见[NAS 连不上时](library_ui.md#nas-连不上时) |
 | 磁盘已满或下载目录不可写 | 队列停住，处理后点“开始” |
 
-要单独重试某个出错的任务，打开它的菜单选“移到最前”，再点“开始”。
+要单独重试某个出错的任务，打开它的菜单选“移动到最前”，再点“开始”。
 
 ## 漫画源被删除的任务
 

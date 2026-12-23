@@ -13,6 +13,7 @@ import 'package:venera_netmatic/network/cache.dart';
 import 'package:venera_netmatic/network/cookie_jar.dart';
 import 'package:venera_netmatic/pages/settings/settings_page.dart';
 import 'package:venera_netmatic/pages/webview.dart';
+import 'package:venera_netmatic/utils/doc_link.dart';
 import 'package:venera_netmatic/utils/ext.dart';
 import 'package:venera_netmatic/utils/io.dart';
 import 'package:venera_netmatic/utils/translations.dart';
@@ -448,9 +449,7 @@ class _BodyState extends State<_Body> {
   }
 
   void help() {
-    launchUrlString(
-      "https://github.com/Piaomobai/venera-netmatic/blob/main/doc/comic_source.md",
-    );
+    launchUrlString(docUrl('comic_source'));
   }
 
   Future<void> handleAddSource(String url) async {
@@ -616,9 +615,7 @@ class _ComicSourceListState extends State<_ComicSourceList> {
                   children: [
                     TextButton(
                       onPressed: () {
-                        launchUrlString(
-                          "https://github.com/Piaomobai/venera-netmatic/blob/main/doc/comic_source.md",
-                        );
+                        launchUrlString(docUrl('comic_source'));
                       },
                       child: Text("Help".tl),
                     ),

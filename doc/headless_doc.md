@@ -1,5 +1,7 @@
 # Venera Headless CLI
 
+**简体中文** | [English](headless_doc.en.md)
+
 Headless 在桌面应用内运行，用于脚本、定时任务和 AI 工具适配。漫画源支持密码/Cookie 登录、验证、退出和换号重试，见 [Headless 登录流程](headless_auth.md)。已有 GUI 账号和 NAS 连接也可以复用。
 
 Linux 示例从发布包的 `bundle/` 目录运行，程序文件名为 `venera_netmatic`。也可以在任意目录用该文件的绝对路径运行。
@@ -304,7 +306,7 @@ python3 ./headless_client.py --token-file /private/api-token downloads resume
 
 这些命令会等待操作结束，返回持久化 jobId。协议类型取决于已配置 NAS 连接。
 
-当前未实现自动双向冲突合并或远端删除传播；多个设备并发更新同一 NAS 索引也尚未实现并发协调。
+当前未实现自动双向冲突合并或远端删除传播。多个设备同时写入同一个 NAS 时由写锁协调：后写入的一方返回 `nas_locked`，稍后重试即可，见[写入冲突或断线](webdav_sync.md#写入冲突或断线)。
 
 ## 远程书库与 OPDS 服务
 
@@ -393,7 +395,7 @@ python3 tool/headless_smoke_test.py \
   --profile-root '/directory/the/application/can/write'
 ```
 
-该测试在指定根目录下创建并清理独立配置，启动本机 HTTP/WebDAV 测试服务，不使用真实漫画源账号或 NAS。macOS 沙盒应用请将 profile-root 放在应用容器中。Linux ARM64 容器已执行验证；Windows、其他 Linux 架构及桌面环境需分别执行。
+该测试在指定根目录下创建并清理独立配置，启动本机 HTTP/WebDAV 测试服务，不使用真实漫画源账号或 NAS。macOS 沙盒应用请将 profile-root 放在应用容器中。每个平台和架构需分别执行。
 
 macOS 另提供窗口和焦点回归检查，覆盖快速重复命令、查询错误及常驻任务超时。它会检查 WindowServer 窗口、前台激活事件和应用激活策略：
 
@@ -401,5 +403,3 @@ macOS 另提供窗口和焦点回归检查，覆盖快速重复命令、查询�
 swiftc -o /tmp/headless-window-probe tool/headless_window_probe.swift
 /tmp/headless-window-probe '/absolute/path/to/Venera Netmatic' '/writable/profile/root'
 ```
-
-2026-11-03 验证：328 项 Flutter 测试通过；13 条命令（含账号交互和常驻统一服务）均以禁止激活的策略运行，窗口及焦点异常为 0。macOS 使用真实 picacg 账号完成 32 项 CLI 和 13 项 API 检查，覆盖登录、搜索、排行、分类、tag、token 续期和退出。Linux ARM64 Docker 通过 14 组账号/查询、9 组 CLI、15 组服务和 8 组跨容器检查，包括查询优先、排队期限、执行超时和排行榜等待页面时的取消。真实账号测试配置已清理；Linux 的账号测试使用回环模拟 API。

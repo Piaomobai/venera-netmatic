@@ -1,5 +1,7 @@
 # 使用云端 Mac 构建 iOS 和 macOS 版
 
+**简体中文** | [English](cloud_mac_build.en.md)
+
 本机磁盘不足、不想安装 Xcode 时，可以在 Grok Build 的云端 Mac 上构建。构建产物是未签名的 iOS IPA 和 macOS ZIP，文件名与内容同 [发布工作流](../.github/workflows/test-release.yml) 一致。
 
 > 2026-12-23 已用 Grok Build 的云端 Mac 构建出 2.8.6 的 IPA 和 macOS ZIP。Grok Build 的云端 Mac 仍是测试版，界面可能变化，以[官方说明](https://docs.grok.com/build/agents-window/cloud-agent/macos)为准。
@@ -68,6 +70,7 @@ curl -u "$GROK_KEY:" "https://api.cursor.com/v1/agents/<agent-id>/artifacts/down
 - **没有 macOS 选项**：检查方案是否包含 Cloud Agents，以及是否开启了 Privacy Mode。
 - **提示没有可用的机器**：测试期间云端 Mac 数量有限，稍后再试。
 - **提示 iOS 平台未安装**：把 `.cursor/environment.json` 中的 Xcode 改为 `26.6` 再试。
+- **iOS 版一打开就闪退**：2.8.6 及更早版本用 Xcode 27（iOS 27 SDK）构建时会这样，请改用 2.8.7 或更新的代码。
 - **安装脚本超时**：默认上限 90 分钟，可在环境设置的 **Install timeout** 中调整。
 
 ## 用完之后

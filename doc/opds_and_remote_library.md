@@ -1,5 +1,7 @@
 # OPDS 服务与远程书库（Komga / Kavita / OPDS）
 
+**简体中文** | [English](opds_and_remote_library.en.md)
+
 Venera 与常见的漫画阅读器、书库服务器互通，分两个方向：
 
 | 方向 | 功能 | 适用场景 |

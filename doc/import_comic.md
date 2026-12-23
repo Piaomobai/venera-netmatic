@@ -1,48 +1,56 @@
-# Import Comic
+# 导入漫画
 
-## Introduction
+**简体中文** | [English](import_comic.en.md)
 
-Venera supports importing comics from local files.
-However, the comic files must be in a specific format.
+## 简介
 
-## Restore Local Downloads
+Venera 支持从本地文件导入漫画，但漫画文件必须符合特定格式。
 
-If you migrated the app and kept the local download folder but lost `local.db`,
-you can restore the local database by scanning the current local path.
+## 导入方式
 
-- Open `Local` -> `Import` -> `Restore local downloads`.
-- The app scans the current local storage path and rebuilds entries.
-- It does not copy files or add favorites.
-- Duplicates (same title or directory) are skipped. Since 2.8.4 the scan
-  skips the entire folder of a registered comic, even when the cover is
-  inside its first chapter. The scan does not follow directory symlinks.
-- Comics nested one level deeper (for example `local/<source>/<comic>`) are
-  found as well.
-- Entries are stored relative to the local storage path, so they keep working
-  after the storage path is changed in Settings.
+在首页点“本地”卡片中的“导入”，然后选择一种方式：
 
-Make sure the local storage path in Settings points to the folder that contains
-the downloaded comics before running this.
+| 方式 | 需要选择的内容 |
+| --- | --- |
+| 单个漫画 | 一本漫画的文件夹，结构见[漫画目录](#漫画目录) |
+| 多个漫画 | 包含多本漫画文件夹的目录 |
+| 一个归档文件 | 一个 `cbz`、`zip`、`7z` 或 `cb7` 文件 |
+| 多个归档文件 | 存放多个归档文件的文件夹，不搜索子文件夹 |
+| EhViewer下载 | 先选 EhViewer 导出的 `.db` 数据库，再选它的下载文件夹 |
+| 恢复本地下载 | 无需选择，扫描当前本地存储路径，见[恢复本地下载](#restore-local-downloads) |
 
-### Cleaning up chapter duplicates from older scans
+- **添加到收藏**：把导入的漫画同时加入所选的本地收藏夹。“EhViewer下载”和“恢复本地下载”没有此选项；从 EhViewer 导入时，会按其中的标签自动建立以 `(EhViewer)` 开头的收藏夹。
+- **将漫画复制到本地存储目录中**：默认勾选。取消勾选后应用直接读取原文件夹，移动或删除原文件夹会使漫画无法打开。iOS 和 macOS 没有此选项，总是复制。
+- **同名漫画**：文件夹导入会跳过已存在的同名漫画，归档文件导入会提示该漫画已存在。
 
-If an existing book and its chapters appear as separate books, open the main
-book to verify that it still contains those chapters. Select only the duplicate
-entries and clear **Also remove files on disk** before confirming. Clear
-**Remove local favorite and history** as well if you wish to keep those records.
-Version 2.8.4 also protects directories shared with a book remaining in the
-library. It does not remove existing duplicates automatically or restore files
-already deleted.
+<a id="restore-local-downloads"></a>
 
-If the database is missing and the book has no image at the root, import the
-book folder directly using single-directory import. Recovery scanning cannot
-reliably distinguish unregistered chapter folders from individual books.
+## 恢复本地下载
 
-## Comic Directory
+如果迁移应用后保留了本地下载文件夹，但丢失了 `local.db`，可以扫描当前本地路径来恢复本地数据库。
 
-A directory considered as a comic directory only if it follows one of the following two types of structure:
+- 打开“本地 → 导入 → 恢复本地下载”。
+- 应用扫描当前的本地存储路径并重建条目。
+- 不会复制文件，也不会添加收藏。
+- 重复项（标题或目录相同）会跳过。2.8.4 起，扫描会跳过已登记漫画的整个文件夹，即使封面在它的第一章里。扫描不跟随目录符号链接。
+- 也能找到嵌套在子文件夹中的漫画，最多多两层，例如 `local/<source>/<comic>` 和 `local/<source>/<author>/<comic>`。
+- 条目按相对于本地存储路径的路径保存，因此在设置中更换存储路径后仍可使用。
 
-**Without Chapter**
+执行前，请确认设置中的本地存储路径指向存放已下载漫画的文件夹。
+
+<a id="cleaning-up-chapter-duplicates-from-older-scans"></a>
+
+### 清理旧版扫描产生的重复章节
+
+如果已有的书和它的章节分别显示成了单独的书，先打开主书，确认它仍包含这些章节。然后只选中重复的条目，确认前取消勾选**同时删除磁盘上的文件**。如需保留这些记录，也取消勾选**删除本地收藏和历史记录**。2.8.4 还会保护书库中其他书仍在共用的目录。它不会自动移除已有的重复条目，也不会恢复已经删除的文件。
+
+如果数据库已丢失，而书的根目录没有图片，请用单个目录导入的方式直接导入该书的文件夹。恢复扫描无法可靠地区分未登记的章节文件夹和单独的书。
+
+## 漫画目录
+
+只有符合以下两种结构之一的目录才会被视为漫画目录：
+
+**无章节**
 
 ```text
 comic_directory
@@ -53,7 +61,7 @@ comic_directory
 ├── ...
 ```
 
-**With Chapter**
+**有章节**
 
 ```text
 comic_directory
@@ -71,30 +79,28 @@ comic_directory
 ├── ...
 ```
 
-The file name can be anything, but the extension must be a valid image extension.
+文件名可以任意，但扩展名必须是有效的图片扩展名。
 
-The page order is determined by the file name. App will sort the files by name and display them in that order.
+页面顺序由文件名决定，应用按名称排序后显示。
 
-Cover image is optional.
+封面图片可选。
 
-If there is a file named `cover.[ext]` in the directory, it will be considered as the cover image.
-Otherwise, the first image will be considered as the cover image.
-A comic with chapters but no image in its root directory uses the first image
-of the first chapter as the cover.
+根目录中名称以 `cover` 开头的图片会作为封面；否则使用第一张图片。有章节但根目录没有图片的漫画，使用第一章的第一张图片作封面。
 
-The name of directory will be used as comic title. And the name of chapter directory will be used as chapter title.
+目录名作为漫画标题，章节目录名作为章节标题。
 
-## Archive
+章节目录中不能再有子文件夹，否则整本漫画不会被导入。多层结构请先打包成归档文件再导入。
 
-Venera supports importing comics from archive files.
+## 压缩包
 
-The archive file must follow [Comic Book Archive](https://en.wikipedia.org/wiki/Comic_book_archive_file) format.
+Venera 支持从压缩包导入漫画。
 
-Before a `.7z`/`.cb7` archive is extracted, its entry names are checked; an
-archive containing absolute paths or `..` is rejected. Chapters with the same
-title are kept as separate chapters.
+压缩包必须符合 [Comic Book Archive](https://en.wikipedia.org/wiki/Comic_book_archive_file) 格式。
 
-Currently, Venera supports the following archive formats:
+解压前会检查条目名称，含绝对路径或 `..` 的压缩包会被拒绝。标题相同的章节会保留为各自独立的章节。
+
+目前支持以下压缩包格式：
+
 - `.cbz`
 - `.cb7`
 - `.zip`
@@ -129,6 +135,26 @@ book.cbz
 
 章节名取自文件夹名。只有在压缩包顶层没有页面图片时才按文件夹分章；外面多套的
 几层单一文件夹会自动去掉。
+
+### `metadata.json`
+
+压缩包顶层可以放一个 `metadata.json`，用来指定标题、作者、标签和章节：
+
+```json
+{
+  "title": "漫画标题",
+  "author": "作者",
+  "tags": ["标签1", "标签2"],
+  "chapters": [
+    {"title": "第1话", "start": 1, "end": 20},
+    {"title": "第2话", "start": 21, "end": 45}
+  ]
+}
+```
+
+`start` 和 `end` 是图片按文件名排序后的序号，从 1 开始，包含首尾，封面不计入。没有章节时省略 `chapters`。文件缺失或无法解析时，用文件名作标题。
+
+导出 CBZ 时会同时写入 `metadata.json` 和供其他阅读器使用的 `ComicInfo.xml`。导入时不读取 `ComicInfo.xml`。
 
 ### 导出时的章节顺序
 

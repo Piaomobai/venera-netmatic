@@ -52,6 +52,7 @@ if [ "$target" != ios ]; then
     docker/mcp_tools.py docker/mcp_server.py docker/ai-tags.env.example docker/ai-profiles.example.json \
     "$staging/macos/headless/"
   cp doc/headless_doc.md doc/docker_headless.md doc/headless_auth.md doc/headless_ai.md \
+    doc/headless_doc.en.md doc/docker_headless.en.md doc/headless_auth.en.md doc/headless_ai.en.md \
     "$staging/macos/headless/"
   (cd "$staging/macos" && ditto -c -k --sequesterRsrc . "$out/$base-macos-arm64-unsigned.zip")
 fi
