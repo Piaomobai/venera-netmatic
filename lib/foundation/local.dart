@@ -725,6 +725,31 @@ class LocalManager with ChangeNotifier {
 
   void releaseDirectory(String path) => _removingDirectories.remove(path);
 
+  /// Removes [directory] and the source and author folders above it when they
+  /// are empty. The library folder itself always stays.
+  void removeEmptyDirectories(String directory) {
+    final root = p.normalize(path);
+    var current = p.normalize(directory);
+    while (p.isWithin(root, current)) {
+      final inUse = downloadingTasks.any((task) {
+        final other = task.path;
+        return other != null &&
+            (p.equals(current, other) || p.isWithin(current, other));
+      });
+      if (inUse) return;
+      try {
+        final dir = Directory(current);
+        if (dir.existsSync()) {
+          if (dir.listSync().isNotEmpty) return;
+          dir.deleteSync();
+        }
+      } on FileSystemException {
+        return;
+      }
+      current = p.dirname(current);
+    }
+  }
+
   bool isDownloading(String id, ComicType type) {
     return downloadingTasks.any(
       (element) => element.id == id && element.comicType == type,
@@ -767,7 +792,10 @@ class LocalManager with ChangeNotifier {
           downloadingTasks.any((task) => same(task.path, candidate)) ||
           _removingDirectories.any((path) => same(path, candidate)),
     );
-    return Directory(FilePath.join(parent.path, dir)).create();
+    // Recursive: a cancelled download may just have removed the empty parent.
+    return Directory(
+      FilePath.join(parent.path, dir),
+    ).create(recursive: true);
   }
 
   /// Top-level folder for a comic source, e.g. `picacg`.
@@ -1085,7 +1113,9 @@ class LocalManager with ChangeNotifier {
       // absolute must not be re-joined to the library root.
       final dir = Directory(c.baseDir);
       if (_unsharedDirectories([dir], excluding: c).isNotEmpty) {
-        dir.deleteIgnoreError(recursive: true);
+        dir
+            .deleteIgnoreError(recursive: true)
+            .then((_) => removeEmptyDirectories(dir.path));
       }
     }
     // Deleting a local comic means that it's no longer available, thus both favorite and history should be deleted.
@@ -1177,9 +1207,17 @@ class LocalManager with ChangeNotifier {
   }
 
   /// Deletes the directories in a separate isolate to avoid blocking the UI thread.
-  static void _deleteDirectories(List<Directory> directories) {
+  Future<void> _deleteDirectories(List<Directory> directories) async {
     if (directories.isEmpty) return;
-    Isolate.run(() async {
+    await _deleteInIsolate(directories);
+    for (final dir in directories) {
+      removeEmptyDirectories(dir.path);
+    }
+  }
+
+  // Static, so that the isolate message does not capture the manager.
+  static Future<void> _deleteInIsolate(List<Directory> directories) {
+    return Isolate.run(() async {
       await SAFTaskWorker().init();
       for (var dir in directories) {
         try {

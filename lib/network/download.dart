@@ -235,7 +235,15 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     final targetPath = path;
     final local = LocalManager().find(id, comicType);
     final chs = chapters;
-    if (targetPath != null) {
+    if (targetPath == null) {
+      // The folder may still be being created.
+      if (local == null) {
+        settled.whenComplete(() {
+          final created = path;
+          if (created != null) LocalManager().removeEmptyDirectories(created);
+        });
+      }
+    } else {
       // A new download of the same book must not be given this directory
       // while it is still being removed.
       if (local == null) LocalManager().reserveDirectory(targetPath);
@@ -250,6 +258,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
             Log.error("Download", "Failed to delete directory: $e");
           } finally {
             LocalManager().releaseDirectory(targetPath);
+            LocalManager().removeEmptyDirectories(targetPath);
           }
         } else if (chs != null) {
           final canonicalRoot = path_util.canonicalize(targetPath);
@@ -1171,6 +1180,7 @@ class ArchiveDownloadTask extends DownloadTask {
       final existing = LocalManager().find(id, comicType);
       if (existing == null || existing.baseDir != path) {
         await Directory(path!).deleteIgnoreError(recursive: true);
+        LocalManager().removeEmptyDirectories(path!);
       }
     }
     path = null;
@@ -1263,7 +1273,10 @@ class ArchiveDownloadTask extends DownloadTask {
         comic.title,
         author: comic.findAuthor() ?? comic.subTitle ?? comic.uploader,
       );
-      if (generation != _runGeneration || !_isRunning) return;
+      if (generation != _runGeneration || !_isRunning) {
+        LocalManager().removeEmptyDirectories(dir.path);
+        return;
+      }
       if (!(await dir.exists())) {
         try {
           await dir.create();

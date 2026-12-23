@@ -350,6 +350,32 @@ void main() {
       expect(local.downloadingTasks, isEmpty);
     });
 
+    test('cancelling leaves no empty source or author folders', () async {
+      final slow = ImagesDownloadTask(
+        source: source,
+        comicId: 'slow-folders',
+        comic: ComicDetails.fromJson({
+          'title': 'Book slow-folders',
+          'subtitle': 'Only here',
+          'cover': '',
+          'tags': <String, dynamic>{},
+          'comicId': 'slow-folders',
+          'sourceKey': 'reading_fixture',
+        }),
+      );
+      await local.addTask(slow);
+      await waitFor(() => source.requests['slow-folders'] != null);
+      final folder = Directory(slow.path!);
+      final author = folder.parent;
+      expect(p.basename(author.path), 'Only here');
+      final shared = File(p.join(author.parent.path, 'keep', 'note.txt'));
+      await shared.create(recursive: true);
+      slow.cancel();
+      await waitFor(() => !author.existsSync());
+      expect(shared.existsSync(), isTrue);
+      expect(Directory(local.path).existsSync(), isTrue);
+    });
+
     test('cancelling a paused task leaves the queue paused', () async {
       final slow = task('slow-paused');
       await local.addTask(slow);

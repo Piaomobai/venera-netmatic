@@ -374,6 +374,27 @@ void main() {
       jar.deleteAll();
     });
 
+    test('a script may overwrite a setting with a plain value', () async {
+      await sourceFile('a.js').writeAsString(
+        script(
+          'a',
+          body:
+              'settings = {url: {type: "input", title: "URL", default: "x"}, '
+              'on: {type: "switch", title: "On", default: true}}',
+        ),
+      );
+      await manager.reload();
+      final source = ComicSource.find('a')!;
+      JsEngine().runCode(
+        'ComicSource.sources.a.settings.url = "y";'
+        'ComicSource.sources.a.settings.on.default = false; void 0',
+      );
+      final settings = source.getSettingsDynamic()!;
+      expect(settings['url'], source.settings!['url']);
+      expect(settings['on']!['default'], isFalse);
+      expect(settings.keys, ['url', 'on']);
+    });
+
     test('a damaged data file does not take the source with it', () async {
       await sourceFile('a.js').writeAsString(script('a'));
       for (final damaged in ['', '{"account": ["u",', '[1]']) {
