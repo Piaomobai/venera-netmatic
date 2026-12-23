@@ -2,6 +2,15 @@
 
 [简体中文](CHANGELOG.md) | **English**
 
+## 2.8.8+35 — 2026-12-23
+
+This version fixes two small problems in the interface on all platforms. Headless is unchanged: removing a download task there still keeps the downloaded files.
+
+### Fixes
+
+- **Downloads and local library**: canceling a download or deleting a comic now also removes the empty author and comic source folders it leaves behind.
+- **Comic source settings**: when a source script replaces a setting with plain text (CopyManga does this), opening the comic source page no longer logs the same error over and over.
+
 ## 2.8.7+34 — 2026-12-23
 
 This version fixes importing on macOS, the crash at launch on iOS 27, and other problems, and provides every document in both Chinese and English.
