@@ -2,7 +2,7 @@
 
 本机磁盘不足、不想安装 Xcode 时，可以在 Grok Build 的云端 Mac 上构建。构建产物是未签名的 iOS IPA 和 macOS ZIP，文件名与内容同 [发布工作流](../.github/workflows/test-release.yml) 一致。
 
-> 目前脚本只在模拟环境中检查过流程，尚未在真实的云端 Mac 上完成构建。Grok Build 的云端 Mac 仍是测试版，界面可能变化，以[官方说明](https://docs.grok.com/build/agents-window/cloud-agent/macos)为准。
+> 2026-12-23 已用 Grok Build 的云端 Mac 构建出 2.8.6 的 IPA 和 macOS ZIP。Grok Build 的云端 Mac 仍是测试版，界面可能变化，以[官方说明](https://docs.grok.com/build/agents-window/cloud-agent/macos)为准。
 
 ## 适用平台
 
