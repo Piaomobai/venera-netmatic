@@ -4,26 +4,24 @@ import UniformTypeIdentifiers
 import Foundation // 添加此行
 
 @main
-@objc class AppDelegate: FlutterAppDelegate, UIDocumentPickerDelegate {
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, UIDocumentPickerDelegate {
   var flutterResult: FlutterResult?
   var directoryPath: URL!
 
   // 定义插件通道名称
   private var directoryPicker: DirectoryPicker?
 
-  override func application(
-    _ application: UIApplication,
-    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
-  ) -> Bool {
-    GeneratedPluginRegistrant.register(with: self)
+  // With the UIScene life cycle (required by the iOS 27 SDK) the window does
+  // not exist yet in didFinishLaunchingWithOptions, so plugins and channels
+  // are registered once the storyboard has created the Flutter engine.
+  func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
+    GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
 
-    guard let controller = window?.rootViewController as? FlutterViewController else {
-          fatalError("rootViewController is not of type FlutterViewController")
-    }
+    let messenger = engineBridge.applicationRegistrar.messenger()
 
-    StorageBookmark.register(with: controller.binaryMessenger)
+    StorageBookmark.register(with: messenger)
 
-    let methodChannel = FlutterMethodChannel(name: "venera/method_channel", binaryMessenger: controller.binaryMessenger)
+    let methodChannel = FlutterMethodChannel(name: "venera/method_channel", binaryMessenger: messenger)
     methodChannel.setMethodCallHandler { (call, result) in
       if call.method == "getProxy" {
         if let proxySettings = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as NSDictionary?,
@@ -55,8 +53,6 @@ import Foundation // 添加此行
         result(FlutterMethodNotImplemented)
       }
     }
-
-    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
   func getDirectoryPath() {
@@ -66,7 +62,8 @@ import Foundation // 添加此行
     documentPicker.directoryURL = nil
     documentPicker.modalPresentationStyle = .formSheet
 
-    if let rootViewController = window?.rootViewController {
+    // The app delegate's window is nil under the UIScene life cycle.
+    if let rootViewController = DirectoryPicker.presentingController() {
       rootViewController.present(documentPicker, animated: true, completion: nil)
     } else {
       flutterResult?(nil)
