@@ -27,7 +27,8 @@ class AppDelegate: FlutterAppDelegate {
   var directoryPath: URL!
 
   override func applicationDidFinishLaunching(_ notification: Notification) {
-      super.applicationDidFinishLaunching(notification)
+      // Do not call super: FlutterAppDelegate has no such method on macOS, and
+      // the exception would skip every channel registered below.
       let controller: FlutterViewController = mainFlutterWindow?.contentViewController as! FlutterViewController
       let methodChannel = FlutterMethodChannel(name: "venera/method_channel", binaryMessenger: controller.engine.binaryMessenger)
 

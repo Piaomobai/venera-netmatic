@@ -634,15 +634,22 @@ class _ImportComicsWidgetState extends State<_ImportComicsWidget> {
       selectedFolder: selectedFolder,
       copyToLocal: copyToLocalFolder,
     );
-    var result = switch (type) {
-      0 => await importer.directory(true),
-      1 => await importer.directory(false),
-      2 => await importer.cbz(),
-      3 => await importer.multipleCbz(),
-      4 => await importer.ehViewer(),
-      5 => await importer.localDownloads(),
-      int() => true,
-    };
+    var result = false;
+    try {
+      result = switch (type) {
+        0 => await importer.directory(true),
+        1 => await importer.directory(false),
+        2 => await importer.cbz(),
+        3 => await importer.multipleCbz(),
+        4 => await importer.ehViewer(),
+        5 => await importer.localDownloads(),
+        int() => true,
+      };
+    } catch (e, s) {
+      Log.error("Import Comic", e.toString(), s);
+      App.rootContext.showMessage(message: e.toString());
+    }
+    if (!mounted) return;
     if (result) {
       context.pop();
     } else {
