@@ -104,6 +104,9 @@ class _NasLibraryPageState extends State<NasLibraryPage> {
         for (final comic in comics) _NasEntry(comic, service),
       ];
       if (mounted) setState(() => _comics = entries);
+    } on NasIndexMissingError {
+      // Nothing was synchronized to this NAS yet: an empty library.
+      if (mounted) setState(() => _comics = const []);
     } catch (error) {
       if (mounted) setState(() => _error = error);
     } finally {

@@ -64,7 +64,7 @@ class _SettingsPageState extends State<SettingsPage> {
     "Reading",
     "Appearance",
     "Local Favorites",
-    "APP",
+    "App",
     "Network",
     "About",
     "Debug",

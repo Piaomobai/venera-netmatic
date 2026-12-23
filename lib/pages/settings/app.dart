@@ -147,8 +147,8 @@ class _AppSettingsState extends State<AppSettings> {
         SelectSetting(
           title: "Language".tl,
           settingKey: "language",
-          optionTranslation: const {
-            "system": "System",
+          optionTranslation: {
+            "system": "System".tl,
             "zh-CN": "简体中文",
             "zh-TW": "繁體中文",
             "en-US": "English",

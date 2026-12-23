@@ -24,6 +24,27 @@ LocalComic book(String id, String directory, {bool chapters = false}) =>
     );
 
 void main() {
+  test('local comics sort by name in natural order', () async {
+    final tmp = await Directory.systemTemp.createTemp('local-sort');
+    App.dataPath = App.cachePath = tmp.path;
+    final local = LocalManager();
+    await local.openLibrary();
+    try {
+      for (final id in ['10', '1', '2']) {
+        await local.add(book(id, 'Book $id'));
+      }
+      expect(
+        local.getComics(LocalSortType.name).map((c) => c.title),
+        ['Title 1', 'Title 2', 'Title 10'],
+      );
+    } finally {
+      for (final id in ['10', '1', '2']) {
+        local.remove(id, ComicType.local);
+      }
+      await tmp.delete(recursive: true);
+    }
+  });
+
   testWidgets('recovery skips registered chapter trees and finds other books', (
     tester,
   ) async {

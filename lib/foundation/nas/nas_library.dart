@@ -211,6 +211,11 @@ class NasLibraryComic with HistoryMixin {
   }
 }
 
+/// Nothing has been synchronized to this NAS yet.
+class NasIndexMissingError extends StateError {
+  NasIndexMissingError() : super('The NAS has no Venera library index yet');
+}
+
 /// Reads the NAS index and individual image files for one configured NAS.
 class NasLibraryService {
   NasLibraryService(
@@ -241,7 +246,7 @@ class NasLibraryService {
       (client) => readNasMetadata(client, _indexPath),
     );
     if (bytes == null) {
-      throw StateError('The NAS has no Venera library index yet');
+      throw NasIndexMissingError();
     }
     final decoded = jsonDecode(utf8.decode(bytes));
     if (decoded is! Map || decoded['comics'] is! List) {

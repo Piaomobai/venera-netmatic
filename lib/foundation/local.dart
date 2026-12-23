@@ -508,12 +508,13 @@ class LocalManager with ChangeNotifier {
   List<LocalComic> getComics(LocalSortType sortType) {
     var res = _db.select('''
       SELECT * FROM comics
-      ORDER BY
-        ${sortType.value == 'name' ? 'title' : 'created_at'}
-        ${sortType.value == 'time_asc' ? 'ASC' : 'DESC'}
-      ;
+      ORDER BY created_at ${sortType == LocalSortType.timeAsc ? 'ASC' : 'DESC'};
     ''');
-    return res.map((row) => LocalComic.fromRow(row)).toList();
+    final comics = res.map((row) => LocalComic.fromRow(row)).toList();
+    if (sortType == LocalSortType.name) {
+      comics.sort((a, b) => compareNatural(a.title, b.title));
+    }
+    return comics;
   }
 
   LocalComic? find(String id, ComicType comicType) {

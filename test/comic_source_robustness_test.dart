@@ -212,6 +212,7 @@ void main() {
 
   group('loading scripts', () {
     late Directory dir;
+    late Directory cookies;
     final manager = ComicSourceManager();
 
     File sourceFile(String name) => File('${dir.path}/comic_source/$name');
@@ -219,7 +220,19 @@ void main() {
 
     setUpAll(() async {
       if (engineUnavailable != null) return;
+      // Gives the engine a cookie jar; the profile itself stays uninitialized.
+      cookies = await Directory.systemTemp.createTemp('source-cookies-');
+      App.dataPath = cookies.path;
+      App.isInitialized = true;
       await JsEngine().init();
+      App.isInitialized = false;
+    });
+
+    tearDownAll(() async {
+      if (engineUnavailable != null) return;
+      SingleInstanceCookieJar.instance!.dispose();
+      SingleInstanceCookieJar.instance = null;
+      await cookies.delete(recursive: true);
     });
 
     setUp(() async {
@@ -281,6 +294,43 @@ void main() {
       await source.saveData();
       await expectLater(source.ensureInitialized(), throwsA(anything));
       expect(calls(), 2);
+    });
+
+    test('logging out revokes the cookies a source used', () async {
+      // Redeclaring `fetch` must still be allowed next to the scoped one.
+      for (final (key, extra) in [('a', ''), ('b', 'var fetch = null;')]) {
+        await sourceFile('$key.js').writeAsString(
+          '$extra\n${script(key, body: """
+    signIn() {
+      Network.setCookies("https://$key.example/", [
+        new Cookie({name: "session", value: "$key", domain: "$key.example"}),
+      ]);
+    }
+    account = {logout: () => { Network.deleteCookies("bare.example"); }}
+""")}',
+        );
+      }
+      await manager.reload();
+      expect(keys(), ['a', 'b']);
+      final jar = SingleInstanceCookieJar.instance!;
+      String sent(String host) =>
+          jar.loadForRequestCookieHeader(Uri.parse('https://$host/'));
+      for (final key in ['a', 'b']) {
+        JsEngine().runCode('ComicSource.sources.$key.signIn()');
+        expect(sent('$key.example'), 'session=$key');
+      }
+
+      jar.deleteForSource('a');
+      expect(sent('a.example'), isEmpty);
+      expect(sent('b.example'), 'session=b');
+
+      // Scripts may pass a host without `https://`.
+      jar.saveFromResponse(Uri.parse('https://bare.example/'), [
+        Cookie('session', 'bare'),
+      ]);
+      ComicSource.find('a')!.account!.logout();
+      expect(sent('bare.example'), isEmpty);
+      jar.deleteAll();
     });
 
     test('a damaged data file does not take the source with it', () async {

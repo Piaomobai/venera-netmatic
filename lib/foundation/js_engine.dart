@@ -430,7 +430,9 @@ mixin class _JSEngineApi {
   void clearCookies(List<String> domains) async {
     for (var domain in domains) {
       var uri = Uri.tryParse(domain);
-      if (uri == null) continue;
+      // Sources also pass a bare host, with or without a port.
+      if (uri == null || uri.host.isEmpty) uri = Uri.tryParse('https://$domain');
+      if (uri == null || uri.host.isEmpty) continue;
       _cookieJar!.deleteUri(uri);
     }
   }

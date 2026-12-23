@@ -647,7 +647,7 @@ class _TaskEditorPageState extends State<TaskEditorPage> {
                 in source.categoryComicsData!.rankingData!.options.entries)
               OptionChip(
                 key: Key('ranking-option-${source.key}-${option.key}'),
-                text: option.value,
+                text: _optionText(source.key, option.value),
                 isSelected:
                     _selectedRankingOptions[source.key]?.contains(option.key) ??
                     false,
@@ -860,6 +860,12 @@ class _TaskEditorPageState extends State<TaskEditorPage> {
         ),
       ),
     );
+  }
+
+  /// Same wording as the source's own ranking page.
+  String _optionText(String sourceKey, String text) {
+    final translated = text.ts(sourceKey);
+    return translated == text ? text.tl : translated;
   }
 
   Widget _wrap(List<Widget> children) {

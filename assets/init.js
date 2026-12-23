@@ -471,6 +471,7 @@ let Network = {
     async fetchBytes(method, url, headers, data, extra) {
         let result = await sendMessage({
             method: 'http',
+            source_key: this?.sourceKey,
             http_method: method,
             bytes: true,
             url: url,
@@ -498,6 +499,7 @@ let Network = {
     async sendRequest(method, url, headers, data, extra) {
         let result = await sendMessage({
             method: 'http',
+            source_key: this?.sourceKey,
             http_method: method,
             url: url,
             headers: headers,
@@ -578,6 +580,7 @@ let Network = {
     setCookies(url, cookies) {
         sendMessage({
             method: 'cookie',
+            source_key: this?.sourceKey,
             function: 'set',
             url: url,
             cookies: cookies,
@@ -592,6 +595,7 @@ let Network = {
     getCookies(url) {
         return sendMessage({
             method: 'cookie',
+            source_key: this?.sourceKey,
             function: 'get',
             url: url,
         });
@@ -604,11 +608,23 @@ let Network = {
     deleteCookies(url) {
         sendMessage({
             method: 'cookie',
+            source_key: this?.sourceKey,
             function: 'delete',
             url: url,
         });
     },
 };
+
+/**
+ * A [Network] whose requests and cookies belong to one source, so logging out
+ * can revoke them.
+ * @param reference {{source: ComicSource | null}}
+ */
+function _sourceNetwork(reference) {
+    return Object.create(Network, {
+        sourceKey: { get: () => reference.source?.key },
+    });
+}
 
 /**
  * [fetch] function for sending HTTP requests. Same api as the browser fetch.
@@ -618,6 +634,10 @@ let Network = {
  * @since 1.2.0
  */
 async function fetch(url, options) {
+    return _fetchWith(Network, url, options);
+}
+
+async function _fetchWith(network, url, options) {
     let method = 'GET';
     let headers = {};
     let data = null;
@@ -628,7 +648,7 @@ async function fetch(url, options) {
         data = options.body || data;
     }
 
-    let result = await Network.fetchBytes(method, url, headers, data);
+    let result = await network.fetchBytes(method, url, headers, data);
 
     return {
         ok: result.status >= 200 && result.status < 300,

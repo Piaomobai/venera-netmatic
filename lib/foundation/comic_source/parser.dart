@@ -147,22 +147,26 @@ class ComicSourceParser {
     }
     var className = line1.split("class")[1].split("extends ComicSource").first;
     className = className.trim();
-    final scopedNetwork = App.isHeadless
-        ? '''
-        const sourceReference = {source: null};
-        const Network = HeadlessSourceRuntime.network(sourceReference);
-      '''
-        : '';
+    final network = App.isHeadless
+        ? 'HeadlessSourceRuntime.network(sourceReference)'
+        : '_sourceNetwork(sourceReference)';
     final installRuntime = App.isHeadless
-        ? '''
-        sourceReference.source = this['temp'];
-        HeadlessSourceRuntime.install(this['temp'], Network);
-      '''
+        ? "HeadlessSourceRuntime.install(this['temp'], sourceReference.network);"
         : '';
-    JsEngine().runCode("""(() => { $scopedNetwork $js
+    // The script gets its own `Network` and `fetch`, which record the cookies
+    // it uses. It runs in an inner function so it may still redeclare them.
+    JsEngine().runCode("""((sourceReference) => {
+        sourceReference.network = $network;
+        ((Network, fetch) => { (() => { $js
         this['temp'] = new $className()
+        })() })(
+          sourceReference.network,
+          (url, options) =>
+            _fetchWith(_sourceNetwork(sourceReference), url, options),
+        );
+        sourceReference.source = this['temp'];
         $installRuntime
-      }).call()
+      })({source: null})
     """, className);
     _name =
         JsEngine().runCode("this['temp'].name") ??
