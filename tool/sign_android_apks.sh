@@ -29,7 +29,7 @@ if [ -z "$apksigner" ]; then
 fi
 
 property() {
-  sed -n "s/^$1=//p" "$(dirname "$keystore")/key.properties" 2>/dev/null | tr -d '\r' | head -n 1
+  sed -n "s/^$1=//p" "$(dirname "$keystore")/key.properties" 2>/dev/null | tr -d '\r' | head -n 1 || true
 }
 STORE_PASS="$(property storePassword)"
 KEY_PASS="$(property keyPassword)"
