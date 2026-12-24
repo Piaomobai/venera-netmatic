@@ -2,6 +2,16 @@
 
 [简体中文](CHANGELOG.md) | **English**
 
+## 2.8.9+36 — 2026-12-24
+
+### Fixes
+
+- **Downloads**: canceling a whole-archive download now also removes the empty author and comic source folders it leaves behind (2.8.8 missed this case).
+
+### Building
+
+- Added scripts for [building the Windows, Linux, and Android versions](doc/cloud_build.en.md) on a cloud machine, and a script that signs the APKs on the computer holding the key and checks the certificate.
+
 ## 2.8.8+35 — 2026-12-23
 
 This version fixes two small problems in the interface on all platforms. Headless is unchanged: removing a download task there still keeps the downloaded files.

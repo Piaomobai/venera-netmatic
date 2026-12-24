@@ -10,7 +10,7 @@ import re
 from ai_filter import READ_COMMANDS
 
 PROTOCOL_VERSIONS = ('2025-06-18', '2025-03-26', '2024-11-05')
-SERVER_INFO = {'name': 'venera-netmatic', 'version': '2.8.8'}
+SERVER_INFO = {'name': 'venera-netmatic', 'version': '2.8.9'}
 INSTRUCTIONS = (
     'Tools for a comic library app. Search one source with venera_search, or '
     'several tags across sources with venera_multi_search. List results omit '
