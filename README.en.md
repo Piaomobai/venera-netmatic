@@ -103,6 +103,7 @@ These documents may not yet cover every behavior of this version. If you find a 
 - [Download queue](doc/downloads.en.md)
 - [Local library, download location, and NAS pages](doc/library_ui.en.md)
 - [Building the iOS and macOS versions on a cloud Mac](doc/cloud_mac_build.en.md)
+- [Building the Windows, Linux, and Android versions on a cloud machine](doc/cloud_build.en.md)
 - [Importing comics and restoring local downloads](doc/import_comic.en.md) (including [how to clean up chapter duplicates from older scans](doc/import_comic.en.md#cleaning-up-chapter-duplicates-from-older-scans))
 - [2.7.2 fix acceptance checklist](doc/review_2.7.2.en.md) (historical record)
 

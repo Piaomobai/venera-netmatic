@@ -103,6 +103,7 @@ Windows 构建还需要带 C++ 工作负载的 Visual Studio 和 [NuGet](https:/
 - [下载队列](doc/downloads.md)
 - [本地书库、下载位置与 NAS 页面](doc/library_ui.md)
 - [使用云端 Mac 构建 iOS 和 macOS 版](doc/cloud_mac_build.md)
+- [在云主机上构建 Windows、Linux 和 Android 版](doc/cloud_build.md)
 - [导入漫画与恢复本地下载](doc/import_comic.md)（含[旧版重复章节清理方法](doc/import_comic.md#清理旧版扫描产生的重复章节)）
 - [2.7.2 修复验收清单](doc/review_2.7.2.md)（历史记录）
 

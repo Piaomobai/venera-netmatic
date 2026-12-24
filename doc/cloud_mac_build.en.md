@@ -11,8 +11,7 @@ If your machine is short of disk space or you do not want to install Xcode, you 
 | Platform | How to build |
 |---|---|
 | iOS, macOS | The cloud Mac described here, or the release workflow |
-| Android | Your own machine or the release workflow. Do not put the signing key into Grok Build |
-| Windows, Linux | The release workflow, or a machine running that system |
+| Windows, Linux, Android | [Cloud machine builds](cloud_build.en.md) or the release workflow. Do not put the signing key into Grok Build |
 | Headless Docker | [Docker deployment](docker_headless.en.md) |
 
 ## Files

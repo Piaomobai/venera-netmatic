@@ -11,8 +11,7 @@
 | 平台 | 构建方式 |
 |---|---|
 | iOS、macOS | 本文的云端 Mac，或发布工作流 |
-| Android | 自己的机器或发布工作流。签名密钥不要放进 Grok Build |
-| Windows、Linux | 发布工作流，或对应系统的机器 |
+| Windows、Linux、Android | [云主机构建](cloud_build.md)或发布工作流。签名密钥不要放进 Grok Build |
 | Headless Docker | [Docker 部署文档](docker_headless.md) |
 
 ## 相关文件
