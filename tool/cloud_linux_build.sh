@@ -13,11 +13,17 @@ install_flutter
 install_rust
 
 flutter pub get --enforce-lockfile
+# 上次配置中途失败留下的 CMake 缓存会让程序装到 /usr/local，打出空包。
+rm -rf build/linux
 flutter build linux --release --no-pub
 
 version="$(app_version)"
 name="venera-netmatic-v$version-linux-x64.tar.gz"
 bundle=build/linux/x64/release/bundle
+if [ ! -f "$bundle/lib/libapp.so" ]; then
+  echo "error: $bundle 中没有应用文件。" >&2
+  exit 1
+fi
 copy_headless "$bundle/headless"
 mkdir -p cloud-dist
 rm -f cloud-dist/*-linux-x64.tar.gz
