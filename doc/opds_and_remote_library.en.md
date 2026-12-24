@@ -145,7 +145,7 @@ Komga uses the `POST /api/v1/series/list` and `/api/v1/books/list` endpoints ava
 ### Notes
 
 - Reading progress is stored only in Venera and is not written back to the read status in Komga/Kavita.
-- The connection configuration (address, user name, password, API key) is stored only in this device's settings. By project convention it is stored in plaintext so that Headless can provide it to AI. It is not synced with the WebDAV configuration.
+- The connection configuration (address, user name, password, API key) is stored in plaintext in this device's settings and is not synced with the WebDAV configuration. Restrict access to the data directory.
 - The comic source key is computed from type + address + user name (such as `komga_1a2b3c4d5e`) and does not depend on the connection name. Changing the address or user name creates a new comic source. The old source's history is kept, but its remote details can no longer be opened.
 - The connection name is also the title of its Explore page, so it cannot be the same as that of another remote library or of an installed comic source's Explore page.
 - When the "next page" link of an OPDS catalog points back to a page already read (some servers point the last page to itself or to the first page), the list is treated as finished and does not repeat forever.

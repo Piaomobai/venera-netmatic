@@ -2,7 +2,7 @@
 
 **简体中文** | [English](docker_headless.en.md)
 
-此方案继续使用 Flutter Linux 桌面引擎，在容器内启动 Xvfb 虚拟显示、Mesa 软件渲染和会话 D-Bus。宿主机只需 Docker Engine 与 Compose v2，无需安装桌面。它还不是纯 Dart 服务，也不是零图形依赖的运行时。
+此方案继续使用 Flutter Linux 桌面引擎，在容器内启动 Xvfb 虚拟显示、Mesa 软件渲染和会话 D-Bus。宿主机只需 Docker Engine 与 Compose v2，无需安装桌面。因此镜像中包含图形运行库。
 
 附带的密钥生成器、验证脚本和客户端示例使用 Python 3；生产服务自身的 Python 运行时已在镜像内。
 
@@ -51,7 +51,7 @@ worker 使用容器默认 UTC 时区。每日、每周及 cron 计划按 worker 
 3. 检查副本中的 `local_path`、下载队列和本地媒体路径。macOS/Windows 的绝对路径不能直接用于 Linux；容器应使用 `/data/local`，外置漫画目录则另行挂载并配置正确容器路径。不要把未迁移的队列交给调度任务。
 4. 启动后通过 `sources list`、`nas list`、`nas test` 检查配置。SMB/SFTP/FTP/WebDAV 需要能从容器网络访问 NAS；容器中的 `localhost` 指向本容器。
 
-也可以将已有 NAS 漫画通过 `nas library`、`nas download` 下载到空的容器本地库。迁移已有本地媒体时应先验证小样本及路径映射；本次未实现跨系统数据目录自动迁移。
+也可以将已有 NAS 漫画通过 `nas library`、`nas download` 下载到空的容器本地库。迁移已有本地媒体时应先验证小样本及路径映射；不支持自动迁移跨系统的数据目录。
 
 使用 bind mount 替换命名数据卷时，需要使目录及漫画文件对 UID 10001 可读写。API 仍只挂载 IPC 卷，不能共享应用数据目录。备份应先停止 worker，避免复制正在写入的数据库；`docker compose down` 保留命名卷，`down --volumes` 会删除数据。
 
@@ -89,7 +89,7 @@ HTTP 202 只表示请求已持久化接收。轮询状态，直到 `completed`�
 
 ### AI 输出规则
 
-网关默认原样返回结果。如果个别 AI 模型因标签文本拒绝继续对话，可在 Compose 项目的 `.env` 中打开标签显示过滤，并设置名单：
+网关默认原样返回结果。需要对 AI 客户端隐藏部分标签时，可在 Compose 项目的 `.env` 中打开标签显示过滤，并设置名单：
 
 ```dotenv
 VENERA_AI_HIDE_TAGS=true
@@ -191,7 +191,7 @@ python3 tool/headless_compose_smoke.py
 
 前两项使用独立配置和本机 HTTP/WebDAV fixture，测试搜索、真实图片下载、NAS 上传下载、调度、取消恢复及分进程服务。auth-self-test 验证登录、换号、退出、续期、取消回滚、重启和凭据脱敏。Compose 测试创建独立项目、临时密钥和测试卷，检查权限、挂载隔离、健康检查和跨容器重启持久化，结束只删除它创建的测试卷，不使用正式数据。
 
-GitHub Actions 的 `Headless Docker` 工作流执行 amd64 镜像构建及以上四项检查，不推送镜像或发布版本。为节省 Actions 额度，它不会在推送或 PR 时自动运行，需要时在 Actions 页面手动运行（Run workflow）。正式发布前仍需在目标 NAS 架构、Docker 版本、网络和存储权限下验证实际源登录及所用的 NAS 协议，fixture 不能替代这些环境检查。
+以上检查使用模拟服务。正式使用前，请在目标设备上验证实际的漫画源登录和所用的 NAS 协议。
 
 ## 在没有网络的设备上部署
 

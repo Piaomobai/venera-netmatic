@@ -2,9 +2,9 @@
 
 [简体中文](cloud_mac_build.md) | **English**
 
-If your machine is short of disk space or you do not want to install Xcode, you can build on Grok Build's cloud Mac. The results are an unsigned iOS IPA and a macOS ZIP, with the same names and contents as those of the [release workflow](../.github/workflows/test-release.yml).
+If you do not want to install Xcode on your machine, you can build on Grok Build's cloud Mac. The results are an unsigned iOS IPA and a macOS ZIP, with the same names and contents as those of the [release workflow](../.github/workflows/test-release.yml).
 
-> On 2026-12-23 the 2.8.6 IPA and macOS ZIP were built on Grok Build's cloud Mac. The cloud Mac is still in beta and its interface may change. The [official documentation](https://docs.grok.com/build/agents-window/cloud-agent/macos) takes precedence.
+> Grok Build's cloud Mac is still in beta and its interface may change. The [official documentation](https://docs.grok.com/build/agents-window/cloud-agent/macos) takes precedence.
 
 ## Platforms
 
@@ -16,7 +16,7 @@ If your machine is short of disk space or you do not want to install Xcode, you 
 
 ## Files
 
-- `.cursor/environment.json`: sets the cloud environment to macOS, asks for Xcode 16.4 (the same as `macos-15` in the release workflow), and runs the setup script. Grok Build keeps Cursor's directory name. The build on 2026-12-23 actually used Xcode 27.2 instead of the version requested here. Check `xcodebuild -version` at the start of the build log for the version really used.
+- `.cursor/environment.json`: sets the cloud environment to macOS, asks for Xcode 16.4 (the same as `macos-15` in the release workflow), and runs the setup script. Grok Build keeps Cursor's directory name. The cloud Mac may not use the version requested here; check `xcodebuild -version` at the start of the build log.
 - `tool/cloud_mac_setup.sh`: installs Flutter 3.47.3 (verifying its SHA-256), Rust, and the Dart dependencies. It can be run repeatedly.
 - `tool/cloud_mac_build.sh`: builds and packages. The results are placed in `cloud-dist/`.
 - `tool/cloud_mac_env.sh`: version numbers shared by the two scripts. When you upgrade Flutter, change it together with `FLUTTER_VERSION` in the release workflow.

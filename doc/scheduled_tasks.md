@@ -1,4 +1,4 @@
-# 定时任务、排行监控与静默增量下载
+# 定时任务、排行监控与增量下载
 
 **简体中文** | [English](scheduled_tasks.en.md)
 
@@ -13,8 +13,6 @@
 | 立即运行、编辑、查看运行记录、删除 | 任务右侧的菜单 |
 | 停止正在运行的任务 | 任务列表右上角的停止按钮 |
 | 文件管理 | 首页的“文件管理”卡片，可查看占用空间、删除漫画和章节 |
-
-2.8.6 起，导航栏不再显示定时任务图标，请使用首页卡片。
 
 ## 任务类型
 
@@ -137,26 +135,3 @@ Windows 上的程序名是 `venera-netmatic.exe`。Docker 部署已内置定时�
 旧版本下载的漫画保留在原来的位置，仍可正常使用，不会自动移动到新的布局。在“本地”页面可以开启“按来源分组”，并可按漫画源或作者名称搜索。
 
 下载队列保存在 `downloading_tasks.json`，图片进度保存在 `progress-<计划 ID>.json`，每完成 16 页或间隔超过 5 秒保存一次。强制结束应用后，可能需要重新下载尚未记录的几页。
-
-## 开发说明
-
-代码位于 `lib/foundation/scheduler/`，界面位于 `lib/pages/scheduler/`：
-
-```text
-cron.dart                   Cron 表达式的解析与计算，纯 Dart
-schedule.dart               运行计划，纯 Dart
-task.dart                   任务定义、运行记录、任务类型注册
-store.dart                  SQLite 存储（scheduler.db）
-engine.dart                 定时检查、执行到期任务、重试、运行记录
-source_failure_guard.dart   漫画源限流和连续失败时停止请求
-tasks/ranking_monitor.dart         排行榜监控
-tasks/incremental_download.dart    增量下载
-tasks/comic_download_planner.dart  计算缺少的章节并加入下载队列
-tasks/nas_sync.dart                NAS 同步
-```
-
-- 新增任务类型：继承 `SchedulableRunner`，实现 `defaultConfig`、`validateConfig` 和 `run`，并在 `tasks/builtin.dart` 中注册。在 `run` 中定期调用 `context.throwIfCancelled()`，任务才能停止。
-- 引擎启动 3 秒后做第一次检查，之后每 20 秒检查一次。
-- 判断漫画源是否支持排行榜时，要检查 `categoryComicsData?.rankingData` 不为空且提供了 `load` 或 `loadWithNext`，不能只看 `enableRankingPage`。
-- 相关测试：`cron_test.dart`（与逐分钟扫描的独立实现对照）、`schedule_test.dart`、`scheduler_engine_test.dart`、`scheduler_fixes_test.dart`、`scheduler_runners_test.dart`、`ranking_monitor_test.dart`、`durable_ranking_test.dart`、`download_planner_test.dart`、`local_layout_test.dart` 和 `ui_widgets_test.dart`。
-- `scheduler_engine_test.dart` 需要原生 sqlite3 库。Windows 上请把 `sqlite3.dll` 所在目录（例如 Python 的 `DLLs` 文件夹）加入 `PATH`，找不到时测试会显示 `SKIPPED`。

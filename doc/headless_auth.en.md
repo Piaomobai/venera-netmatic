@@ -2,7 +2,7 @@
 
 [简体中文](headless_auth.md) | **English**
 
-Account operations are performed by the Flutter worker that holds the data directory lock. AI clients and the API gateway do not read or write account files directly. The commands and endpoints below are implemented. Password and Cookie login depend on what the source provides, and WebView or captcha interaction returns `interaction_required`.
+Account operations are performed by the Flutter worker that holds the data directory lock. AI clients and the API gateway do not read or write account files directly. Password and Cookie login depend on what the source provides, and WebView or captcha interaction returns `interaction_required`.
 
 ## Preparing and choosing a source
 
@@ -108,13 +108,4 @@ It returns HTTP 202 and a request ID. Wait for the result with `GET /v1/requests
 
 Status, logout, verify, and reauth commands can be submitted through the ordinary `/v1/commands`. Login must use the dedicated endpoint, and a command request cannot read a credential file on the worker's machine. The API gateway forwards credentials in memory only, and the worker's request log records only the command, source, and time limits. Queued credentials are released on cancellation, expiry, completion, or shutdown. After a restart, unfinished account operations are marked `interrupted` and must be submitted again explicitly.
 
-To support automatic re-login by sources, account passwords and tokens are still stored in the worker's source data files, and Cookies in SQLite in the configuration directory, all in plaintext with mode `0600`. The source directory has mode `0700`, and writes atomically replace the file through a temporary file. The entire configuration directory and its backups should be accessible only to the deployment account, and must not be put into Git, images, or ordinary task logs, or given to an AI. Give the API key only to trusted clients, and use TLS for remote connections.
-
-## Verification
-
-```bash
-python3 tool/headless_auth_smoke.py --executable /absolute/path/to/venera_netmatic --profile-root /private/test-root
-docker run --rm venera-headless-worker:local --auth-self-test
-```
-
-These automated scripts use an isolated configuration, a fake account, and a loopback mock API. They cover the first login, failure and retry when switching accounts, verification, merged renewals, logout, cancellation, timeouts, worker crashes, and output redaction. `--picacg-script /path/to/picacg.js` runs the verification with a real source script against the mock API; it does not read the script's `.data`. The scripts do not connect to a real server. Testing against a real server needs a separate isolated configuration.
+To support automatic re-login by sources, account passwords and tokens are stored in the worker's source data files, and Cookies in SQLite in the configuration directory, all in plaintext with mode `0600`. The source directory has mode `0700`, and writes atomically replace the file through a temporary file. The entire configuration directory and its backups should be accessible only to the deployment account, and must not be put into Git, images, or ordinary task logs, or given to an AI. Give the API key only to trusted clients, and use TLS for remote connections.

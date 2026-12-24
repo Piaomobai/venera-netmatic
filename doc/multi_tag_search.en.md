@@ -18,11 +18,11 @@ The examples keep Chinese tags, because most Chinese comic sources use them.
 
 | Platform | Support |
 | --- | --- |
-| Android / iOS | Supported. Uses the same search and results pages as ordinary search; verified at phone (320px) and tablet (768px) widths |
-| macOS / Windows / Linux desktop | Supported. Verified at desktop width (1280px); press Enter in the search bar to search |
+| Android / iOS | Supported. Uses the same search and results pages as ordinary search |
+| macOS / Windows / Linux desktop | Supported. Press Enter in the search bar to search |
 | Headless (Linux/macOS/Windows CLI, Docker, HTTP gateway, MCP) | Supports the `multi-search` command (including paging with `--search-id` and continuing with `--resume`). `search`, `tags search`, and `categories get` support `--filter` for additional tag filtering and scanning several pages in a row, with uniform JSON output. For MCP, see [Connecting AI to Headless](headless_ai.en.md) |
 
-All platforms share the same expansion, query planning, concurrency control, and local verification logic (`lib/utils/multi_tag_search.dart`) and the same filter pagination and conflict checks (`lib/utils/filtered_pager.dart`), so results are consistent. Settings saved in the GUI (matching mode, queries per tag, custom synonyms) also serve as defaults for Headless with the same data directory.
+All platforms share the same expansion, query planning, concurrency control, and local verification logic and the same filter pagination and conflict checks, so results are consistent. Settings saved in the GUI (matching mode, queries per tag, custom synonyms) also serve as defaults for Headless with the same data directory.
 
 ## Input rules
 
@@ -158,7 +158,7 @@ Scanning many pages at once can send too many requests too quickly, so that the 
 Tapping a tag (such as "全彩") while reading opens the search results of that tag, and tapping a category opens the category page. Both have a "Filter by tags" button (a funnel icon) in the upper right for adding tags to the current results:
 
 1. Tap the funnel icon and enter the tags to add, separated by spaces, with a leading `-` to exclude, for example `连裤丝袜 -ntr`. Press Enter or "+" to add them.
-2. The dialog shows the expansion of each tag (Simplified/Traditional, synonyms, EhTag translations, and fuzzy matches, the same as in multi-tag search) and the options "Start from", "Show partial matches", "Pages per scan", and "Request interval". This area has a fixed height, so the "Confirm" button does not move when you add tags. Tap "Confirm" to start filtering.
+2. The dialog shows the expansion of each tag (Simplified/Traditional, synonyms, EhTag translations, and fuzzy matches, the same as in multi-tag search) and the options "Start from", "Show partial matches", "Pages per scan", and "Request interval". Tap "Confirm" to start filtering.
 3. A filter bar appears above the list, showing the added tags as chips (excluded tags are red with a prohibition icon). Tap × on a chip to remove that tag, or "+ Add" to add more. The funnel icon becomes solid while filtering. Removing all tags restores the original results.
 4. The scan progress is shown below the filter bar: the number of source pages scanned, the number of matches, the number skipped for lack of tags, and a "Stop" or "Continue scanning" button. When there are no results, one message is shown in the middle and the progress is not repeated.
 
@@ -175,7 +175,7 @@ An added tag is compared with the current tag or category and with the tags alre
 | Duplicates an added tag | "全彩" is there, and you add `full color` | Not added |
 | Contradicts an added tag | "全彩" is there, and you add `-全彩` | Not added: it would be both required and excluded |
 
-A category name is not necessarily a tag on comics (for example "排行榜" (rankings) or "最新" (latest)). Such categories never conflict with any tag, and added tags are compared locally as usual. When "Auto" or "Input order" switches to searching for the added tags, such a category is no longer verified locally as if it were a tag (previously this turned almost every result into a partial match). If it cannot be determined whether the category is a tag, the current category list is kept and filtered locally. Filtering on a search results page keeps the options of the original search (sorting, language, and so on).
+A category name is not necessarily a tag on comics (for example "排行榜" (rankings) or "最新" (latest)). Such categories never conflict with any tag, and added tags are compared locally as usual. When "Auto" or "Input order" switches to searching for the added tags, such a category is no longer verified locally as if it were a tag. If it cannot be determined whether the category is a tag, the current category list is kept and filtered locally. Filtering on a search results page keeps the options of the original search (sorting, language, and so on).
 
 ### Comic sources whose lists have no tags
 
@@ -280,8 +280,6 @@ By default only the requested page is filtered. If you need more results, the ca
 | `filter.partial` | Partially matching comics on this page, plus `matchedTags` (how many of the `tagCount` tags matched, computed the same way as "Partial match n/total" in the graphical interface; see [Partial matches](#partial-matches)) |
 
 Spaces inside an element of the `--filter` array also separate tags. Put quotes around a tag that contains spaces, for example `--filter '["\"big breasts\""]'` or `--filter "[\"'big breasts'\"]"`.
-
-Without `--filter`, the output is exactly the same as before.
 
 ### Scanning multiple pages
 

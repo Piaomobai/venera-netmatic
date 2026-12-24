@@ -16,7 +16,7 @@ On macOS, call the executable inside the app directly, for example:
 "Venera Netmatic.app/Contents/MacOS/Venera Netmatic" --headless --json help
 ```
 
-On macOS, Headless starts a separate Flutter engine from the native entry point, skips loading the main window and menus, and prevents the app from activating. Running CLI commands in succession does not flash a black window, steal the foreground, or show a temporary Dock icon.
+On macOS, running Headless does not open a window, steal the foreground, or show a Dock icon.
 
 On Windows the executable is `venera-netmatic.exe`. In PowerShell, run `.\venera-netmatic.exe --headless --json help` from the extracted directory. In the standalone CLI examples below, substitute the executable path for your platform. The resident worker uses a Unix socket on Linux/macOS and local TCP on Windows; see [Unified service entry point](#unified-service-entry-point).
 
@@ -41,7 +41,7 @@ Failed results contain a stable `code` field and `retryable` (whether retrying u
 | 124 | Timeout |
 | 130 | Received a cancellation signal |
 
-Without `--json`, the old `[CLI PRINT] ` prefix is kept. Original command names are kept, and exit codes for failures have been corrected. The final data of `updatesubscribe` now contains counts and a `comics` field; integration scripts should read the new structure.
+Without `--json`, output lines carry the `[CLI PRINT] ` prefix. The final data of `updatesubscribe` contains counts and a `comics` field.
 
 ## Global options
 
@@ -373,7 +373,7 @@ After starting, serve sends a `state: ready` progress event, continuously checks
 
 On SIGINT/SIGTERM it cancels cooperatively: downloads pause and are saved, and NAS work stops after the current file operation finishes safely. There may be a gap between progress output and the final result. Use `jobs get` to check the original job and `scheduler history` to check the scheduling result; they record the transfer job and the scheduled run respectively.
 
-## Original update commands
+## Update commands
 
 ```bash
 ./venera_netmatic --headless --json updatescript all
@@ -381,25 +381,4 @@ On SIGINT/SIGTERM it cancels cooperatively: downloads pause and are saved, and N
 ./venera_netmatic --headless --json updatesubscribe --update-comic-by-id-type comic-id mysource
 ```
 
-The original functions are kept. A batch update with failed items returns a non-zero exit code. The subscription command returns the number checked, updated, and failed, and the list of updated comics.
-
-## Verification
-
-The full Flutter test suite covers arguments, error results, the cross-process lock, queue waiting, cancellation, batches of scheduled tasks, and the existing GUI, download, and NAS features.
-
-Local test entry point for the real desktop CLI:
-
-```bash
-python3 tool/headless_smoke_test.py \
-  --executable '/absolute/path/to/venera_netmatic' \
-  --profile-root '/directory/the/application/can/write'
-```
-
-This test creates and cleans up a separate configuration under the given root directory and starts local HTTP/WebDAV test servers. It does not use real comic source accounts or a real NAS. For the sandboxed macOS app, put profile-root inside the app container. Run it separately on each platform and architecture.
-
-macOS also has a regression check for windows and focus, covering rapid repeated commands, query errors, and resident task timeouts. It checks WindowServer windows, foreground activation events, and the app's activation policy:
-
-```bash
-swiftc -o /tmp/headless-window-probe tool/headless_window_probe.swift
-/tmp/headless-window-probe '/absolute/path/to/Venera Netmatic' '/writable/profile/root'
-```
+A batch update with failed items returns a non-zero exit code. The subscription command returns the number checked, updated, and failed, and the list of updated comics.

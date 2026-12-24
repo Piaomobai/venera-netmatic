@@ -4,7 +4,7 @@
 
 The NAS library stores comic files. WebDAV data sync stores app state, including favorites, reading history, search history, settings, comic sources, and scheduled tasks. Even if both features use the same server, set up separate directories for them. You can configure just one of them and use only that feature.
 
-**Before upgrading**, keep an app data export and a copy of the comic files from each device. App data packages do not contain the full set of comic images. Pause writes and scheduled uploads from old clients first, then upgrade the devices one at a time. Old clients do not have the new write lock and may not correctly recognize backup files with revision numbers.
+**Before upgrading**, keep an app data export and a copy of the comic files from each device. App data packages do not contain the full set of comic images. Pause writes and scheduled uploads from old versions first, then upgrade the devices one at a time. Versions 2.7.1 and earlier have no write lock and may not correctly recognize backup files with revision numbers.
 
 ## Using the NAS library for the first time
 
@@ -43,7 +43,7 @@ Before updating a library, every writer in the new version tries to create the `
 
 **Retrying after a dropped connection**: if an upload fails and the NAS cannot be reached, the lock stays on the NAS. When this device uploads again, it recognizes and removes the lock it left behind, without waiting 10 minutes. This also works after the app crashed or was killed by the system and reopened, and when connecting to the same library over a different protocol. Recognition is based on marker files under `nas_locks/` in the app data directory. While writing, the process holds a system file lock on that file, which is released automatically when the process ends. A GUI and a Headless process running at the same time do not remove each other's active write lock. Locks from other devices still follow the automatic expiry rules above. If the process is killed exactly between creating the lock directory and writing the lock information, you still have to unlock manually. After an FTP connection drops, cleanup reconnects only once and reports an error at once if that fails. An error is also reported when the server stops responding and a transfer makes no progress for 2 minutes. Temporary files that were not fully uploaded (their names contain `.venera-uploading-`) cannot be deleted while the server is offline. They are never treated as comic pages, and the next upload that holds the write lock automatically deletes such files in the metadata directory and the comic directories it touches. When uploading again after an interruption, remote files that are not recorded in the manifest and have the same size as the local file are overwritten directly, without another `.venera-backup-` copy.
 
-When an SMB server stops responding (for example, your phone leaves the home network), an error is reported after 2 minutes without progress in a data transfer or 1 minute without a reply to a single command, and reconnecting is abandoned after 45 seconds without a response. Previously the app stayed stuck uploading, every later NAS task queued up behind it, and only restarting the app helped.
+When an SMB server stops responding (for example, your phone leaves the home network), an error is reported after 2 minutes without progress in a data transfer or 1 minute without a reply to a single command, and reconnecting is abandoned after 45 seconds without a response.
 
 **What to do after losing the write lock**
 
@@ -61,7 +61,7 @@ To unlock immediately, or when a lock does not expire automatically:
 
 You can also remove the empty lock directory and `write.lock.json` by hand, but do not delete the whole `_venera`. The server must be able to refuse to create a directory that already exists. If releasing the lock fails after an upload finishes, the result reports an error, but the uploaded content has been committed. The device rewrites the lock information with the latest heartbeat and stops renewing it, so the lock expires automatically within 10 minutes. You can also remove it manually, or upload again from this device.
 
-NAS sync still writes `_venera/app-data.venera`. It contains comic source state, which may include plaintext accounts or sessions. A WebDAV app backup may also contain Cookies. Treat backups, and shared directories from which these files can be read, as private data. Account storage and the scope of backups keep their original design.
+NAS sync still writes `_venera/app-data.venera`. It contains comic source state, which may include plaintext accounts or sessions. A WebDAV app backup may also contain Cookies. Treat backups, and shared directories from which these files can be read, as private data.
 
 ### One NAS over two protocols (SMB at home, WebDAV away)
 
