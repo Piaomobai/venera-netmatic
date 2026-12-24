@@ -376,6 +376,20 @@ void main() {
       expect(Directory(local.path).existsSync(), isTrue);
     });
 
+    test('cancelling an archive download leaves no empty folders', () async {
+      final folder = Directory(p.join(local.path, 'arc', 'Arc author', 'Book'));
+      await File(p.join(folder.path, 'part')).create(recursive: true);
+      final archive = ArchiveDownloadTask(
+        'http://127.0.0.1:9/book.zip',
+        _details('arc-cancel'),
+      )..path = folder.path;
+      await local.addTask(archive);
+      archive.cancel();
+      await waitFor(() => local.downloadingTasks.isEmpty);
+      await waitFor(() => !folder.parent.parent.existsSync());
+      expect(Directory(local.path).existsSync(), isTrue);
+    });
+
     test('cancelling a paused task leaves the queue paused', () async {
       final slow = task('slow-paused');
       await local.addTask(slow);

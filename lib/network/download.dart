@@ -1176,14 +1176,18 @@ class ArchiveDownloadTask extends DownloadTask {
     } else {
       await FileDownloader.deletePartialFiles(_archiveFile.path);
     }
-    if (path != null) {
+    final directory = path;
+    String? removed;
+    if (directory != null) {
       final existing = LocalManager().find(id, comicType);
-      if (existing == null || existing.baseDir != path) {
-        await Directory(path!).deleteIgnoreError(recursive: true);
-        LocalManager().removeEmptyDirectories(path!);
+      if (existing == null || existing.baseDir != directory) {
+        await Directory(directory).deleteIgnoreError(recursive: true);
+        removed = directory;
       }
     }
+    // Cleared first: folders of a queued task count as in use.
     path = null;
+    if (removed != null) LocalManager().removeEmptyDirectories(removed);
     LocalManager().removeTask(this, startNext: startNext);
   }
 
