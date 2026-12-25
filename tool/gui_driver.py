@@ -6,6 +6,7 @@ python3-pyatspi；gui_test.py 会检查并代为启动 xvfb 与 dbus。
 """
 import os
 import pathlib
+import re
 import signal
 import subprocess
 import time
@@ -33,8 +34,7 @@ class App:
         self.cache = self.home / 'cache' / APP_ID
 
     def start(self):
-        env = dict(
-            os.environ,
+        env = os.environ | dict(
             HOME=str(self.home),
             XDG_DATA_HOME=str(self.home / 'data'),
             XDG_CACHE_HOME=str(self.home / 'cache'),
@@ -43,8 +43,7 @@ class App:
             LANG='C.UTF-8',
             # 容器里通常没有系统总线；读电量等功能改连测试自己的总线。
             DBUS_SYSTEM_BUS_ADDRESS=os.environ.get('DBUS_SESSION_BUS_ADDRESS', ''),
-            **self.extra_env,
-        )
+        ) | self.extra_env
         with open(self.home / 'stdout.log', 'ab') as output:
             self.process = subprocess.Popen(
                 [self.executable], env=env, stdout=output, stderr=output
@@ -63,7 +62,11 @@ class App:
         found = []
 
         def walk(node):
-            found.append((node.get_role_name(), node.get_name() or '', node))
+            role, name = node.get_role_name(), node.get_name() or ''
+            if role == 'text' and not name and node.get_text_iface():
+                # 可以选取的文本不在名称里，要从文本接口读。
+                name = Atspi.Text.get_text(node, 0, -1) or ''
+            found.append((role, name, node))
             for index in range(node.get_child_count()):
                 child = node.get_child_at_index(index)
                 if child is not None:
@@ -103,6 +106,15 @@ class App:
             time.sleep(0.25)
         raise GuiError(f'{timeout} 秒内画面上没有出现 {" / ".join(wanted)}；'
                        f'目前文本：{self.texts()[1:30]}')
+
+    def wait_until(self, condition, what, timeout=10, detail=lambda: ''):
+        deadline = time.monotonic() + timeout
+        while not condition():
+            if self.process.poll() is not None:
+                raise GuiError(f'App 自己结束了，结束码 {self.process.returncode}')
+            if time.monotonic() > deadline:
+                raise GuiError(f'{timeout} 秒内没有等到{what}；{detail()}')
+            time.sleep(0.25)
 
     def screenshot(self, path):
         subprocess.run(['import', '-window', 'root', str(path)], check=False)
@@ -173,5 +185,7 @@ class App:
         log = self.data / 'logs.txt'
         if not log.exists():
             return []
-        blocks = log.read_text(errors='replace').split('\n\n')
-        return [b for b in blocks if b.startswith('error Unhandled Exception')]
+        # 每条纪录以“级别 标题 时间”开头；堆栈后面的空行数目不固定，不能按空行切。
+        entries = re.split(r'^(?=(?:info|warning|error) .* \d{4}-\d\d-\d\d \d\d:)', log.read_text(errors='replace'),
+                           flags=re.MULTILINE)
+        return [entry for entry in entries if entry.startswith('error Unhandled Exception')]

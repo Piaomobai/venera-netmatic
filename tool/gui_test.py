@@ -36,21 +36,28 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 PROFILES = ROOT / 'test' / 'fixtures' / 'profiles'
 LATEST_PUBLIC = 'v2.8.10'
 
-# 侧栏图标没有文本，只能按窗口内的座标。
+# 2.8.10 以前侧栏图标没有名称，所以按窗口内的座标，新旧版都能测。
 NAV_X = 35
 NAV = {'主页': 75, '收藏': 121, '发现': 167, '分类': 213, 'NAS': 469, '文件管理': 515, '设置': 561}
-# 每一页至少要看到的文本（简体、英文接口都算）。
+SIDEBAR = ['主页', '收藏', '发现', '分类', 'NAS 漫画库', '文件管理', '设置']
+# 每一页至少要看到的文本（简体、英文接口都算）。不能用侧栏上也有的字，否则页面没打开也会通过；
+# NAS 页在各种连线状态下只有标题固定，见 go()。
 PAGE_TEXT = {
     '主页': ('历史', 'History'),
     '收藏': ('网络', 'Network'),
     '发现': ('没有探索页面', 'No Explore Pages'),
     '分类': ('没有分类页面', 'No Category Pages'),
     'NAS': ('NAS 漫画库', 'NAS Library'),
-    '文件管理': ('文件管理', 'Storage'),
+    '文件管理': ('清除缓存', 'Clear Cache'),
     '设置': ('外观', 'Appearance'),
 }
 HOME = PAGE_TEXT['主页']
 STORAGE_WARNING = '无法访问存储文件夹'
+# 主页提示里对各个文件的称呼。设定坏了会变回系统语言，测试环境里是英文。
+DATA_NAMES = {'history.db': '阅读历史与图片收藏', 'local.db': '本地书库记录',
+              'local_favorite.db': '收藏', 'appdata.json': 'Settings'}
+DAMAGED = ('无法读取', ' could not be read')
+KEPT_AS = ('原文件保留在 ', 'The original file is kept as ')
 SCENARIOS = {}
 
 
@@ -103,6 +110,10 @@ def go(app, page):
     for timeout in (3, 5, 10):
         app.click_at(NAV_X, NAV[page])
         try:
+            if page == 'NAS' and app.find(SIDEBAR[0]) and app.find(SIDEBAR[2]):
+                # 侧栏有名称的版本：侧栏一个、页面标题一个，要有两个才算打开。
+                app.wait_until(lambda: app.texts().count(SIDEBAR[4]) >= 2, 'NAS 页的标题', timeout)
+                return
             return app.wait_for(*PAGE_TEXT[page], timeout=timeout)
         except GuiError:
             if timeout == 10:
@@ -113,6 +124,17 @@ def go(app, page):
 def visit_every_page(app):
     for page in [*NAV, '主页']:
         go(app, page)
+
+
+def notices(app):
+    """主页上关于用户数据的提示标题。"""
+    return {text for text in app.texts() if text.endswith((*DAMAGED, '暂时无法使用'))}
+
+
+def expect_notice(app, *titles):
+    go(app, '主页')
+    app.wait_until(lambda: notices(app) == set(titles), f'提示 {set(titles) or "（应该没有）"}', 5,
+                   lambda: f'实际 {notices(app) or "没有提示"}')
 
 
 def expect_colour(app, red, what):
@@ -225,6 +247,29 @@ def killed(app, _):
     expect_library(app)
 
 
+@scenario('侧栏：每个图标有名称，能用屏幕阅读器按')
+def sidebar_names(app, _):
+    unpack(app)
+    opened(app)
+    for name in SIDEBAR:
+        app.wait_for(name, timeout=5)
+    for name, text in (('收藏', '网络'), ('发现', '没有探索页面'), ('分类', '没有分类页面'),
+                       ('文件管理', '清除缓存'), ('设置', '外观'), ('主页', '历史')):
+        app.tap(name)
+        app.wait_for(text)
+
+
+@scenario('阅读：Linux 没有系统总线，读不到电量')
+def no_system_bus(app, _):
+    unpack(app)
+    app.extra_env['DBUS_SYSTEM_BUS_ADDRESS'] = 'unix:path=/nonexistent/bus'
+    opened(app)
+    app.tap('本地')
+    app.tap('本機章節漫畫')
+    expect_colour(app, 60, '没有接着上次的第 3 页')
+    time.sleep(2)  # 例外是异步出现的；有的话 run_one 会从日志读到
+
+
 # --- 损坏的数据 -------------------------------------------------------------
 
 # 用户自己的数据：坏了也不能被悄悄清掉，原档要留得住。
@@ -281,7 +326,18 @@ def damage(name, how, with_backup=True):
         broken = path.read_bytes()
         opened(app)
         visit_every_page(app)
-        restart(app)
+        # 用户自己的数据换成了空白的，要说清楚哪个坏了、原档在哪；重开后提示还在。
+        lost = name in USER_FILES and not saved
+        titles = [DATA_NAMES[name] + DAMAGED[name == 'appdata.json']] if lost else []
+        for again in (False, True):
+            if again:
+                restart(app)
+            expect_notice(app, *titles)
+            if lost:
+                where = [text.removeprefix(prefix) for text in app.texts() for prefix in KEPT_AS
+                         if text.startswith(prefix)]
+                check(len(where) == 1 and pathlib.Path(where[0]).read_bytes() == broken,
+                      f'提示里的原文件位置不对：{where}')
         if saved:
             now = json.loads(path.read_text())
             lost = [key for key in USER_SETTINGS if now['settings'].get(key) != saved['settings'][key]]
@@ -302,6 +358,30 @@ for _name in USER_FILES + OTHER_FILES:
         SCENARIOS[f'损坏：{_name}（{_kind}）'] = damage(_name, _how)
         if _name == 'appdata.json':
             SCENARIOS[f'损坏：{_name}（{_kind}，也没有备份）'] = damage(_name, _how, with_backup=False)
+
+
+@scenario('损坏：书库记录坏了，用提示里的按钮把漫画找回来')
+def restore_library(app, _):
+    unpack(app)
+    garbage(app.data / 'local.db')
+    opened(app)
+    expect_library(app, local=0)
+    app.tap('恢复本地下载')
+    app.wait_until(lambda: count(app, '本地', 'Local') == 2, '两部漫画回到书库')
+    expect_notice(app)
+    app.tap('本地')
+    app.tap('chapters')  # 书名来自文件夹名称
+    expect_colour(app, 20, '找回来的漫画读不到')
+
+
+@scenario('提示：漫画文件夹的位置记录是空的')
+def storage_record_empty(app, _):
+    unpack(app)
+    (app.data / 'local_path').write_bytes(b'')
+    app.start()
+    app.wait_for(STORAGE_WARNING)
+    check(any('读不到漫画文件夹的位置记录' in text for text in app.texts()),
+          f'没有说明位置记录读不到：{app.texts()}')
 
 
 # --- 缓存不可用 -------------------------------------------------------------
@@ -379,13 +459,24 @@ def huge_cache(app, _):
 def locked_database(name):
     def run(app, _):
         unpack(app)
+        # 先读再上锁：同一个进程里开关这个文件，会把 SQLite 的锁一起放掉。
+        before = (app.data / name).read_bytes()
         db = sqlite3.connect(app.data / name, isolation_level=None)
         db.execute('PRAGMA locking_mode = EXCLUSIVE')
         db.execute('BEGIN EXCLUSIVE')
         try:
             opened(app, timeout=30)
+            if name in USER_FILES:
+                expect_notice(app, f'{DATA_NAMES[name]}暂时无法使用')
+            visit_every_page(app)
+            app.close()
+            # 只是被占用，不是损坏：不能改动，也不能换成新的空档。
+            check((app.data / name).read_bytes() == before, f'{name} 被占用时被改动了')
         finally:
             db.close()
+        opened(app)
+        expect_library(app)
+        expect_notice(app)
     return run
 
 
@@ -413,6 +504,7 @@ def disk_full(app, _):
         except OSError:
             pass
     opened(app)
+    app.wait_for('存储空间已满。请清出空间，然后重启 App。')
     visit_every_page(app)
     app.close()
     filler.unlink()
@@ -420,6 +512,7 @@ def disk_full(app, _):
         check((app.data / name).stat().st_size > 0, f'磁盘满之后 {name} 变成空档')
     opened(app)
     expect_library(app)
+    expect_notice(app)
 
 
 @scenario('文件夹：自选的漫画文件夹不见了，接回来后要恢复')
