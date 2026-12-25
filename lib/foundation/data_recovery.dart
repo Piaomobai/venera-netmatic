@@ -104,10 +104,12 @@ class DataRecovery with ChangeNotifier {
 
   bool get hasUnavailable => _unavailable.isNotEmpty;
 
+  /// Whether [file] is not in use, so what it lists cannot be taken to be gone.
+  bool holds(String file) =>
+      _damaged.containsKey(file) || _unavailable.containsKey(file);
+
   /// Whether syncing now could replace a good copy elsewhere with a new file.
-  bool get holdsSync => syncedFiles.any(
-    (file) => _damaged.containsKey(file) || _unavailable.containsKey(file),
-  );
+  bool get holdsSync => syncedFiles.any(holds);
 
   /// Damaged files that a WebDAV backup can bring back.
   Set<String> get restorable => _unavailable.keys.any(syncedFiles.contains)

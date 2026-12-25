@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:venera_netmatic/components/components.dart';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
+import 'package:venera_netmatic/foundation/data_recovery.dart';
 import 'package:venera_netmatic/foundation/favorites.dart';
 import 'package:venera_netmatic/utils/data_sync.dart';
 import 'package:venera_netmatic/utils/translations.dart';
@@ -30,6 +31,7 @@ class _FollowUpdatesWidgetState
     }
     if (!LocalFavoritesManager().folderNames.contains(folder)) {
       _count = 0;
+      if (DataRecovery.instance.holds('local_favorite.db')) return;
       appdata.settings["followUpdatesFolder"] = null;
       Future.microtask(() {
         appdata.saveData();
@@ -119,7 +121,13 @@ class FollowUpdatesPage extends StatefulWidget {
 }
 
 class _FollowUpdatesPageState extends AutomaticGlobalState<FollowUpdatesPage> {
-  String? get folder => appdata.settings["followUpdatesFolder"];
+  /// The configured folder, if the favorites in use have it.
+  String? get folder {
+    final folder = appdata.settings["followUpdatesFolder"];
+    return folder is String && LocalFavoritesManager().existsFolder(folder)
+        ? folder
+        : null;
+  }
 
   var updatedComics = <FavoriteItemWithUpdateInfo>[];
   var allComics = <FavoriteItemWithUpdateInfo>[];
@@ -550,7 +558,7 @@ abstract class FollowUpdatesService {
       return;
     }
     var folder = appdata.settings["followUpdatesFolder"];
-    if (folder == null) {
+    if (folder == null || !LocalFavoritesManager().existsFolder(folder)) {
       return;
     }
     bool isCanceled = false;

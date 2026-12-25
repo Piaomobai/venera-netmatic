@@ -258,7 +258,8 @@ class LocalFavoritesManager with ChangeNotifier, Init {
     if (followUpdateFolder is String &&
         folderNames.contains(followUpdateFolder)) {
       prepareTableForFollowUpdates(followUpdateFolder, false);
-    } else {
+    } else if (!DataRecovery.instance.holds('local_favorite.db')) {
+      // While the database is not in use the folder may well still be there.
       appdata.settings['followUpdatesFolder'] = null;
     }
     initCounts();
