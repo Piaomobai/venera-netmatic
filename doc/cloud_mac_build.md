@@ -18,7 +18,7 @@
 
 - `.cursor/environment.json`：把云端环境设为 macOS，指定 Xcode 16.4（与发布工作流的 `macos-15` 相同），并运行安装脚本。Grok Build 沿用 Cursor 的目录名。云端不一定使用这里指定的版本，实际版本以构建日志开头的 `xcodebuild -version` 为准。
 - `tool/cloud_mac_setup.sh`：安装 Flutter 3.47.3（核对 SHA-256）、Rust 和 Dart 依赖。可以重复运行。
-- `tool/cloud_mac_build.sh`：构建并打包，结果放在 `cloud-dist/`。
+- `tool/cloud_mac_build.sh`：构建并打包，结果放在 `cloud-dist/`。iOS 版固定用 `/Applications/Xcode-26.6.app` 构建，SDK 为 27 或更高时停止；macOS 版用云端默认的 Xcode。要换 iOS 用的 Xcode，设置 `IOS_DEVELOPER_DIR`。
 - `tool/cloud_mac_env.sh`：两个脚本共用的版本号。升级 Flutter 时，与发布工作流的 `FLUTTER_VERSION` 一起修改。
 
 ## 准备
@@ -68,7 +68,9 @@ curl -u "$GROK_KEY:" "https://api.cursor.com/v1/agents/<agent-id>/artifacts/down
 - **Cloud 是灰色的**：当前项目没有连接 Git 库。先完成步骤 1 和 2，不要选个人文件夹作为项目。
 - **没有 macOS 选项**：检查方案是否包含 Cloud Agents，以及是否开启了 Privacy Mode。
 - **提示没有可用的机器**：测试期间云端 Mac 数量有限，稍后再试。
-- **提示 iOS 平台未安装**：把 `.cursor/environment.json` 中的 Xcode 改为 `26.6` 再试。
+- **提示 iOS 平台未安装**：运行 `DEVELOPER_DIR=/Applications/Xcode-26.6.app/Contents/Developer xcodebuild -downloadPlatform iOS` 后重试（下载数 GB，不需要 Apple ID）。
+- **提示找不到 Xcode**：云端镜像里的版本可能变了。按[官方说明](https://docs.grok.com/build/agents-window/cloud-agent/macos)在 `.cursor/environment.json` 指定一个 27 以下的版本，重新构建环境，再用 `IOS_DEVELOPER_DIR` 指向它。
+- **iOS 版一直白屏**：2.8.9 用 iOS 27 SDK 构建时在 iOS 27 实机上会这样。请用当前脚本重新构建。
 - **iOS 版一打开就闪退**：2.8.6 及更早版本用 Xcode 27（iOS 27 SDK）构建时会这样，请改用 2.8.7 或更新的代码。
 - **安装脚本超时**：默认上限 90 分钟，可在环境设置的 **Install timeout** 中调整。
 

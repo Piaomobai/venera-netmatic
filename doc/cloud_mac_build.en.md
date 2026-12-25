@@ -18,7 +18,7 @@ If you do not want to install Xcode on your machine, you can build on Grok Build
 
 - `.cursor/environment.json`: sets the cloud environment to macOS, asks for Xcode 16.4 (the same as `macos-15` in the release workflow), and runs the setup script. Grok Build keeps Cursor's directory name. The cloud Mac may not use the version requested here; check `xcodebuild -version` at the start of the build log.
 - `tool/cloud_mac_setup.sh`: installs Flutter 3.47.3 (verifying its SHA-256), Rust, and the Dart dependencies. It can be run repeatedly.
-- `tool/cloud_mac_build.sh`: builds and packages. The results are placed in `cloud-dist/`.
+- `tool/cloud_mac_build.sh`: builds and packages. The results are placed in `cloud-dist/`. The iOS build always uses `/Applications/Xcode-26.6.app` and stops if the SDK is 27 or later; the macOS build uses the default Xcode of the cloud Mac. Set `IOS_DEVELOPER_DIR` to use another Xcode for iOS.
 - `tool/cloud_mac_env.sh`: version numbers shared by the two scripts. When you upgrade Flutter, change it together with `FLUTTER_VERSION` in the release workflow.
 
 ## Preparation
@@ -68,7 +68,9 @@ The last command returns a download address that is valid for 15 minutes. After 
 - **Cloud is grayed out**: the current project is not connected to a Git repository. Finish steps 1 and 2 first, and do not choose a personal folder as the project.
 - **There is no macOS option**: check whether your plan includes Cloud Agents and whether Privacy Mode is turned on.
 - **No machine is available**: the number of cloud Macs is limited during the beta. Try again later.
-- **The iOS platform is not installed**: change Xcode in `.cursor/environment.json` to `26.6` and try again.
+- **The iOS platform is not installed**: run `DEVELOPER_DIR=/Applications/Xcode-26.6.app/Contents/Developer xcodebuild -downloadPlatform iOS` and try again (several GB, no Apple ID needed).
+- **Xcode is not found**: the versions in the cloud image may have changed. Following the [official guide](https://docs.grok.com/build/agents-window/cloud-agent/macos), pin a version below 27 in `.cursor/environment.json`, build the environment again, and point `IOS_DEVELOPER_DIR` at it.
+- **The iOS version stays on a white screen**: 2.8.9 does this on iOS 27 devices when built with the iOS 27 SDK. Build again with the current script.
 - **The iOS version crashes as soon as it opens**: this happens when 2.8.6 or earlier is built with Xcode 27 (iOS 27 SDK). Use the code of 2.8.7 or later.
 - **The setup script times out**: the default limit is 90 minutes. You can change it with **Install timeout** in the environment settings.
 
