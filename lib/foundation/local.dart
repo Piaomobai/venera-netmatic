@@ -891,8 +891,9 @@ class LocalManager with ChangeNotifier {
       _refusedUntil[task.comicType] = DateTime.now().add(refusalPause);
     }
     scheduleMicrotask(() {
-      if (isQueueHead(task) && task.isError)
+      if (isQueueHead(task) && task.isError) {
         _startNextRunnable(avoidRefusing: true);
+      }
     });
   }
 

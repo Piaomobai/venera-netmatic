@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_saf/flutter_saf.dart';
 import 'package:rhttp/rhttp.dart';
 import 'package:venera_netmatic/foundation/app.dart';
-import 'package:venera_netmatic/foundation/cache_manager.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/js_engine.dart';
 import 'package:venera_netmatic/foundation/log.dart';
@@ -88,7 +87,6 @@ Future<void> init() async {
     await App.favorites.init();
     await App.local.init();
     App.local.autoStartDownloads = false;
-    CacheManager().setLimitSize(appdata.settings['cacheSize']);
     await _checkOldConfigs();
     return;
   }
@@ -115,11 +113,8 @@ Future<void> init() async {
   } catch (e, s) {
     Log.error("init", "$e\n$s");
   }
-  // Neither is worth stopping the app for.
-  await StartupTrace.track(
-    'image cache',
-    Future(() => CacheManager().setLimitSize(appdata.settings['cacheSize'])),
-  ).wait();
+  // The image cache is deliberately not opened here: it is optional, and opens
+  // when the first image needs it (test/startup_resilience_test.dart).
   await StartupTrace.track('old settings', _checkOldConfigs()).wait();
   unawaited(initOpdsServer().wait());
   if (App.isAndroid) {

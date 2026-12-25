@@ -6,6 +6,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:venera_netmatic/utils/io.dart';
 
 import 'app.dart';
+import 'appdata.dart';
 import 'log.dart';
 
 void _configureCacheDb(Database db) {
@@ -15,6 +16,9 @@ void _configureCacheDb(Database db) {
   db.execute('PRAGMA busy_timeout = 5000;');
 }
 
+/// Keeps downloaded images so they need not be fetched again. It is optional:
+/// the app reads comics from the network with or without it, so startup must
+/// not open it, and no failure here may reach a caller.
 class CacheManager {
   static String get cachePath => '${App.cachePath}/cache';
 
@@ -101,13 +105,23 @@ class CacheManager {
   }
 
   CacheManager._create() {
-    Directory(cachePath).createSync(recursive: true);
     _dbPath = '${App.dataPath}/cache.db';
+    try {
+      Directory(cachePath).createSync(recursive: true);
+    } catch (e, s) {
+      Log.error('Cache', 'Cannot create the cache folder: $e', s);
+    }
     _db = openDatabase(_dbPath);
-    _scanDir(_dbPath, cachePath).then((value) {
-      _currentSize = value;
-      checkCache();
-    });
+    final limit = appdata.settings['cacheSize'];
+    if (limit is int) setLimitSize(limit);
+    _scanDir(_dbPath, cachePath)
+        .then((value) {
+          _currentSize = value;
+          return checkCache();
+        })
+        .catchError((Object e, StackTrace s) {
+          Log.error('Cache', 'Cannot measure the cache: $e', s);
+        });
   }
 
   static const _schema = '''
@@ -120,16 +134,25 @@ class CacheManager {
     )
   ''';
 
+  /// SQLITE_ERROR (another table layout), SQLITE_CORRUPT and SQLITE_NOTADB.
+  static const _damagedCodes = {1, 11, 26};
+
   /// Opens the cache index. It only describes files that can be fetched again,
-  /// and it is opened during startup, so a damaged one is replaced rather than
-  /// allowed to stop the app from starting.
+  /// so a damaged one is replaced, and if none can be opened it is kept in
+  /// memory for this run.
   static Database openDatabase(String path) {
     Database open(String target) {
       final db = sqlite3.open(target);
       try {
         _configureCacheDb(db);
         db.execute(_schema);
-        ensureIndexes(db);
+        try {
+          ensureIndexes(db);
+        } on SqliteException catch (e, s) {
+          if (_damagedCodes.contains(e.resultCode)) rethrow;
+          // Such as a full disk or a lock: lookups are only slower without.
+          Log.error('Cache', 'Cannot index the cache: $e', s);
+        }
         return db;
       } catch (_) {
         db.dispose();
@@ -138,20 +161,38 @@ class CacheManager {
     }
 
     try {
-      return open(path);
-    } on SqliteException catch (e, s) {
-      Log.error('Cache', 'Replacing the damaged cache index: $e', s);
-    }
-    try {
-      for (final suffix in ['', '-wal', '-shm', '-journal']) {
-        final file = File('$path$suffix');
-        if (file.existsSync()) file.deleteSync();
+      try {
+        return open(path);
+      } on SqliteException catch (e, s) {
+        if (!_damagedCodes.contains(e.resultCode)) rethrow;
+        Log.error('Cache', 'Replacing the damaged cache index: $e', s);
       }
+      _deleteDatabase(path);
       return open(path);
     } catch (e, s) {
-      // Such as a full disk: keep the index in memory for this run.
-      Log.error('Cache', 'Cannot create the cache index: $e', s);
+      Log.error('Cache', 'Cannot open the cache index: $e', s);
       return open(':memory:');
+    }
+  }
+
+  static void _deleteDatabase(String path) {
+    for (final suffix in ['', '-wal', '-shm', '-journal']) {
+      final file = File('$path$suffix');
+      if (file.existsSync()) file.deleteSync();
+    }
+  }
+
+  void _onError(Object error, StackTrace stack) {
+    Log.error('Cache', 'Cache failed: $error', stack);
+    if (error is SqliteException &&
+        (error.resultCode == 11 || error.resultCode == 26)) {
+      try {
+        _db.dispose();
+        _deleteDatabase(_dbPath);
+      } catch (e, s) {
+        Log.error('Cache', 'Cannot replace the cache index: $e', s);
+      }
+      _db = openDatabase(_dbPath);
     }
   }
 
@@ -197,12 +238,17 @@ class CacheManager {
     }
     // Only listed once complete, so a concurrent reader (or the next launch
     // after being killed mid-write) never sees half a file.
-    _db.execute(
-      '''
-      INSERT OR REPLACE INTO cache (key, dir, name, expires) VALUES (?, ?, ?, ?)
-    ''',
-      [key, dir.toString(), name, expires],
-    );
+    try {
+      _db.execute(
+        '''
+        INSERT OR REPLACE INTO cache (key, dir, name, expires) VALUES (?, ?, ?, ?)
+      ''',
+        [key, dir.toString(), name, expires],
+      );
+    } catch (e, s) {
+      _onError(e, s);
+      return;
+    }
     if (_currentSize != null) {
       _currentSize = _currentSize! + data.length;
     }
@@ -214,6 +260,15 @@ class CacheManager {
   /// If cache is not found, it will return null.
   /// If cache is found, it will return the file, and update the expires time.
   Future<File?> findCache(String key) async {
+    try {
+      return await _findCache(key);
+    } catch (e, s) {
+      _onError(e, s);
+      return null;
+    }
+  }
+
+  Future<File?> _findCache(String key) async {
     var res = _db.select(
       '''
       SELECT * FROM cache
@@ -367,6 +422,8 @@ class CacheManager {
           }
         }
       }
+    } catch (e, s) {
+      _onError(e, s);
     } finally {
       _isChecking = false;
     }
@@ -374,6 +431,14 @@ class CacheManager {
 
   /// Delete cache by key.
   Future<void> delete(String key) async {
+    try {
+      await _delete(key);
+    } catch (e, s) {
+      _onError(e, s);
+    }
+  }
+
+  Future<void> _delete(String key) async {
     var res = _db.select(
       '''
       SELECT * FROM cache
@@ -407,11 +472,14 @@ class CacheManager {
 
   /// Delete all cache.
   Future<void> clear() async {
-    await Directory(cachePath).delete(recursive: true);
-    Directory(cachePath).createSync(recursive: true);
-    _db.execute('''
-      DELETE FROM cache
-    ''');
-    _currentSize = 0;
+    try {
+      final directory = Directory(cachePath);
+      if (await directory.exists()) await directory.delete(recursive: true);
+      directory.createSync(recursive: true);
+      _db.execute('DELETE FROM cache');
+      _currentSize = 0;
+    } catch (e, s) {
+      _onError(e, s);
+    }
   }
 }
