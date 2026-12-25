@@ -34,7 +34,7 @@ from gui_driver import App, GuiError
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PROFILES = ROOT / 'test' / 'fixtures' / 'profiles'
-LATEST_PUBLIC = 'v2.7.1'
+LATEST_PUBLIC = 'v2.8.10'
 
 # 侧栏图标没有文本，只能按窗口内的座标。
 NAV_X = 35
@@ -229,6 +229,9 @@ def killed(app, _):
 
 # 用户自己的数据：坏了也不能被悄悄清掉，原档要留得住。
 USER_FILES = ['history.db', 'local.db', 'local_favorite.db', 'appdata.json']
+# 旧数据里改过、不是默认值的设定。
+USER_SETTINGS = ['nasConnections', 'defaultNasConnectionId', 'webdav', 'language', 'color',
+                 'cacheSize', 'searchSources', 'followUpdatesFolder']
 OTHER_FILES = ['cache.db', 'cookie.db', 'scheduler.db', 'implicitData.json', 'syncdata.json',
                'downloading_tasks.json', 'comic_source/upgrade_fixture.js',
                'comic_source/upgrade_fixture.data', 'local_path', 'window_placement']
@@ -260,18 +263,31 @@ def one_bad_page(path):
     path.write_bytes(data)
 
 
-def damage(name, how):
+def damage(name, how, with_backup=True):
     def run(app, _):
         unpack(app)
         path = app.data / name
         for suffix in ('-wal', '-shm'):
             pathlib.Path(f'{path}{suffix}').unlink(missing_ok=True)
+        backup = pathlib.Path(f'{path}.bak')
+        saved = None
+        if name == 'appdata.json':
+            # 设定档有上一次存档的备份，坏了要从备份接回来，不能变回默认值。
+            backup.unlink(missing_ok=True)
+            if with_backup:
+                shutil.copy(path, backup)
+                saved = json.loads(backup.read_text())
         how(path)
         broken = path.read_bytes()
         opened(app)
         visit_every_page(app)
         restart(app)
-        if name in USER_FILES and broken:
+        if saved:
+            now = json.loads(path.read_text())
+            lost = [key for key in USER_SETTINGS if now['settings'].get(key) != saved['settings'][key]]
+            check(not lost, f'设定没有从备份接回来：{lost}')
+            check(now['searchHistory'] == saved['searchHistory'], '搜索记录没有从备份接回来')
+        elif name in USER_FILES and broken:
             kept = any(item.is_file() and item.read_bytes() == broken
                        for item in app.data.iterdir())
             check(kept, f'{name} 损坏后原档没有保留，用户无法救回数据')
@@ -284,6 +300,8 @@ for _name in USER_FILES + OTHER_FILES:
         _kinds |= {'别的表结构': other_schema, '中间页损坏': one_bad_page}
     for _kind, _how in _kinds.items():
         SCENARIOS[f'损坏：{_name}（{_kind}）'] = damage(_name, _how)
+        if _name == 'appdata.json':
+            SCENARIOS[f'损坏：{_name}（{_kind}，也没有备份）'] = damage(_name, _how, with_backup=False)
 
 
 # --- 缓存不可用 -------------------------------------------------------------
