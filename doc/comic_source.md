@@ -449,7 +449,7 @@ Headless 登录支持密码和 Cookie 两种方式。登录失败时必须抛出
                 // 类型：select、multi-select、dropdown
                 // select 只有一个选中值
                 // multi-select 可以有多个选中值或没有。`load` 函数会收到由选中值数组组成的 JSON 字符串
-                // dropdown 最多一个选中值。没有选中值时，`load` 函数收到 null
+                // dropdown 只有一个选中值。没有默认值时选中第一项
                 type: "select",
                 // 单个选项用 `-` 分隔值和文字，左边是值，右边是文字
                 options: [

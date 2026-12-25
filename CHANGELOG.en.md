@@ -16,6 +16,14 @@
 - **Comic folder**: when the record of the folder location cannot be read, the prompt says so; choose the folder again.
 - **Accessibility**: the icon buttons of the side bar have names that screen readers can read.
 - **Linux**: opening the reader no longer logs a battery exception on a system without a D-Bus system bus.
+- **Follow updates**: while the favorites database was damaged or unavailable, the chosen follow-updates folder was cleared from the settings.
+- **Search**: a multi-select search option without a default showed an error on the search page, and the default of a single-value option arrived wrapped in quotes.
+- **Downloads**: "Move To First" on a task that had just finished raised an error.
+- **Linux**: "Share" in the reader did nothing and now saves the file; text is copied to the clipboard when the system cannot share it.
+- **Linux**: the window sometimes stayed at 1280x720 instead of returning to its last size.
+- **Import**: the reason an import failed, such as a damaged archive, was covered by "Imported 0 comics".
+- **Export**: exporting app data left a temporary file in the cache, and the loading dialog stayed open when the export failed.
+- **Reader and interface**: long-press zoom, menu actions that finish after their page is closed, and covers that fail to load no longer leave unhandled exceptions.
 
 ### New
 

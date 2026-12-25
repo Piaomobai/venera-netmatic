@@ -77,7 +77,7 @@ abstract class BaseImageProvider<T extends BaseImageProvider<T>>
   @override
   ImageStreamCompleter loadImage(T key, ImageDecoderCallback decode) {
     final chunkEvents = StreamController<ImageChunkEvent>();
-    return MultiFrameImageStreamCompleter(
+    final completer = MultiFrameImageStreamCompleter(
       codec: _loadBufferAsync(key, chunkEvents, decode),
       chunkEvents: chunkEvents.stream,
       scale: 1.0,
@@ -89,6 +89,10 @@ abstract class BaseImageProvider<T extends BaseImageProvider<T>>
         );
       },
     );
+    // The page may be gone by the time loading fails. The failure is logged
+    // below either way, so it is not an unhandled one.
+    completer.addEphemeralErrorListener((_, _) {});
+    return completer;
   }
 
   Future<ui.Codec> _loadBufferAsync(

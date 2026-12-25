@@ -24,6 +24,7 @@ class ImportComic {
   Future<bool> cbz() async {
     var file = await selectFile(ext: ['cbz', 'zip', '7z', 'cb7']);
     Map<String?, List<LocalComic>> imported = {};
+    String? problem;
     if (file == null) {
       return false;
     }
@@ -33,10 +34,10 @@ class ImportComic {
       imported[selectedFolder] = [comic];
     } catch (e, s) {
       Log.error("Import Comic", e.toString(), s);
-      App.rootContext.showMessage(message: e.toString());
+      problem = e.toString();
     }
     controller.close();
-    return registerComics(imported, false);
+    return registerComics(imported, false, problem: problem);
   }
 
   Future<bool> multipleCbz() async {
@@ -64,16 +65,14 @@ class ImportComic {
           Log.error("Import Comic", e.toString(), s);
         }
       }
-      if (comics.isEmpty) {
-        App.rootContext.showMessage(message: "No valid comics found".tl);
-      } else if (failed > 0) {
-        App.rootContext.showMessage(
-          message: "Failed to import @a files".tlParams({'a': failed}),
-        );
-      }
+      final problem = failed > 0
+          ? "Failed to import @a files".tlParams({'a': failed})
+          : comics.isEmpty
+          ? "No valid comics found".tl
+          : null;
       imported[selectedFolder] = comics;
       controller.close();
-      return registerComics(imported, false);
+      return registerComics(imported, false, problem: problem);
     }
     return false;
   }
@@ -88,6 +87,7 @@ class ImportComic {
     }
 
     bool cancelled = false;
+    String? problem;
     var controller = showLoadingDialog(
       App.rootContext,
       onCancel: () {
@@ -190,11 +190,11 @@ class ImportComic {
       await File(cache).deleteIgnoreError();
     } catch (e, s) {
       Log.error("Import Comic", e.toString(), s);
-      App.rootContext.showMessage(message: e.toString());
+      problem = e.toString();
     }
     controller.close();
     if (cancelled) return false;
-    return registerComics(imported, copyToLocal);
+    return registerComics(imported, copyToLocal, problem: problem);
   }
 
   Future<bool> directory(bool single) async {
@@ -204,6 +204,7 @@ class ImportComic {
       return false;
     }
     Map<String?, List<LocalComic>> imported = {selectedFolder: []};
+    String? problem;
     try {
       if (single) {
         var result = await _checkSingleComic(path);
@@ -225,15 +226,16 @@ class ImportComic {
       }
     } catch (e, s) {
       Log.error("Import Comic", e.toString(), s);
-      App.rootContext.showMessage(message: e.toString());
+      problem = e.toString();
     }
-    return registerComics(imported, copyToLocal);
+    return registerComics(imported, copyToLocal, problem: problem);
   }
 
   Future<bool> localDownloads() async {
     var localDir = LocalManager().directory;
     Map<String?, List<LocalComic>> imported = {null: []};
     bool cancelled = false;
+    String? problem;
     var controller = showLoadingDialog(
       App.rootContext,
       onCancel: () {
@@ -272,15 +274,15 @@ class ImportComic {
 
       await scan(localDir, 0);
       if (!cancelled && imported[null]!.isEmpty) {
-        App.rootContext.showMessage(message: "No valid comics found".tl);
+        problem = "No valid comics found".tl;
       }
     } catch (e, s) {
       Log.error("Import Comic", e.toString(), s);
-      App.rootContext.showMessage(message: e.toString());
+      problem = e.toString();
     }
     controller.close();
     if (cancelled) return false;
-    return registerComics(imported, false);
+    return registerComics(imported, false, problem: problem);
   }
 
   static Future<bool> _hasRootImage(Directory directory) async {
@@ -487,10 +489,13 @@ class ImportComic {
     return result;
   }
 
+  /// [problem] says why something was not imported. It is shown in the same
+  /// message as the count, so that neither covers the other.
   Future<bool> registerComics(
     Map<String?, List<LocalComic>> importedComics,
-    bool copy,
-  ) async {
+    bool copy, {
+    String? problem,
+  }) async {
     try {
       LocalManager().requireCatalog();
       if (copy) {
@@ -518,9 +523,14 @@ class ImportComic {
           }
         }
       }
+      final nothing = importedCount == 0 && problem != null;
       App.rootContext.showMessage(
-        message: "Imported @a comics".tlParams({'a': importedCount}),
+        message: [
+          if (!nothing) "Imported @a comics".tlParams({'a': importedCount}),
+          ?problem,
+        ].join('\n'),
       );
+      if (nothing) return false;
     } on LibraryUnavailableException catch (e) {
       App.rootContext.showMessage(message: e.toString());
       return false;

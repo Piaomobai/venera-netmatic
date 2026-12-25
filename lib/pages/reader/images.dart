@@ -1172,13 +1172,12 @@ class _ContinuousModeState extends State<_ContinuousMode>
       context.readerScaffold.addImageFavorite();
       return;
     }
-    double target;
-    if (photoViewController.scale !=
-        photoViewController.getInitialScale?.call()) {
-      target = photoViewController.getInitialScale!.call()!;
-    } else {
-      target = photoViewController.getInitialScale!.call()! * 1.75;
-    }
+    // Null while the images are being replaced: nothing to zoom.
+    final initialScale = photoViewController.getInitialScale?.call();
+    if (initialScale == null) return;
+    final target = photoViewController.scale != initialScale
+        ? initialScale
+        : initialScale * 1.75;
     var size = MediaQuery.of(context).size;
     photoViewController.animateScale?.call(
       target,
@@ -1192,7 +1191,9 @@ class _ContinuousModeState extends State<_ContinuousMode>
     if (!appdata.settings['enableLongPressToZoom'] || delayedIsScrolling) {
       return;
     }
-    double target = photoViewController.getInitialScale!.call()! * 1.75;
+    final initialScale = photoViewController.getInitialScale?.call();
+    if (initialScale == null) return;
+    double target = initialScale * 1.75;
     var size = reader.size;
     Offset zoomPosition;
     if (appdata.settings['longPressZoomPosition'] != 'center') {
@@ -1213,10 +1214,11 @@ class _ContinuousModeState extends State<_ContinuousMode>
     if (!appdata.settings['enableLongPressToZoom']) {
       return;
     }
-    double target = photoViewController.getInitialScale!.call()!;
+    isLongPressing = false;
+    final target = photoViewController.getInitialScale?.call();
+    if (target == null) return;
     photoViewController.animateScale?.call(target);
     onScaleUpdate(target);
-    isLongPressing = false;
   }
 
   @override

@@ -134,6 +134,7 @@ class _LeftBarState extends State<_LeftBar> implements FolderList {
                 text: 'Create Folder'.tl,
                 onClick: () {
                   newFolder().then((value) {
+                    if (!mounted) return; // The page was left meanwhile.
                     setState(() {
                       folders = LocalFavoritesManager().folderNames;
                     });
@@ -145,6 +146,7 @@ class _LeftBarState extends State<_LeftBar> implements FolderList {
                 text: 'Sort'.tl,
                 onClick: () {
                   sortFolders().then((value) {
+                    if (!mounted) return; // The page was left meanwhile.
                     setState(() {
                       folders = LocalFavoritesManager().folderNames;
                     });

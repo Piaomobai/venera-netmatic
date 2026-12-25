@@ -701,7 +701,11 @@ class SearchOptions {
 
   const SearchOptions(this.options, this.label, this.type, this.defaultVal);
 
-  String get defaultValue => defaultVal ?? options.keys.firstOrNull ?? "";
+  /// A multi-select value is a JSON list, and none selected is valid. The
+  /// other types always have one value selected.
+  String get defaultValue =>
+      defaultVal ??
+      (type == 'multi-select' ? '[]' : options.keys.firstOrNull ?? "");
 }
 
 typedef CategoryComicsLoader =

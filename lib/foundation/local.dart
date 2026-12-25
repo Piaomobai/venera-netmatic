@@ -1056,7 +1056,8 @@ class LocalManager with ChangeNotifier {
   }
 
   void moveToFirst(DownloadTask task) {
-    if (downloadingTasks.first != task) {
+    // The menu stays open while downloads finish, so it may be gone by now.
+    if (downloadingTasks.indexOf(task) > 0) {
       var shouldResume = !downloadingTasks.first.isPaused;
       downloadingTasks.first.pause();
       downloadingTasks.remove(task);

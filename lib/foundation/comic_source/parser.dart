@@ -868,6 +868,18 @@ class ComicSourceParser {
     }
   }
 
+  /// The value passed to `load`: a multi-select takes a JSON list, the other
+  /// types the value itself.
+  String? _searchDefault(Object? type, Object? value) {
+    if (value == null) return null;
+    if (type == 'multi-select') {
+      if (value is List) return jsonEncode(value);
+      final text = value.toString();
+      return text.startsWith('[') ? text : jsonEncode([text]);
+    }
+    return value is String ? value : jsonEncode(value);
+  }
+
   SearchPageData? _loadSearchData() {
     if (!_checkExists("search")) return null;
     var options = <SearchOptions>[];
@@ -887,7 +899,7 @@ class ComicSourceParser {
           map,
           element["label"],
           element['type'] ?? 'select',
-          element['default'] == null ? null : jsonEncode(element['default']),
+          _searchDefault(element['type'], element['default']),
         ),
       );
     }

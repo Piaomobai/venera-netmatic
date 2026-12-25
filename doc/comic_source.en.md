@@ -453,7 +453,7 @@ This part is used to load comics of a category.
                 // type: select, multi-select, dropdown
                 // For select, there is only one selected value
                 // For multi-select, there are multiple selected values or none. The `load` function will receive a json string which is an array of selected values
-                // For dropdown, there is one selected value at most. If no selected value, the `load` function will receive a null
+                // dropdown has one selected value. Without a default, the first option is selected
                 type: "select",
                 // For a single option, use `-` to separate the value and text, left for value, right for text
                 options: [

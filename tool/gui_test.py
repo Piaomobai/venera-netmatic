@@ -539,6 +539,9 @@ def download_flow(app, _):
     app.wait_until(lambda: 'Comic 41' in world.files.get(index, b'').decode(), '上传到 NAS', 60)
     pages = [name for name in world.files if '/Comic 41/' in name and not name.endswith('cover.png')]
     check(len(pages) == 18, f'NAS 上应有 3 章共 18 页，实际 {len(pages)}')
+    # 索引写完后任务还要放开写锁才算完成，这时断网会让它停在队列里。
+    app.wait_until(lambda: query(app, 'local.db', "select 1 from comics where title = 'Comic 41'"),
+                   '下载任务完成', 30)
     world.close()
     restart(app)
     app.tap('本地')
@@ -619,6 +622,7 @@ def export_flow(app, _):
     time.sleep(4)  # 系统的文件窗口，读不到内容，只能按位置
     app.click_screen(1047, 771)  # 保存到个人文件夹，缺省名称 data.venera
     app.wait_until(lambda: (app.home / 'data.venera').exists(), '导出的文件')
+    app.wait_until(lambda: not list(app.cache.glob('*.venera')), '缓存里的暂存档删掉')
     app.wait_for('导入应用数据')
     time.sleep(1)
     app.kill()

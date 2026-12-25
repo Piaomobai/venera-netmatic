@@ -11,6 +11,7 @@ import 'package:venera_netmatic/utils/ext.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart' as s;
 import 'package:file_selector/file_selector.dart' as file_selector;
+import 'package:venera_netmatic/utils/translations.dart';
 import 'package:venera_netmatic/utils/file_type.dart';
 
 export 'dart:io';
@@ -510,7 +511,12 @@ class Share {
     required String mime,
   }) {
     filename = sanitizeFileNameWithExtension(filename);
-    if (!App.isWindows) {
+    if (App.isLinux) {
+      // Linux has no way to share a file, so let the user save it.
+      saveFile(data: data, filename: filename).catchError((Object e, s) {
+        Log.error('Share', e.toString(), s as StackTrace);
+      });
+    } else if (!App.isWindows) {
       s.SharePlus.instance.share(
         s.ShareParams(
           files: [s.XFile.fromData(data, mimeType: mime)],
@@ -525,8 +531,15 @@ class Share {
     }
   }
 
-  static void shareText(String text) {
-    s.SharePlus.instance.share(s.ShareParams(text: text));
+  static void shareText(String text) async {
+    try {
+      await s.SharePlus.instance.share(s.ShareParams(text: text));
+    } catch (e, s) {
+      // For example Linux without a mail app.
+      Log.error('Share', e.toString(), s);
+      await Clipboard.setData(ClipboardData(text: text));
+      App.rootContext.showMessage(message: "Copied".tl);
+    }
   }
 }
 

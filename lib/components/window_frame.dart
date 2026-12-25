@@ -555,6 +555,19 @@ class WindowPlacement {
     }
   }
 
+  /// The window manager may answer late with the size the window was created
+  /// with (1280x720 on Linux), which would then be saved. Asks again for a
+  /// second after the window is shown.
+  Future<void> keepSize() async {
+    if (isMaximized) return;
+    for (var i = 0; i < 10; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      if ((await windowManager.getBounds()).size != rect.size) {
+        await windowManager.setSize(rect.size);
+      }
+    }
+  }
+
   Future<void> writeToFile() async {
     var file = File("${App.dataPath}/window_placement");
     await file.writeAsString(
