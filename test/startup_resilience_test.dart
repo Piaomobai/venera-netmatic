@@ -1,8 +1,10 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:venera_netmatic/foundation/app.dart';
+import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/foundation/cache_manager.dart';
 import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/network/cookie_jar.dart';
@@ -188,6 +190,19 @@ void main() {
       final code = File(source).readAsStringSync();
       expect(code, isNot(contains('CacheManager()')), reason: source);
       expect(code, isNot(contains("cache_manager.dart")), reason: source);
+    }
+  });
+
+  test('an unreadable synced settings file does not stop saving', () async {
+    File('${directory.path}/syncdata.json').writeAsBytesSync([0xff, 0xfe, 0]);
+    App.dataPath = directory.path;
+    await appdata.saveData(false);
+    for (final name in ['syncdata.json', 'appdata.json']) {
+      expect(
+        jsonDecode(File('${directory.path}/$name').readAsStringSync()),
+        containsPair('settings', isA<Map>()),
+        reason: name,
+      );
     }
   });
 
