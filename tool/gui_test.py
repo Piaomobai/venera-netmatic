@@ -638,7 +638,8 @@ def export_flow(app, _):
     time.sleep(1)
     go(app, '主页')
     expect_library(app)
-    expect_settings(app, before)
+    # NAS 与 WebDAV 连线只属于原来的装置，不跟着导入。
+    expect_settings(app, before | {'nasConnections': [], 'defaultNasConnectionId': None, 'webdav': []})
 
 
 # --- 磁盘、文件夹、网络 -----------------------------------------------------
@@ -768,9 +769,16 @@ def write_bus_config(folder):
     return str(config)
 
 
+def free_displays():
+    """自己分配屏幕编号：同时跑很多个 xvfb-run -a 会抢到同一个。跳过别的程序或另一批测试在用的。"""
+    first = 200
+    while any(pathlib.Path(f'/tmp/.X{first + index}-lock').exists() for index in range(len(SCENARIOS))):
+        first += len(SCENARIOS)
+    return first
+
+
 def launch(name, options):
-    # 自己分配屏幕编号：同时跑很多个 xvfb-run -a 会抢到同一个。
-    display = str(int(os.environ.get('GUI_DISPLAY', '200')) + list(SCENARIOS).index(name))
+    display = str(options.first_display + list(SCENARIOS).index(name))
     command = ['xvfb-run', '-n', display, '-s', '-screen 0 1280x800x24', 'dbus-run-session', '--config-file', options.bus_config, '--',
                options.python, __file__, '--worker', name, '--executable', options.executable]
     if options.previous_executable:
@@ -780,7 +788,7 @@ def launch(name, options):
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                text=True, start_new_session=True)
     try:
-        output, _ = process.communicate(timeout=int(os.environ.get('GUI_TIMEOUT', '240')))
+        output, _ = process.communicate(timeout=240)
     except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGKILL)  # 连同它的屏幕和 App 一起结束
         return {'name': name, 'state': 'failed', 'detail': '240 秒内没有跑完', 'seconds': 240}
@@ -824,6 +832,7 @@ def main():
     results = []
     shared = tempfile.TemporaryDirectory(prefix='venera-gui-bus-')
     options.bus_config = write_bus_config(pathlib.Path(shared.name))
+    options.first_display = free_displays()
     with shared, concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
         for result in pool.map(lambda name: launch(name, options), names):
             results.append(result)

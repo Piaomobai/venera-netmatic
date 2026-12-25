@@ -4,10 +4,12 @@
 页面打不开都看得出来。需要 xvfb、dbus、openbox、xdotool、ImageMagick 和
 python3-pyatspi；gui_test.py 会检查并代为启动 xvfb 与 dbus。
 """
+import ctypes
 import os
 import pathlib
 import re
 import signal
+import struct
 import subprocess
 import time
 
@@ -18,6 +20,20 @@ WINDOW = ['10', '10', '900', '600']
 
 class GuiError(AssertionError):
     pass
+
+
+def request_close(window):
+    """请窗口管理器关闭这个窗口，等于按任务栏上的“关闭”。"""
+    x11 = ctypes.CDLL('libX11.so.6')
+    x11.XOpenDisplay.restype = ctypes.c_void_p
+    x11.XDefaultRootWindow.restype = x11.XInternAtom.restype = ctypes.c_ulong
+    display = ctypes.c_void_p(x11.XOpenDisplay(None))
+    # XClientMessageEvent：type、serial、send_event、display、window、message_type、format、data[5]
+    event = struct.pack('@iLiPLLi5l24l', 33, 0, 1, display.value, window,
+                        x11.XInternAtom(display, b'_NET_CLOSE_WINDOW', 0), 32, 0, 2, *[0] * 27)
+    x11.XSendEvent(display, ctypes.c_ulong(x11.XDefaultRootWindow(display)), 0,
+                   ctypes.c_long(0x180000), event)
+    x11.XCloseDisplay(display)
 
 
 class App:
@@ -179,16 +195,18 @@ class App:
     # --- 结束 -------------------------------------------------------------
 
     def close(self, timeout=20):
-        """像用户一样关窗口（Alt+F4），会走保存进度的流程。"""
-        subprocess.run(['xdotool', 'windowactivate', '--sync', self.window(),
-                        'key', 'alt+F4'], check=True, timeout=10)
+        """像用户一样关窗口，会走保存进度的流程。
+
+        直接向窗口送出关闭请求；模拟 Alt+F4 按键偶尔会送不到 App。
+        """
+        request_close(int(self.window()))
         try:
             self.process.wait(timeout)
         except subprocess.TimeoutExpired:
             raise GuiError(f'关闭窗口后 {timeout} 秒 App 还没结束；{self._why_open()}') from None
 
     def _why_open(self):
-        """分辨是按键没送到、App 还在画面上等什么，还是结束到一半卡住。"""
+        """分辨是请求没送到、App 还在画面上等什么，还是结束到一半卡住。"""
         threads = []
         for task in pathlib.Path(f'/proc/{self.process.pid}/task').iterdir():
             try:
@@ -200,12 +218,12 @@ class App:
                                capture_output=True, text=True).stdout.split()
         again = '没有窗口了'
         if found:
-            subprocess.run(['xdotool', 'windowactivate', found[-1], 'key', 'alt+F4'], timeout=10)
+            request_close(int(found[-1]))
             try:
                 self.process.wait(8)
-                again = '窗口还在，再按一次 Alt+F4 就结束了'
+                again = '窗口还在，再关一次就结束了'
             except subprocess.TimeoutExpired:
-                again = '窗口还在，再按一次 Alt+F4 也没有结束'
+                again = '窗口还在，再关一次也没有结束'
         return f'{again}；线程 {threads}'
 
     def kill(self):
