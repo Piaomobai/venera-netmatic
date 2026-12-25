@@ -19,7 +19,11 @@ class _AppSettingsState extends State<AppSettings> {
         ),
         ListTile(
           title: Text("Storage Path for local comics".tl),
-          subtitle: Text(LocalManager().path, softWrap: false),
+          subtitle: LocalManager().unavailablePath == null
+              ? Text(LocalManager().path, softWrap: false)
+              : Text(
+                  "${LocalManager().path}\n${"Not accessible: @path. Set it again to restore access.".tlParams({'path': LocalManager().unavailablePath!})}",
+                ),
           trailing: IconButton(
             icon: const Icon(Icons.copy),
             onPressed: () {
