@@ -50,7 +50,7 @@ The `description` field is optional.
 
 ### Preparation
 
-- Install Venera. Using flutter to run the project is recommended since it's easier to debug.
+- Install Venera Netmatic. Using flutter to run the project is recommended since it's easier to debug.
 - An editor that supports javascript.
 - Download template and venera javascript api from [here](https://github.com/venera-app/venera-configs).
 

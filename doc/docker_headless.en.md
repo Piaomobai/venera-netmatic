@@ -2,7 +2,7 @@
 
 [简体中文](docker_headless.md) | **English**
 
-This setup still uses the Flutter Linux desktop engine. The container starts an Xvfb virtual display, Mesa software rendering, and a session D-Bus. The host needs only Docker Engine and Compose v2, not a desktop. It is not yet a pure Dart service, nor a runtime free of graphics dependencies.
+This setup still uses the Flutter Linux desktop engine. The container starts an Xvfb virtual display, Mesa software rendering, and a session D-Bus. The host needs only Docker Engine and Compose v2, not a desktop. The image therefore includes graphics libraries.
 
 The bundled key generator, verification scripts, and client example use Python 3. The Python runtime that the production service needs is already in the image.
 
@@ -51,7 +51,7 @@ An empty data volume can answer status queries, but it has no comic sources, acc
 3. Check `local_path`, the download queue, and local media paths in the copy. Absolute macOS or Windows paths do not work on Linux. The container should use `/data/local`; an external comic directory must be mounted separately and configured with its path inside the container. Do not hand an unmigrated queue to scheduled tasks.
 4. After starting, check the configuration with `sources list`, `nas list`, and `nas test`. SMB, SFTP, FTP, and WebDAV need the NAS to be reachable from the container network. `localhost` inside a container refers to that container.
 
-You can also download comics already on a NAS into the container's empty local library with `nas library` and `nas download`. When migrating existing local media, verify a small sample and the path mapping first. Automatic migration of data directories between systems is not implemented.
+You can also download comics already on a NAS into the container's empty local library with `nas library` and `nas download`. When migrating existing local media, verify a small sample and the path mapping first. Data directories are not migrated between operating systems automatically.
 
 If you replace the named data volume with a bind mount, the directory and comic files must be readable and writable by UID 10001. The API should still mount only the IPC volume and must not share the app data directory. Stop the worker before backing up, to avoid copying a database that is being written. `docker compose down` keeps named volumes; `down --volumes` deletes the data.
 
@@ -89,7 +89,7 @@ Responses are wrapped as `{"ok":true,"data":...}`. `result` in a command's final
 
 ### AI output rules
 
-By default the gateway returns results unchanged. If a particular AI model refuses to continue a conversation because of tag text, you can turn on tag filtering and set lists in the Compose project's `.env`:
+By default the gateway returns results unchanged. To hide some tags from an AI client, you can turn on tag filtering and set lists in the Compose project's `.env`:
 
 ```dotenv
 VENERA_AI_HIDE_TAGS=true
@@ -191,7 +191,7 @@ python3 tool/headless_compose_smoke.py
 
 The first two tests use a separate configuration and local HTTP/WebDAV fixtures, and cover searching, real image downloads, NAS uploads and downloads, scheduling, recovery from cancellation, and the multi-process service. auth-self-test verifies login, switching accounts, logout, renewal, rollback on cancellation, restarts, and credential redaction. The Compose test creates a separate project, a temporary key, and test volumes, and checks permissions, mount isolation, health checks, and persistence across container restarts. When it finishes it deletes only the test volumes it created, and it uses no production data.
 
-The GitHub Actions workflow `Headless Docker` builds the amd64 images and runs the four checks above. It does not push images or publish a version. To save Actions minutes it does not run automatically on pushes or pull requests; run it manually from the Actions page (Run workflow) when needed. Before a real release you still need to verify actual source logins and the NAS protocols you use on the target NAS architecture, Docker version, network, and storage permissions. Fixtures are no substitute for these environment checks.
+These checks use mock services. Before relying on a deployment, verify your actual comic source logins and NAS protocols on the target device.
 
 ## Deploying on a device without network access
 

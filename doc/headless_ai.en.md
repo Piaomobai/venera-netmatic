@@ -4,11 +4,11 @@
 
 This page explains how to let an AI assistant (Claude, ChatGPT, a local model, and so on) query comic sources, the library, and the download queue through Headless. It covers MCP access, waiting and retrying, request throttling, and optional output rules. For the commands themselves, see [Headless CLI](headless_doc.en.md); for deployment, see [Docker and the headless service](docker_headless.en.md).
 
-## Design principles
+## Basic behavior
 
-- **Output is unchanged by default.** The gateway returns the worker's results as they are, without rewriting or filtering tags or titles. A tag does not directly represent the content, and users decide for themselves whether they want a comic.
-- **All filtering is optional.** Every "output rule" below is off by default and takes effect only when you explicitly enable it. They are meant for cases where a particular model refuses to continue a conversation because of certain tags. The rules only decide which data is returned to that client; they never replace a tag with a different claim.
-- **One worker, many clients.** AI, scripts, and scheduled tasks share the same worker and command queue. There is no need to run another process for AI.
+- By default the gateway returns the worker's results as they are.
+- [Output rules](#output-rules-optional-all-off-by-default) are off by default. When enabled, they affect only the data returned to that client.
+- AI, scripts, and scheduled tasks share the same worker and command queue. There is no need to run another process for AI.
 
 ## Ways to connect
 
@@ -237,7 +237,7 @@ Submitting `{"args":["help","search"]}` through the API does the same. `help` wi
 
 ## Output rules (optional, all off by default)
 
-A particular model may refuse to continue a conversation just because of tag text. In that case you can enable output rules for that AI client only. They apply only to results that pass through the gateway. The app, the CLI when run directly, and the database still use the original data.
+To hide some content from a particular AI client, you can enable output rules for that client only. They apply only to results that pass through the gateway. The app, the CLI when run directly, and the database still use the original data.
 
 | Key (configuration file) | Environment variable (default client) | Effect |
 |---|---|---|

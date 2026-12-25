@@ -12,6 +12,11 @@
 
 - Added scripts for [building the Windows, Linux, and Android versions](doc/cloud_build.en.md) on a cloud machine, and a script that signs the APKs on the computer holding the key and checks the certificate.
 
+### Documentation
+
+- Added download and install instructions to the README and updated the feature list.
+- Tidied the README and documentation: removed outdated content and development notes, and removed the 2.7.2 fix acceptance checklist. No changes to the app itself.
+
 ## 2.8.8+35 — 2026-12-23
 
 This version fixes two small problems in the interface on all platforms. Headless is unchanged: removing a download task there still keeps the downloaded files.
@@ -180,7 +185,7 @@ This version fixes problems found in the full code review of 2.7.6 (except sched
 - NAS write locks record the holding device, platform, and start time, and the error message shows the holding device when the lock cannot be acquired. A lock left when a device was killed during an upload can be removed by tapping the lock icon under "Settings → NAS Storage" and confirming. Headless adds `nas lock` (read-only) and `nas unlock --yes`, and the same commands work over the HTTP gateway and MCP. When an upload fails, the original error is reported first and no longer hidden by an error from releasing the lock. See [Multi-device sync and recovery](doc/webdav_sync.en.md#write-conflicts-and-dropped-connections).
 - When a comic source request times out and the original request never ends, the source recovers automatically after being busy for at most 3 minutes, so a long-running Headless worker does not permanently lose that source.
 - When closing the window of the desktop version, saving reading and download progress waits at most 5 seconds, so a stuck disk or network mount no longer prevents the window from closing.
-- The fix acceptance checklist was renamed to [doc/review_2.7.2.md](doc/review_2.7.2.en.md), matching the version it covers.
+- The fix acceptance checklist was renamed to `doc/review_2.7.2.md`, matching the version it covers.
 
 ## 2.7.2+22 — 2026-12-12
 

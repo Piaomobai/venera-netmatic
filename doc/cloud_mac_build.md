@@ -2,9 +2,9 @@
 
 **简体中文** | [English](cloud_mac_build.en.md)
 
-本机磁盘不足、不想安装 Xcode 时，可以在 Grok Build 的云端 Mac 上构建。构建产物是未签名的 iOS IPA 和 macOS ZIP，文件名与内容同 [发布工作流](../.github/workflows/test-release.yml) 一致。
+不想在本机安装 Xcode 时，可以在 Grok Build 的云端 Mac 上构建。构建产物是未签名的 iOS IPA 和 macOS ZIP，文件名与内容同 [发布工作流](../.github/workflows/test-release.yml) 一致。
 
-> 2026-12-23 已用 Grok Build 的云端 Mac 构建出 2.8.6 的 IPA 和 macOS ZIP。Grok Build 的云端 Mac 仍是测试版，界面可能变化，以[官方说明](https://docs.grok.com/build/agents-window/cloud-agent/macos)为准。
+> Grok Build 的云端 Mac 仍是测试版，界面可能变化，以[官方说明](https://docs.grok.com/build/agents-window/cloud-agent/macos)为准。
 
 ## 适用平台
 
@@ -16,7 +16,7 @@
 
 ## 相关文件
 
-- `.cursor/environment.json`：把云端环境设为 macOS，指定 Xcode 16.4（与发布工作流的 `macos-15` 相同），并运行安装脚本。Grok Build 沿用 Cursor 的目录名。2026-12-23 实际构建用的是 Xcode 27.2，没有按这里的指定；实际版本以构建日志开头的 `xcodebuild -version` 为准。
+- `.cursor/environment.json`：把云端环境设为 macOS，指定 Xcode 16.4（与发布工作流的 `macos-15` 相同），并运行安装脚本。Grok Build 沿用 Cursor 的目录名。云端不一定使用这里指定的版本，实际版本以构建日志开头的 `xcodebuild -version` 为准。
 - `tool/cloud_mac_setup.sh`：安装 Flutter 3.47.3（核对 SHA-256）、Rust 和 Dart 依赖。可以重复运行。
 - `tool/cloud_mac_build.sh`：构建并打包，结果放在 `cloud-dist/`。
 - `tool/cloud_mac_env.sh`：两个脚本共用的版本号。升级 Flutter 时，与发布工作流的 `FLUTTER_VERSION` 一起修改。

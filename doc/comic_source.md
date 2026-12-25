@@ -48,7 +48,7 @@ JSON 文件的格式如下：
 
 ### 准备
 
-- 安装 Venera。建议用 Flutter 运行项目，便于调试。
+- 安装 Venera Netmatic。建议用 Flutter 运行项目，便于调试。
 - 一个支持 JavaScript 的编辑器。
 - 从[这里](https://github.com/venera-app/venera-configs)下载模板和 Venera JavaScript API。
 

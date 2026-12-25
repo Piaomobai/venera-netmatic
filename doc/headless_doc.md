@@ -16,7 +16,7 @@ macOS 需要直接调用应用内的可执行文件，例如：
 "Venera Netmatic.app/Contents/MacOS/Venera Netmatic" --headless --json help
 ```
 
-macOS 的 headless 从原生入口启动独立 Flutter 引擎，跳过主窗口与菜单加载，并禁止应用激活。连续执行 CLI 命令不会弹出黑色窗口、抢占前台或出现临时 Dock 图标。
+macOS 上运行 headless 不会弹出窗口、抢占前台或出现 Dock 图标。
 
 Windows 的可执行文件为 `venera-netmatic.exe`。在 PowerShell 中从解压目录运行 `.\venera-netmatic.exe --headless --json help`。下文的独立 CLI 示例可用对应平台的可执行文件路径替换。常驻 worker 在 Linux/macOS 使用 Unix socket，在 Windows 使用本机 TCP，见 [统一服务入口](#统一服务入口)。
 
@@ -41,7 +41,7 @@ Windows 的可执行文件为 `venera-netmatic.exe`。在 PowerShell 中从解�
 | 124 | 超时 |
 | 130 | 收到取消信号 |
 
-未传入 `--json` 时，保留旧版 `[CLI PRINT] ` 前缀。原有命令名称保留；失败的退出码已修正。`updatesubscribe` 的最终数据现在包含计数和 `comics` 字段，集成脚本应按新结构读取。
+未传入 `--json` 时，输出带 `[CLI PRINT] ` 前缀。`updatesubscribe` 的最终数据包含计数和 `comics` 字段。
 
 ## 全局选项
 
@@ -373,7 +373,7 @@ serve 启动后发送 `state: ready` 进度事件，持续检查到期任务，�
 
 收到 SIGINT/SIGTERM 时协作取消；下载暂停并保存，NAS 在当前文件操作安全结束后停止。进度输出与最终结果可能有时间间隔。用 `jobs get` 检查原作业、用 `scheduler history` 检查调度结果；它们分别记录传输作业和定时运行。
 
-## 原有更新命令
+## 更新命令
 
 ```bash
 ./venera_netmatic --headless --json updatescript all
@@ -381,25 +381,4 @@ serve 启动后发送 `state: ready` 进度事件，持续检查到期任务，�
 ./venera_netmatic --headless --json updatesubscribe --update-comic-by-id-type comic-id mysource
 ```
 
-保留原有功能。批量更新有失败项时返回非零退出码；订阅返回检查数量、更新数量、错误数量和更新漫画列表。
-
-## 验证
-
-完整 Flutter 测试覆盖参数、错误结果、跨进程锁、队列等待、取消、定时任务批处理和既有 GUI/下载/NAS 功能。
-
-真实桌面 CLI 的本机测试入口：
-
-```bash
-python3 tool/headless_smoke_test.py \
-  --executable '/absolute/path/to/venera_netmatic' \
-  --profile-root '/directory/the/application/can/write'
-```
-
-该测试在指定根目录下创建并清理独立配置，启动本机 HTTP/WebDAV 测试服务，不使用真实漫画源账号或 NAS。macOS 沙盒应用请将 profile-root 放在应用容器中。每个平台和架构需分别执行。
-
-macOS 另提供窗口和焦点回归检查，覆盖快速重复命令、查询错误及常驻任务超时。它会检查 WindowServer 窗口、前台激活事件和应用激活策略：
-
-```bash
-swiftc -o /tmp/headless-window-probe tool/headless_window_probe.swift
-/tmp/headless-window-probe '/absolute/path/to/Venera Netmatic' '/writable/profile/root'
-```
+批量更新有失败项时返回非零退出码；订阅返回检查数量、更新数量、错误数量和更新漫画列表。

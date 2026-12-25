@@ -2,7 +2,7 @@
 
 **简体中文** | [English](headless_auth.en.md)
 
-账号操作由持有数据目录锁的 Flutter worker 执行。AI 和 API 网关不直接读写账号文件。以下命令和接口已经实现；密码登录及 Cookie 登录取决于源提供的能力，WebView/验证码交互返回 `interaction_required`。
+账号操作由持有数据目录锁的 Flutter worker 执行。AI 和 API 网关不直接读写账号文件。密码登录及 Cookie 登录取决于源提供的能力，WebView/验证码交互返回 `interaction_required`。
 
 ## 准备与选源
 
@@ -108,13 +108,4 @@ Content-Type: application/json
 
 普通 `/v1/commands` 可提交状态、退出、校验和重认证命令；登录必须使用专用接口，不能通过命令请求读取 worker 本机凭据文件。API 网关只在内存中转发凭据，worker 的请求日志只记录命令、源和期限。排队中的凭据在取消、过期、完成或关闭时释放；重启后未完成的账号操作标为 `interrupted`，必须显式重提。
 
-为兼容源的自动重登，账号密码/token 仍保存在 worker 的源数据文件中，Cookie 保存在配置目录的 SQLite 中，均为明文、权限 `0600`；源目录权限 `0700`，写入采用临时文件原子替换。整个配置目录和备份应仅对部署账号开放，不能放进 Git、镜像、普通任务日志或交给 AI。API 密钥只交给可信客户端；远程连接应使用 TLS。
-
-## 验证
-
-```bash
-python3 tool/headless_auth_smoke.py --executable /absolute/path/to/venera_netmatic --profile-root /private/test-root
-docker run --rm venera-headless-worker:local --auth-self-test
-```
-
-上述自动化脚本使用隔离配置、假账号和回环模拟 API，覆盖首次登录、换号失败和重试、校验、续期合并、退出、取消、超时、worker 崩溃和输出脱敏。`--picacg-script /path/to/picacg.js` 可使用真实源脚本对模拟 API 验证；不读取其 `.data`。该脚本不连接真实服务器；真实服务器需使用单独的隔离配置联测。
+为兼容源的自动重登，账号密码/token 保存在 worker 的源数据文件中，Cookie 保存在配置目录的 SQLite 中，均为明文、权限 `0600`；源目录权限 `0700`，写入采用临时文件原子替换。整个配置目录和备份应仅对部署账号开放，不能放进 Git、镜像、普通任务日志或交给 AI。API 密钥只交给可信客户端；远程连接应使用 TLS。

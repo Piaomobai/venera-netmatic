@@ -1,4 +1,4 @@
-# Scheduled tasks, ranking monitoring, and silent incremental downloads
+# Scheduled tasks, ranking monitoring, and incremental downloads
 
 [简体中文](scheduled_tasks.md) | **English**
 
@@ -13,8 +13,6 @@ Scheduled tasks automatically scan the ranking lists of comic sources, download 
 | Run now, edit, run history, delete | The menu on the right of a task |
 | Stop the running task | The stop button at the top right of the task list |
 | File management | The "Storage" card on the home page, for disk usage and deleting comics or chapters |
-
-Since 2.8.6 the navigation rail no longer shows the scheduled tasks icon. Use the home page card instead.
 
 ## Task types
 
@@ -137,26 +135,3 @@ Downloaded comics are stored in folders by source and author:
 Comics downloaded by older versions stay where they are and keep working. They are not moved to the new layout. On the "Local" page you can turn on "Group by source", and search by source or author name.
 
 The download queue is stored in `downloading_tasks.json` and image progress in `progress-<plan ID>.json`, saved every 16 pages or when more than 5 seconds have passed. After the app is killed, a few unrecorded pages may have to be downloaded again.
-
-## Development notes
-
-The code is in `lib/foundation/scheduler/`, and the interface in `lib/pages/scheduler/`:
-
-```text
-cron.dart                   parses and evaluates cron expressions, pure Dart
-schedule.dart               schedules, pure Dart
-task.dart                   task definitions, run records, task type registry
-store.dart                  SQLite storage (scheduler.db)
-engine.dart                 periodic check, due tasks, retries, run history
-source_failure_guard.dart   stops requests to a source after rate limits or repeated failures
-tasks/ranking_monitor.dart         ranking monitor
-tasks/incremental_download.dart    incremental download
-tasks/comic_download_planner.dart  finds missing chapters and queues them
-tasks/nas_sync.dart                NAS sync
-```
-
-- To add a task type, extend `SchedulableRunner`, implement `defaultConfig`, `validateConfig` and `run`, and register it in `tasks/builtin.dart`. Call `context.throwIfCancelled()` regularly in `run`, otherwise the task cannot be stopped.
-- The engine makes its first check 3 seconds after it starts, then checks every 20 seconds.
-- To tell whether a source supports rankings, check that `categoryComicsData?.rankingData` is not null and provides `load` or `loadWithNext`. `enableRankingPage` alone is not enough.
-- Related tests: `cron_test.dart` (compared with an independent minute-by-minute implementation), `schedule_test.dart`, `scheduler_engine_test.dart`, `scheduler_fixes_test.dart`, `scheduler_runners_test.dart`, `ranking_monitor_test.dart`, `durable_ranking_test.dart`, `download_planner_test.dart`, `local_layout_test.dart` and `ui_widgets_test.dart`.
-- `scheduler_engine_test.dart` needs the native sqlite3 library. On Windows, add the folder that contains `sqlite3.dll` (such as Python's `DLLs` folder) to `PATH`. If it is not found, the tests print `SKIPPED`.
