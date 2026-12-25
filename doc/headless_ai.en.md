@@ -180,6 +180,7 @@ When `retryable` is false, handle the common error codes as follows:
 | `not_configured` | Configure the feature in the app first, for example WebDAV |
 | `service_required` | The command only works through a resident worker |
 | `data_unavailable` | A database is locked or storage is full. Resolve it and run again; see [Damaged data and recovery](data_recovery.en.md) |
+| `persistence_failed` | The data folder cannot be written, for example because storage is full. Resolve it and submit again |
 | `confirmation_required` | Confirm, then submit again with `--yes` |
 | `result_too_large` | Return fewer items at a time with `--limit` |
 | `nas_unlock_required`, `nas_partial` | See [the NAS commands](headless_doc.en.md) |
@@ -193,7 +194,7 @@ HTTP status codes and the `Retry-After` header:
 | 403 | A write command submitted with a read-only token (`read_only`) |
 | 409 | `idempotency_conflict` |
 | 429 | The queue is full (`queue_full`), with `Retry-After: 5` |
-| 503 | The worker is unavailable (`Retry-After: 5`); the worker is stopping (`stopping`, `Retry-After: 5`) or its IPC connections are full (`busy`, `Retry-After: 2`); `overloaded` when the gateway is handling more than 32 connections (`Retry-After: 1`) |
+| 503 | The request could not be saved to the data folder (`persistence_failed`); the worker is unavailable (`Retry-After: 5`); the worker is stopping (`stopping`, `Retry-After: 5`) or its IPC connections are full (`busy`, `Retry-After: 2`); `overloaded` when the gateway is handling more than 32 connections (`Retry-After: 1`) |
 
 If the worker has accepted a command but the gateway loses its connection to the worker while waiting for the result, the response is still 202 with the request `id`. In that case, query it with `GET /v1/requests/<id>` (`venera_request` in MCP) instead of submitting again.
 

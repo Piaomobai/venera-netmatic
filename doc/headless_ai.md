@@ -180,6 +180,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 | `not_configured` | 先在应用中配置对应功能，例如 WebDAV |
 | `service_required` | 命令只能通过常驻 worker 执行 |
 | `data_unavailable` | 数据库被占用或存储已满，处理后重新运行，见[数据损坏与恢复](data_recovery.md) |
+| `persistence_failed` | 数据目录写不进去（例如存储已满），处理后重新提交 |
 | `confirmation_required` | 确认后加 `--yes` 重新提交 |
 | `result_too_large` | 用 `--limit` 减少单次返回的数量 |
 | `nas_unlock_required`、`nas_partial` | 见 [NAS 命令说明](headless_doc.md) |
@@ -193,7 +194,7 @@ HTTP 状态码与 `Retry-After` 响应头：
 | 403 | 只读 token 提交写入命令（`read_only`） |
 | 409 | `idempotency_conflict` |
 | 429 | 队列已满（`queue_full`），附 `Retry-After: 5` |
-| 503 | worker 不可用（`Retry-After: 5`）；worker 正在停止（`stopping`，`Retry-After: 5`）或 IPC 连接已满（`busy`，`Retry-After: 2`）；网关同时处理的连接超过 32 个时为 `overloaded`（`Retry-After: 1`） |
+| 503 | 保存请求时写不进数据目录（`persistence_failed`）；worker 不可用（`Retry-After: 5`）；worker 正在停止（`stopping`，`Retry-After: 5`）或 IPC 连接已满（`busy`，`Retry-After: 2`）；网关同时处理的连接超过 32 个时为 `overloaded`（`Retry-After: 1`） |
 
 命令已被 worker 受理、但网关在等待结果时与 worker 断开，仍返回 202 和请求 `id`，此时请用 `GET /v1/requests/<id>`（MCP 为 `venera_request`）查询，不要重新提交。
 

@@ -74,19 +74,59 @@ Future<void> _loadSettings() async {
   }
 }
 
+/// Like the app, a headless run goes on with the defaults when neither settings
+/// file holds settings, after moving both out of the way. A file that can't
+/// even be read may be fine, so then nothing is changed.
+Future<void> _loadHeadlessSettings() async {
+  try {
+    await appdata.init();
+    return;
+  } catch (e, s) {
+    if (!appdata.unreadable) rethrow;
+    Log.error('init', 'Could not load settings: $e', s);
+  }
+  final files = <File>[];
+  try {
+    for (final name in ['appdata.json', 'appdata.json.bak']) {
+      final file = File(FilePath.join(App.dataPath, name));
+      if (!await file.exists()) continue;
+      await file.readAsBytes();
+      files.add(file);
+    }
+  } on FileSystemException catch (e) {
+    throw DataUnavailableException.of('appdata.json', e);
+  }
+  final stamp = DateTime.now().millisecondsSinceEpoch;
+  String? kept;
+  for (final file in files) {
+    final target = '${file.path}.unreadable-$stamp';
+    await file.rename(target);
+    kept ??= File(target).name;
+  }
+  if (kept != null) {
+    DataRecovery.instance.reportDamaged('appdata.json', kept);
+  }
+  await appdata.init();
+}
+
 Future<void> init() async {
   // Lock errors must stop startup before another process opens the databases.
   await StartupTrace.track('app folders', App.init());
   StartupTrace.add('restore journal');
   RestoreJournal(App.dataPath).recover();
   DataRecovery.instance.load(App.dataPath);
-  await StartupTrace.track(
-    'cookie database',
-    SingleInstanceCookieJar.createInstance(),
-  );
+  try {
+    await StartupTrace.track(
+      'cookie database',
+      SingleInstanceCookieJar.createInstance(),
+    );
+  } catch (e) {
+    // Only a headless run gets here; the app goes on without saved logins.
+    throw DataUnavailableException.of('cookie.db', e);
+  }
   if (App.isHeadless) {
     await Rhttp.init();
-    await appdata.init();
+    await _loadHeadlessSettings();
     await AppTranslation.init();
     await TagsTranslation.readData();
     await OpenCC.init();

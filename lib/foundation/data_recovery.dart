@@ -36,6 +36,10 @@ class DataProblem {
 class DataUnavailableException implements Exception {
   const DataUnavailableException(this.problems);
 
+  /// For a single file that failed to open with [error].
+  DataUnavailableException.of(String file, Object error)
+    : problems = [DataProblem(file, _kindOf(error))];
+
   final List<DataProblem> problems;
 
   @override
@@ -211,7 +215,7 @@ OpenedDatabase openUserDatabase(
       return _openChecked(path, columns, prepare);
     } on _Damaged catch (e) {
       Log.error('Data', '$name is damaged: $e');
-      final keptAs = _setAside(path);
+      final keptAs = setAsideDamaged(path);
       final opened = _openChecked(path, columns, prepare);
       recovery.reportDamaged(name, keptAs);
       return opened;
@@ -314,9 +318,9 @@ void _check(Database db, Map<String, Set<String>> columns) {
   }
 }
 
-/// Renames the database and the files SQLite keeps beside it. Returns the new
-/// name of the database.
-String _setAside(String path) {
+/// Renames a damaged data file, and for a database the files SQLite keeps beside
+/// it, so that it survives. Returns the new name of the file.
+String setAsideDamaged(String path) {
   final now = DateTime.now();
   String two(int n) => n.toString().padLeft(2, '0');
   final stamp =

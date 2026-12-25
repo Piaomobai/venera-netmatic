@@ -151,7 +151,9 @@ class Gateway(http.server.BaseHTTPRequestHandler):
         status = (404 if code == 'not_found' else 429 if code == 'queue_full'
                   else 409 if code == 'idempotency_conflict'
                   # The worker is shutting down or has no free IPC slot.
-                  else 503 if code in ('stopping', 'busy') else 400)
+                  # Storage trouble is the server's fault, not the request's.
+                  else 503 if code in ('stopping', 'busy', 'persistence_failed')
+                  else 400)
         headers = {}
         if code in RETRY_AFTER:
             headers['Retry-After'] = str(RETRY_AFTER[code])

@@ -10,6 +10,7 @@
 | `local_favorite.db` | 收藏 |
 | `local.db` | 本地书库记录 |
 | `appdata.json` | 设置 |
+| `downloading_tasks.json` | 下载队列 |
 
 图片缓存另有处理方式，见[启动与故障诊断](startup.md)。
 
@@ -28,6 +29,8 @@
 | 不再提示 | 保留现在的新数据，收起提示 |
 
 设置文件（`appdata.json`）损坏但还有备份副本时，直接用备份副本，不显示提示。没有可用的副本时使用默认设置（NAS 连接、WebDAV 等需要重新填写或从备份导入），原文件另存为 `appdata.json.unreadable-<时间>`。
+
+下载队列文件读不出内容时，原文件同样改名保留，队列清空，重新添加下载即可。提示上只有“另存原文件”和“不再提示”。
 
 ## 文件暂时打不开
 
@@ -52,7 +55,7 @@
 ## Headless、HTTP API、MCP 和 Docker
 
 - 数据库被锁住、空间已满或因其他原因打不开时，命令以退出码 3、错误码 `data_unavailable` 结束，不做任何更改。处理好后重新运行。
-- 文件损坏时，原文件改名保留，命令用新的空白数据继续。用 `data status` 查看：
+- 文件损坏时，原文件改名保留，命令用新的空白数据继续（设置文件损坏且没有可用副本时用默认设置，原文件另存为 `appdata.json.unreadable-<时间>`）。用 `data status` 查看：
 
 ```bash
 ./venera_netmatic --headless --json data status

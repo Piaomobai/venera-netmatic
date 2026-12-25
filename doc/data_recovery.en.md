@@ -10,6 +10,7 @@ When a data file is damaged or cannot be opened, Venera Netmatic still starts, a
 | `local_favorite.db` | Favorites |
 | `local.db` | Local library list |
 | `appdata.json` | Settings |
+| `downloading_tasks.json` | Download queue |
 
 The image cache is handled differently; see [Startup and troubleshooting](startup.en.md).
 
@@ -28,6 +29,8 @@ Depending on the data, the notice has these buttons:
 | Dismiss | Keeps the new data and hides the notice |
 
 When the settings file (`appdata.json`) is damaged but a backup copy of it exists, the copy is used and no notice appears. Without a usable copy the defaults apply (enter NAS connections, WebDAV and so on again, or import a backup), and the original is kept as `appdata.json.unreadable-<time>`.
+
+When the download queue file holds nothing readable, it is renamed and kept too and the queue starts empty; add the downloads again. Its notice has only "Save original file" and "Dismiss".
 
 ## Files that cannot be opened for now
 
@@ -52,7 +55,7 @@ If the file that records the location of your comic folder is empty or damaged, 
 ## Headless, HTTP API, MCP, and Docker
 
 - When a database is locked, storage is full, or it cannot be opened for another reason, the command ends with exit code 3 and error code `data_unavailable` without changing anything. Run it again once that is resolved.
-- A damaged file is renamed and kept, and the command continues with new, empty data. Check with `data status`:
+- A damaged file is renamed and kept, and the command continues with new, empty data (for a settings file with no usable copy, with the defaults, keeping the original as `appdata.json.unreadable-<time>`). Check with `data status`:
 
 ```bash
 ./venera_netmatic --headless --json data status
