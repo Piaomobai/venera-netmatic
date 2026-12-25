@@ -256,6 +256,33 @@ void main() {
     expect(_notes(real), ['one', 'two']);
   });
 
+  test(
+    'a damaged download queue is kept and new downloads can be saved',
+    () async {
+      final local = LocalManager();
+      await local.openLibrary();
+      final queue = File(at('downloading_tasks.json'));
+      // Nothing, half a list, and bytes that are not text.
+      for (final damaged in [
+        <int>[],
+        '[{"type":'.codeUnits,
+        [0xff, 0x00, 0x5a],
+      ]) {
+        recovery.load(at('none'));
+        recovery.load(root.path);
+        queue.writeAsBytesSync(damaged);
+        local.restoreDownloadingTasks();
+        final problem = recovery.problems.single;
+        expect(problem.file, 'downloading_tasks.json');
+        expect(problem.kind, DataProblemKind.damaged);
+        expect(File(at(problem.keptAs!)).readAsBytesSync(), damaged);
+        await local.saveCurrentDownloadingTasks();
+        expect(queue.readAsStringSync(), '[]');
+        recovery.dismiss(problem.file);
+      }
+    },
+  );
+
   test('a library that is in use accepts no new downloads', () async {
     final db = sqlite3.open(at('local.db'));
     db.execute('CREATE TABLE comics (id TEXT);');

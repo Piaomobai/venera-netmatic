@@ -1198,7 +1198,20 @@ class LocalManager with ChangeNotifier {
       try {
         final restored = <DownloadTask>[];
         final unavailable = <Map<String, dynamic>>[];
-        final tasks = jsonDecode(file.readAsStringSync());
+        // A file that can't be read at all is left where it is.
+        final bytes = file.readAsBytesSync();
+        final Object? tasks;
+        try {
+          tasks = jsonDecode(utf8.decode(bytes));
+        } on FormatException catch (e) {
+          // No queue is left in it. Keep the file and start an empty queue,
+          // so that downloads can be added again.
+          Log.error("LocalManager", "The download queue is damaged: $e");
+          final keptAs = setAsideDamaged(file.path);
+          _queueRestoreError = null;
+          DataRecovery.instance.reportDamaged('downloading_tasks.json', keptAs);
+          return;
+        }
         if (tasks is! List) {
           throw const FormatException('Invalid download queue');
         }

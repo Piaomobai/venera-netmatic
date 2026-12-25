@@ -10,6 +10,9 @@
 - **Locked database, full storage**: the home page could not open in either case. It now opens, the original is left as it is, and a restart after resolving the cause brings everything back.
 - **Sync**: while history or favorites are unavailable, WebDAV uploads, automatic sync, and the NAS app data backup are paused.
 - **Damaged settings**: when the settings file is damaged and has no backup, the home page says that the defaults are in use and where the original is kept.
+- **Damaged download queue**: when the download queue file could not be read, no more downloads could be added, and every Headless command and the resident service failed to start. The original is now renamed and kept, the queue starts empty, and the home page and `data status` say so.
+- **Headless with data it cannot open**: a locked or full-disk cookie or schedule database now returns `data_unavailable`; a damaged settings file without a backup now falls back to the defaults, keeping the original, instead of failing every command.
+- **HTTP API**: when the request record cannot be written to disk, the response is 503 `persistence_failed`, not a bad request.
 - **Comic folder**: when the record of the folder location cannot be read, the prompt says so; choose the folder again.
 - **Accessibility**: the icon buttons of the side bar have names that screen readers can read.
 - **Linux**: opening the reader no longer logs a battery exception on a system without a D-Bus system bus.

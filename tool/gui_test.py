@@ -55,7 +55,8 @@ HOME = PAGE_TEXT['主页']
 STORAGE_WARNING = '无法访问存储文件夹'
 # 主页提示里对各个文件的称呼。设定坏了会变回系统语言，测试环境里是英文。
 DATA_NAMES = {'history.db': '阅读历史与图片收藏', 'local.db': '本地书库记录',
-              'local_favorite.db': '收藏', 'appdata.json': 'Settings'}
+              'local_favorite.db': '收藏', 'appdata.json': 'Settings',
+              'downloading_tasks.json': '下载队列'}
 DAMAGED = ('无法读取', ' could not be read')
 KEPT_AS = ('原文件保留在 ', 'The original file is kept as ')
 SCENARIOS = {}
@@ -327,7 +328,8 @@ def damage(name, how, with_backup=True):
         opened(app)
         visit_every_page(app)
         # 用户自己的数据换成了空白的，要说清楚哪个坏了、原档在哪；重开后提示还在。
-        lost = name in USER_FILES and not saved
+        # 下载队列读不出来时不会丢漫画，但要说清楚，让用户重新添加。
+        lost = name in USER_FILES + ['downloading_tasks.json'] and not saved
         titles = [DATA_NAMES[name] + DAMAGED[name == 'appdata.json']] if lost else []
         for again in (False, True):
             if again:

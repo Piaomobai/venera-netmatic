@@ -36,6 +36,7 @@ String _nameOf(String file) => switch (file) {
   'local_favorite.db' => 'Favorites'.tl,
   'local.db' => 'Local library list'.tl,
   'appdata.json' => 'Settings'.tl,
+  'downloading_tasks.json' => 'Download queue'.tl,
   _ => file,
 };
 
@@ -78,6 +79,8 @@ class _ProblemState extends State<_Problem> {
       else if (problem.file == 'local.db' && damaged)
         'Your comic files are still there. Restore local downloads to list them again.'
             .tl
+      else if (problem.file == 'downloading_tasks.json')
+        'The queue is empty now. Add the downloads again.'.tl
       else if (damaged)
         'A new, empty one is in use. Restore it from a WebDAV backup or a file exported earlier.'
             .tl
@@ -153,7 +156,7 @@ class _ProblemState extends State<_Problem> {
             onPressed: restoreLibrary,
             child: Text('Restore local downloads'.tl),
           )
-        else
+        else if (problem.file != 'downloading_tasks.json')
           Button.outlined(
             onPressed: () {
               context.to(() => const SettingsPage(initialPage: 4));

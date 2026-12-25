@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:sqlite3/sqlite3.dart';
 import 'package:uuid/uuid.dart';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
@@ -1126,13 +1127,21 @@ class HeadlessCommands {
     final sub = request.command.substring('scheduler '.length);
     final executing = ['run', 'rundue', 'serve'].contains(sub);
     if (!managedScheduler) {
-      await engine.init(
-        databasePath: '${App.dataPath}/scheduler.db',
-        startTimer: false,
-        recoverRuns: executing,
-        markRunOnStart: sub == 'serve',
-        strict: true,
-      );
+      try {
+        await engine.init(
+          databasePath: '${App.dataPath}/scheduler.db',
+          startTimer: false,
+          recoverRuns: executing,
+          markRunOnStart: sub == 'serve',
+          strict: true,
+        );
+      } on SqliteException catch (e) {
+        throw CliException(
+          'data_unavailable',
+          DataUnavailableException.of('scheduler.db', e).toString(),
+          exitCode: 3,
+        );
+      }
     }
     try {
       if (sub == 'list') {
