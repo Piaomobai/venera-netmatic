@@ -11,6 +11,7 @@ import 'package:venera_netmatic/pages/main_page.dart';
 import 'package:venera_netmatic/utils/io.dart';
 import 'package:window_manager/window_manager.dart';
 import 'components/components.dart';
+import 'components/startup_screen.dart';
 import 'components/window_frame.dart';
 import 'foundation/app.dart';
 import 'foundation/appdata.dart';
@@ -18,6 +19,7 @@ import 'foundation/opds_server/opds_server.dart';
 import 'foundation/process_lock.dart';
 import 'headless.dart';
 import 'init.dart';
+import 'utils/startup_trace.dart';
 
 void main(List<String> args) {
   if (args.contains('--headless')) {
@@ -32,8 +34,26 @@ void main(List<String> args) {
     runZonedGuarded(
       () async {
         WidgetsFlutterBinding.ensureInitialized();
-        await init();
+        StartupTrace.begin();
+        final ready = await initWithStartupScreen(
+          init,
+          show: (screen) {
+            runApp(screen);
+            if (App.isDesktop) {
+              // The window stays hidden until asked to show.
+              windowManager.ensureInitialized().then(
+                (_) => windowManager.show(),
+              );
+            }
+          },
+        );
+        if (!ready) return;
         runApp(const MyApp());
+        unawaited(
+          WidgetsBinding.instance.waitUntilFirstFrameRasterized.then(
+            (_) => StartupTrace.add('dart: first frame on screen'),
+          ),
+        );
         if (App.isDesktop) {
           await windowManager.ensureInitialized();
           windowManager.waitUntilReadyToShow().then((_) async {
@@ -92,7 +112,8 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.hidden || state == AppLifecycleState.detached) {
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
       unawaited(App.local.checkpointActiveDownloads());
     }
     if (App.isMobile &&

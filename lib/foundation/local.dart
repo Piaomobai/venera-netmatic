@@ -351,7 +351,9 @@ class LocalManager with ChangeNotifier {
 
   Future<void> init() async {
     await openLibrary();
-    await ComicSourceManager().ensureInit();
+    // Not ensureInit: after a failed load it waits for a retry that nothing
+    // starts, and startup would never finish.
+    await ComicSourceManager().init();
     restoreDownloadingTasks();
     ComicSourceManager()
       ..removeListener(restoreUnavailableDownloads)

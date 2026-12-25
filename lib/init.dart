@@ -21,6 +21,7 @@ import 'package:venera_netmatic/utils/handle_text_share.dart';
 import 'package:venera_netmatic/utils/io.dart';
 import 'package:venera_netmatic/utils/opencc.dart';
 import 'package:venera_netmatic/utils/restore_journal.dart';
+import 'package:venera_netmatic/utils/startup_trace.dart';
 import 'package:venera_netmatic/utils/tags_translation.dart';
 import 'package:venera_netmatic/utils/translations.dart';
 import 'foundation/appdata.dart';
@@ -68,9 +69,13 @@ Future<void> _loadSettings() async {
 
 Future<void> init() async {
   // Lock errors must stop startup before another process opens the databases.
-  await App.init();
+  await StartupTrace.track('app folders', App.init());
+  StartupTrace.add('restore journal');
   RestoreJournal(App.dataPath).recover();
-  await SingleInstanceCookieJar.createInstance();
+  await StartupTrace.track(
+    'cookie database',
+    SingleInstanceCookieJar.createInstance(),
+  );
   if (App.isHeadless) {
     await Rhttp.init();
     await appdata.init();
@@ -89,25 +94,30 @@ Future<void> init() async {
   }
   try {
     await Future.wait([
-      Rhttp.init().wait(),
-      _loadSettings(),
-      if (App.isAndroid) SAFTaskWorker().init().wait(),
-      AppTranslation.init().wait(),
-      TagsTranslation.readData().wait(),
-      OpenCC.init().wait(),
-      JsEngine().init().wait(),
+      StartupTrace.track('network', Rhttp.init()).wait(),
+      StartupTrace.track('settings', _loadSettings()),
+      if (App.isAndroid)
+        StartupTrace.track('storage worker', SAFTaskWorker().init()).wait(),
+      StartupTrace.track('translations', AppTranslation.init()).wait(),
+      StartupTrace.track('tag translations', TagsTranslation.readData()).wait(),
+      StartupTrace.track('text conversion', OpenCC.init()).wait(),
+      StartupTrace.track('script engine', JsEngine().init()).wait(),
     ]);
-    await ComicSourceManager().init().wait();
+    await StartupTrace.track(
+      'comic sources',
+      ComicSourceManager().init(),
+    ).wait();
     await Future.wait([
-      App.history.init().wait(),
-      App.favorites.init().wait(),
-      App.local.init().wait(),
+      StartupTrace.track('history', App.history.init()).wait(),
+      StartupTrace.track('favorites', App.favorites.init()).wait(),
+      StartupTrace.track('local library', App.local.init()).wait(),
     ]);
   } catch (e, s) {
     Log.error("init", "$e\n$s");
   }
+  StartupTrace.add('image cache');
   CacheManager().setLimitSize(appdata.settings['cacheSize']);
-  await _checkOldConfigs();
+  await StartupTrace.track('old settings', _checkOldConfigs());
   unawaited(initOpdsServer().wait());
   if (App.isAndroid) {
     handleLinks();
