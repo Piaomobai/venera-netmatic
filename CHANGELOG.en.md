@@ -20,7 +20,7 @@
 - **Search**: a multi-select search option without a default showed an error on the search page, and the default of a single-value option arrived wrapped in quotes.
 - **Downloads**: "Move To First" on a task that had just finished raised an error.
 - **Linux**: "Share" in the reader did nothing and now saves the file; text is copied to the clipboard when the system cannot share it.
-- **Linux**: the window sometimes stayed at 1280x720 instead of returning to its last size.
+- **Window size**: on a busy computer the size saved could be the one from before a change (1280x720 on Linux), and was used at the next launch.
 - **Import**: the reason an import failed, such as a damaged archive, was covered by "Imported 0 comics".
 - **Export**: exporting app data left a temporary file in the cache, and the loading dialog stayed open when the export failed.
 - **Reader and interface**: long-press zoom, menu actions that finish after their page is closed, and covers that fail to load no longer leave unhandled exceptions.

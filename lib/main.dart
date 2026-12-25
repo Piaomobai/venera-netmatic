@@ -69,7 +69,6 @@ void main(List<String> args) {
             if (App.isLinux) {
               await windowManager.show();
               await placement.applyToWindow();
-              await placement.keepSize();
             } else {
               await placement.applyToWindow();
               await windowManager.show();

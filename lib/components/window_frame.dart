@@ -555,19 +555,6 @@ class WindowPlacement {
     }
   }
 
-  /// The window manager may answer late with the size the window was created
-  /// with (1280x720 on Linux), which would then be saved. Asks again for a
-  /// second after the window is shown.
-  Future<void> keepSize() async {
-    if (isMaximized) return;
-    for (var i = 0; i < 10; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-      if ((await windowManager.getBounds()).size != rect.size) {
-        await windowManager.setSize(rect.size);
-      }
-    }
-  }
-
   Future<void> writeToFile() async {
     var file = File("${App.dataPath}/window_placement");
     await file.writeAsString(
@@ -622,15 +609,38 @@ class WindowPlacement {
 
   static Timer? timer;
 
-  static void loop() async {
-    timer ??= Timer.periodic(const Duration(milliseconds: 100), (timer) async {
-      var placement = await WindowPlacement.current;
+  static bool _saving = false;
+
+  /// Saves the placement if it changed. A call made while another is still
+  /// reading or writing does nothing: an older, slower write would otherwise
+  /// finish last and stay on disk.
+  @visibleForTesting
+  static Future<void> saveIfChanged(
+    Future<WindowPlacement> Function() read,
+    Future<void> Function(WindowPlacement placement) write,
+  ) async {
+    if (_saving) return;
+    _saving = true;
+    try {
+      final placement = await read();
       if (placement.rect != cache.rect ||
           placement.isMaximized != cache.isMaximized) {
         cache = placement;
-        await placement.writeToFile();
+        await write(placement);
       }
-    });
+    } finally {
+      _saving = false;
+    }
+  }
+
+  static void loop() {
+    timer ??= Timer.periodic(
+      const Duration(milliseconds: 100),
+      (_) => saveIfChanged(
+        () => WindowPlacement.current,
+        (placement) => placement.writeToFile(),
+      ),
+    );
   }
 
   static bool validate(Rect rect) {
