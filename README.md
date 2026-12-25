@@ -107,6 +107,7 @@ Android 的 release 构建产出未签名的 APK，需要用自己的密钥签�
 - [AI 接入 Headless](doc/headless_ai.md)
 - [下载队列](doc/downloads.md)
 - [本地书库、下载位置与 NAS 页面](doc/library_ui.md)
+- [启动与故障诊断](doc/startup.md)
 - [导入漫画与恢复本地下载](doc/import_comic.md)（含[旧版重复章节清理方法](doc/import_comic.md#清理旧版扫描产生的重复章节)）
 
 ## AI 辅助开发声明

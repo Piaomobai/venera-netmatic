@@ -2,6 +2,22 @@
 
 [简体中文](CHANGELOG.md) | **English**
 
+## 2.8.10+37 — 2026-12-25
+
+### Fixes
+
+- **White screen at launch**: a damaged image cache database kept the app on a blank screen (since 2.7.2, which indexed the cache at launch without handling failure). Startup no longer opens the cache; when reading or writing it fails, images come from the network, and a damaged cache database is replaced.
+- **White screen at launch**: an empty or damaged settings file stopped startup forever.
+- **Startup**: the app now starts when the cookie database cannot be opened; logins are not saved for that run (Headless still reports the error and exits).
+- **Startup**: if startup fails or takes over 15 seconds, a diagnostic screen appears instead of a blank one. See [Startup and troubleshooting](doc/startup.en.md).
+- **Local library**: if the chosen comic folder cannot be opened at launch, the app now says so, and choosing it again restores access even though it is not empty; nothing in it is overwritten or removed.
+
+### Building
+
+- The iOS cloud build is pinned to Xcode 26.6 and links the system SQLite directly.
+- The Windows cloud build script is saved as UTF-8 with a BOM so that PowerShell 5.1 can parse it.
+- The APK signing script now asks for the password when there is no `key.properties`, instead of exiting silently.
+
 ## 2.8.9+36 — 2026-12-24
 
 ### Fixes
