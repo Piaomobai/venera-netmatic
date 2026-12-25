@@ -17,7 +17,7 @@ case "$target" in
 esac
 
 if [ ! -x "$FLUTTER_HOME/bin/flutter" ]; then
-  echo "error: 尚未安装 Flutter $FLUTTER_VERSION，请先运行 bash tool/cloud_mac_setup.sh。" >&2
+  echo "error: 尚未安装 Flutter ${FLUTTER_VERSION}，请先运行 bash tool/cloud_mac_setup.sh。" >&2
   exit 1
 fi
 
@@ -38,7 +38,7 @@ if [ "$target" != macos ]; then
   # iOS 版暂时不用 iOS 27 SDK 构建：在 iOS 27 实机上确认正常的版本都是用更早的 SDK 链接的。
   ios_developer_dir="${IOS_DEVELOPER_DIR:-/Applications/Xcode-26.6.app/Contents/Developer}"
   if ! ios_sdk="$(DEVELOPER_DIR="$ios_developer_dir" xcrun --sdk iphoneos --show-sdk-version)"; then
-    echo "error: 找不到 Xcode：$ios_developer_dir。已安装的版本：" >&2
+    echo "error: 找不到 Xcode：${ios_developer_dir}。已安装的版本：" >&2
     ls -d /Applications/Xcode*.app >&2
     exit 1
   fi
@@ -49,19 +49,19 @@ if [ "$target" != macos ]; then
   DEVELOPER_DIR="$ios_developer_dir" xcodebuild -version
   # 换过 Xcode 后，旧的中间产物不能沿用。
   rm -rf build/ios
-  echo "==> 构建 iOS（iOS SDK $ios_sdk）"
+  echo "==> 构建 iOS（iOS SDK ${ios_sdk}）"
   DEVELOPER_DIR="$ios_developer_dir" flutter build ios --release --no-pub --no-codesign
   runner=build/ios/iphoneos/Runner.app/Runner
   built_sdk="$(xcrun vtool -show-build "$runner" | awk '$1 == "sdk" { print $2 }')"
   if [ -z "$built_sdk" ] || [ "${built_sdk%%.*}" -ge 27 ]; then
-    echo "error: 构建结果的 SDK 版本是“$built_sdk”，应低于 27。" >&2
+    echo "error: 构建结果的 SDK 版本是“${built_sdk}”，应低于 27。" >&2
     exit 1
   fi
   if ! otool -L "$runner" | grep '/usr/lib/libsqlite3' >/dev/null; then
     echo "error: 构建结果没有链接系统的 libsqlite3。" >&2
     exit 1
   fi
-  echo "==> iOS 检查通过：SDK $built_sdk，已链接 libsqlite3"
+  echo "==> iOS 检查通过：SDK ${built_sdk}，已链接 libsqlite3"
   mkdir -p "$staging/Payload"
   cp -R build/ios/iphoneos/Runner.app "$staging/Payload/"
   ditto -c -k --sequesterRsrc --keepParent "$staging/Payload" "$out/$base-ios-unsigned.ipa"

@@ -10,6 +10,7 @@
 - **White screen at launch**: an empty or damaged settings file stopped startup forever.
 - **Startup**: the app now starts when the cookie database cannot be opened; logins are not saved for that run (Headless still reports the error and exits).
 - **Startup**: if startup fails or takes over 15 seconds, a diagnostic screen appears instead of a blank one. See [Startup and troubleshooting](doc/startup.en.md).
+- **Settings**: once the synced copy of the settings was damaged, no later settings change was saved.
 - **Local library**: if the chosen comic folder cannot be opened at launch, the app now says so, and choosing it again restores access even though it is not empty; nothing in it is overwritten or removed.
 
 ### Building

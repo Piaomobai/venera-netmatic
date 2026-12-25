@@ -57,7 +57,7 @@ for apk in "$apks"/*-unsigned.apk; do
     openssl x509 -outform DER | shasum -a 256 | cut -d ' ' -f 1)"
   if [ "$digest" != "$expected" ]; then
     rm -f "$out" "$out.idsig"
-    echo "error: 这不是历史版本使用的签名密钥（证书 SHA-256 $digest）。" >&2
+    echo "error: 这不是历史版本使用的签名密钥（证书 SHA-256 ${digest}）。" >&2
     exit 1
   fi
   rm -f "$out.idsig"
