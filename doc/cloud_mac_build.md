@@ -70,7 +70,7 @@ curl -u "$GROK_KEY:" "https://api.cursor.com/v1/agents/<agent-id>/artifacts/down
 - **提示没有可用的机器**：测试期间云端 Mac 数量有限，稍后再试。
 - **提示 iOS 平台未安装**：运行 `DEVELOPER_DIR=/Applications/Xcode-26.6.app/Contents/Developer xcodebuild -downloadPlatform iOS` 后重试（下载数 GB，不需要 Apple ID）。
 - **提示找不到 Xcode**：云端镜像里的版本可能变了。按[官方说明](https://docs.grok.com/build/agents-window/cloud-agent/macos)在 `.cursor/environment.json` 指定一个 27 以下的版本，重新构建环境，再用 `IOS_DEVELOPER_DIR` 指向它。
-- **iOS 版一直白屏**：2.8.9 用 iOS 27 SDK 构建时在 iOS 27 实机上会这样。请用当前脚本重新构建。
+- **覆盖安装后一直白屏**：2.8.9 遇到损坏的缓存数据库会这样（全新安装正常）。请用修正后的代码重新构建，再覆盖安装。
 - **iOS 版一打开就闪退**：2.8.6 及更早版本用 Xcode 27（iOS 27 SDK）构建时会这样，请改用 2.8.7 或更新的代码。
 - **安装脚本超时**：默认上限 90 分钟，可在环境设置的 **Install timeout** 中调整。
 

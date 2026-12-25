@@ -70,7 +70,7 @@ The last command returns a download address that is valid for 15 minutes. After 
 - **No machine is available**: the number of cloud Macs is limited during the beta. Try again later.
 - **The iOS platform is not installed**: run `DEVELOPER_DIR=/Applications/Xcode-26.6.app/Contents/Developer xcodebuild -downloadPlatform iOS` and try again (several GB, no Apple ID needed).
 - **Xcode is not found**: the versions in the cloud image may have changed. Following the [official guide](https://docs.grok.com/build/agents-window/cloud-agent/macos), pin a version below 27 in `.cursor/environment.json`, build the environment again, and point `IOS_DEVELOPER_DIR` at it.
-- **The iOS version stays on a white screen**: 2.8.9 does this on iOS 27 devices when built with the iOS 27 SDK. Build again with the current script.
+- **White screen after installing over an old version**: 2.8.9 does this with a damaged cache database (a fresh install works). Build the fixed code and install it over again.
 - **The iOS version crashes as soon as it opens**: this happens when 2.8.6 or earlier is built with Xcode 27 (iOS 27 SDK). Use the code of 2.8.7 or later.
 - **The setup script times out**: the default limit is 90 minutes. You can change it with **Install timeout** in the environment settings.
 

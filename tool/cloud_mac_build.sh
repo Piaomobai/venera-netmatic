@@ -35,7 +35,7 @@ xcodebuild -version
 flutter pub get --enforce-lockfile
 
 if [ "$target" != macos ]; then
-  # iOS 版不用 iOS 27 SDK 构建：这样打出的 2.8.9 在 iOS 27 实机上一直白屏。
+  # iOS 版暂时不用 iOS 27 SDK 构建：在 iOS 27 实机上确认正常的版本都是用更早的 SDK 链接的。
   ios_developer_dir="${IOS_DEVELOPER_DIR:-/Applications/Xcode-26.6.app/Contents/Developer}"
   if ! ios_sdk="$(DEVELOPER_DIR="$ios_developer_dir" xcrun --sdk iphoneos --show-sdk-version)"; then
     echo "error: 找不到 Xcode：$ios_developer_dir。已安装的版本：" >&2
