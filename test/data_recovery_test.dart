@@ -148,6 +148,21 @@ void main() {
     expectStartedOver(half);
   });
 
+  test('an empty file is kept and started over', () {
+    File(at('history.db')).createSync();
+    expectStartedOver(Uint8List(0));
+  });
+
+  test('a new database is complete as soon as it exists', () {
+    // A run stopped while creating it leaves only the temporary file.
+    File(at('history.db.new')).createSync();
+    final opened = open();
+    opened.db.dispose();
+    expect(recovery.problems, isEmpty);
+    expect(File(at('history.db')).lengthSync(), greaterThan(0));
+    expect(File(at('history.db.new')).existsSync(), isFalse);
+  });
+
   test('a table with other columns is kept and started over', () {
     final db = sqlite3.open(at('history.db'));
     db.execute('CREATE TABLE notes (unexpected TEXT);');

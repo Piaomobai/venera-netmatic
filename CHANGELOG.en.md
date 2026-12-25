@@ -6,7 +6,7 @@
 
 ### Fixes
 
-- **Damaged databases**: with a damaged reading history, favorites, or local library list, the home page showed only a database error. The original is now renamed and kept, the app stays usable, and the home page offers to restore from WebDAV, restore local downloads, import a backup, or save the original.
+- **Damaged databases**: with a damaged reading history, favorites, or local library list, the home page showed only a database error, and an emptied one was opened as brand-new data. The original is now renamed and kept, the app stays usable, and the home page offers to restore from WebDAV, restore local downloads, import a backup, or save the original.
 - **Locked database, full storage**: the home page could not open in either case. It now opens, the original is left as it is, and a restart after resolving the cause brings everything back.
 - **Sync**: while history or favorites are unavailable, WebDAV uploads, automatic sync, and the NAS app data backup are paused.
 - **Damaged settings**: when the settings file is damaged and has no backup, the home page says that the defaults are in use and where the original is kept.

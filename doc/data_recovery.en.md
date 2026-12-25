@@ -15,7 +15,7 @@ The image cache is handled differently; see [Startup and troubleshooting](startu
 
 ## Damaged files
 
-When the content cannot be read, or the tables have the wrong structure, the file is renamed to `<name>.damaged-<date-time>` in the app data folder and a new, empty one is used. The notice on the home page stays, also after restarting, until you restore the data or press "Dismiss".
+When a database has become an empty file, its content cannot be read, or its tables have the wrong structure, the file is renamed to `<name>.damaged-<date-time>` in the app data folder and a new, empty one is used. The notice on the home page stays, also after restarting, until you restore the data or press "Dismiss".
 
 Depending on the data, the notice has these buttons:
 
