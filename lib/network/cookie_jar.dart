@@ -42,7 +42,7 @@ class CookieJarSql {
 
   void _open() {
     _db = sqlite3.open(path);
-    if (Platform.isMacOS || Platform.isLinux) {
+    if ((Platform.isMacOS || Platform.isLinux) && path != ':memory:') {
       final permissions = Process.runSync('chmod', ['600', path]);
       if (permissions.exitCode != 0) {
         _db.dispose();
@@ -379,7 +379,15 @@ class SingleInstanceCookieJar extends CookieJarSql {
     var dataPath = App.isInitialized
         ? App.dataPath
         : (await getApplicationSupportDirectory()).path;
-    instance = SingleInstanceCookieJar("$dataPath/cookie.db");
+    try {
+      instance = SingleInstanceCookieJar("$dataPath/cookie.db");
+    } catch (e, s) {
+      // Headless reports the failure; the app is still usable without saved
+      // logins, so it starts and keeps cookies for this run only.
+      if (App.isHeadless) rethrow;
+      Log.error("Network", "Cannot open the cookie database: $e", s);
+      instance = SingleInstanceCookieJar(':memory:');
+    }
     return instance!;
   }
 }

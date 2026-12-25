@@ -186,6 +186,7 @@ class ServiceQueue {
     'library list',
     'favorites list',
     'history list',
+    'data status',
     'jobs list',
     'jobs get',
     'downloads list',

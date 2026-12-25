@@ -43,6 +43,13 @@ you can restore the local database by scanning the current local path.
 Make sure the local storage path in Settings points to the folder that contains
 the downloaded comics before running this.
 
+If the storage folder you set cannot be opened at launch (access was lost, an
+external drive is not attached, or the folder was moved), the app says so and
+uses the default folder for the time being. Choose the original folder again
+under Settings -> App -> Set New Storage Path, even though it is not empty.
+Nothing in it is overwritten or removed. Comics saved to the default folder in
+the meantime are copied over, and the copies in the default folder are kept.
+
 ### Cleaning up chapter duplicates from older scans
 
 If an existing book and its chapters appear as separate books, open the main

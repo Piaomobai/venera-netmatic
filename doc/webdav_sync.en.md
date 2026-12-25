@@ -124,6 +124,7 @@ Importing an app backup manually, even a very old one, does not lower this devic
 | The file name and the inner version disagree | Keep the original package and a local export, and import it manually in an isolated configuration directory or on a spare device to inspect it. Do not force an overwrite by renaming the file. |
 | The remote is newer than this device | Export content that exists only on this device first, then download the remote and check it. |
 | The same version has two different revisions | Pause automatic sync on every device and copy both to separate directories. Compare favorites and progress, choose one, and move the other out of the sync directory. If a device still holds a different revision, keep its export first, then reconfigure the connection or restore manually from the chosen package. |
+| The history or favorites database is damaged or cannot be opened | Sync pauses. Follow the notice on the home page; see [Damaged data and recovery](data_recovery.en.md). |
 | A restore was interrupted or the disk is full | Free up space and restart the app, so that the recovery log rolls back the unfinished installation. Do not remove `.restore-pending` in the configuration directory by hand. |
 
 Importing an app backup manually replaces the existing scheduled tasks with those in the package. Before importing, wait for running tasks to finish and leave enough space for both the old and new data. Comic sources in the backup are loaded after the restore, so import only files from sources you trust.

@@ -4,6 +4,7 @@ import 'package:venera_netmatic/components/window_frame.dart';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
+import 'package:venera_netmatic/foundation/data_recovery.dart';
 import 'package:venera_netmatic/foundation/favorites.dart';
 import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/foundation/res.dart';
@@ -154,6 +155,20 @@ class DataSync with ChangeNotifier {
     if (config == null) {
       return Future.value(const Res.error('Invalid WebDAV configuration'));
     }
+    // A database that was started over must not replace the backup, and a
+    // download could overwrite a file that is only unavailable. Downloading
+    // is still how the user brings damaged data back.
+    final recovery = DataRecovery.instance;
+    final restore = upload || automatic ? const <String>{} : recovery.restorable;
+    if (recovery.holdsSync && restore.isEmpty) {
+      if (automatic) return Future.value(const Res(false));
+      _lastError = App.isHeadless
+          ? 'Sync is paused while a data file is damaged or unavailable. See "data status".'
+          : 'Sync is paused until the data problem on the home page is resolved.'
+                .tl;
+      notifyListeners();
+      return Future.value(Res.error(_lastError!));
+    }
     if (automatic && upload) _waitingAuto = true;
     final operation = _queue.then((_) async {
       if (automatic && upload) _waitingAuto = false;
@@ -176,7 +191,7 @@ class DataSync with ChangeNotifier {
               ..setReceiveTimeout(120000));
         final changed = upload
             ? await _upload(client, allowed)
-            : await _download(client, allowed);
+            : await _download(client, allowed, restore);
         return Res(changed);
       } catch (error, stack) {
         Log.error(upload ? 'Upload Data' : 'Download Data', error, stack);
@@ -296,11 +311,18 @@ class DataSync with ChangeNotifier {
     }
   }
 
-  Future<bool> _download(Client client, bool Function() allowed) async {
+  /// With [restore], only those databases are taken from the newest backup,
+  /// whatever its version.
+  Future<bool> _download(
+    Client client,
+    bool Function() allowed,
+    Set<String> restore,
+  ) async {
     final files = await _list(client);
     if (files.isEmpty) throw StateError('No WebDAV backup found');
     final latest = files.first;
-    if (latest.version <= (appdata.settings['dataVersion'] as int)) {
+    if (restore.isEmpty &&
+        latest.version <= (appdata.settings['dataVersion'] as int)) {
       return false;
     }
     if (!allowed()) return false;
@@ -312,10 +334,11 @@ class DataSync with ChangeNotifier {
       if (!allowed()) return false;
       final result = await importAppData(
         localFile,
-        true,
+        restore.isEmpty,
         latest.version,
         latest.revision,
         allowed,
+        restore,
       );
       if (result == ImportResult.applied) {
         Log.info('Data Sync', 'Applied WebDAV revision ${latest.version}');

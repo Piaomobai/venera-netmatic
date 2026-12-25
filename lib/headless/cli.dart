@@ -199,6 +199,8 @@ class CliRequest {
     'libraries remove': (1, 1, {}),
     'webdav up': (0, 0, {}),
     'webdav down': (0, 0, {}),
+    'data status': (0, 0, {}),
+    'data dismiss': (1, 1, {}),
     'updatescript all': (0, 0, {}),
     'updatesubscribe': (0, 2, {'folder'}),
     'scheduler list': (0, 0, {}),

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/comic_type.dart';
+import 'package:venera_netmatic/foundation/data_recovery.dart';
 import 'package:venera_netmatic/foundation/local.dart';
 import 'package:venera_netmatic/utils/data.dart';
 import 'package:venera_netmatic/utils/io.dart';
@@ -997,17 +998,21 @@ class NasManager with ChangeNotifier {
           }
           indexCommitted = true;
           await appdata.saveData(false);
-          final backup = await _backup(true, false);
-          try {
-            // Packaging can outlast a lease, especially after system sleep.
-            await lease.verify();
-            await client.uploadFile(
-              backup,
-              joinRemotePath([metadataRoot, 'app-data.venera']),
-              beforeCommit: lease.verify,
-            );
-          } finally {
-            if (await backup.exists()) await backup.delete();
+          // A database that was started over, or an empty stand-in, must not
+          // replace the backup already on the NAS.
+          if (!DataRecovery.instance.holdsSync) {
+            final backup = await _backup(true, false);
+            try {
+              // Packaging can outlast a lease, especially after system sleep.
+              await lease.verify();
+              await client.uploadFile(
+                backup,
+                joinRemotePath([metadataRoot, 'app-data.venera']),
+                beforeCommit: lease.verify,
+              );
+            } finally {
+              if (await backup.exists()) await backup.delete();
+            }
           }
           return NasSyncResult(
             uploadedFiles: uploaded,

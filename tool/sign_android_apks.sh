@@ -29,7 +29,7 @@ if [ -z "$apksigner" ]; then
 fi
 
 property() {
-  sed -n "s/^$1=//p" "$(dirname "$keystore")/key.properties" 2>/dev/null | tr -d '\r' | head -n 1
+  sed -n "s/^$1=//p" "$(dirname "$keystore")/key.properties" 2>/dev/null | tr -d '\r' | head -n 1 || true
 }
 STORE_PASS="$(property storePassword)"
 KEY_PASS="$(property keyPassword)"
@@ -57,7 +57,7 @@ for apk in "$apks"/*-unsigned.apk; do
     openssl x509 -outform DER | shasum -a 256 | cut -d ' ' -f 1)"
   if [ "$digest" != "$expected" ]; then
     rm -f "$out" "$out.idsig"
-    echo "error: 这不是历史版本使用的签名密钥（证书 SHA-256 $digest）。" >&2
+    echo "error: 这不是历史版本使用的签名密钥（证书 SHA-256 ${digest}）。" >&2
     exit 1
   fi
   rm -f "$out.idsig"

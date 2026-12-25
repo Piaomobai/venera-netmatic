@@ -179,6 +179,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 | `interaction_required` | 需要人工操作，例如网页登录或人机验证 |
 | `not_configured` | 先在应用中配置对应功能，例如 WebDAV |
 | `service_required` | 命令只能通过常驻 worker 执行 |
+| `data_unavailable` | 数据库被占用或存储已满，处理后重新运行，见[数据损坏与恢复](data_recovery.md) |
 | `confirmation_required` | 确认后加 `--yes` 重新提交 |
 | `result_too_large` | 用 `--limit` 减少单次返回的数量 |
 | `nas_unlock_required`、`nas_partial` | 见 [NAS 命令说明](headless_doc.md) |

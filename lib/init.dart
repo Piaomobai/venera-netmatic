@@ -6,8 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_saf/flutter_saf.dart';
 import 'package:rhttp/rhttp.dart';
 import 'package:venera_netmatic/foundation/app.dart';
-import 'package:venera_netmatic/foundation/cache_manager.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
+import 'package:venera_netmatic/foundation/data_recovery.dart';
 import 'package:venera_netmatic/foundation/js_engine.dart';
 import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/foundation/opds_server/opds_server.dart';
@@ -21,6 +21,7 @@ import 'package:venera_netmatic/utils/handle_text_share.dart';
 import 'package:venera_netmatic/utils/io.dart';
 import 'package:venera_netmatic/utils/opencc.dart';
 import 'package:venera_netmatic/utils/restore_journal.dart';
+import 'package:venera_netmatic/utils/startup_trace.dart';
 import 'package:venera_netmatic/utils/tags_translation.dart';
 import 'package:venera_netmatic/utils/translations.dart';
 import 'foundation/appdata.dart';
@@ -40,8 +41,10 @@ extension _FutureInit<T> on Future<T> {
 
 /// Loading settings failed, so the app continues with defaults and will save
 /// them over the files. Keep a copy of every settings file first: the data may
-/// only be temporarily unreadable, or fixable by hand.
-Future<void> preserveUnreadableSettings(String dataPath) async {
+/// only be temporarily unreadable, or fixable by hand. Returns the name of the
+/// copy of appdata.json.
+Future<String?> preserveUnreadableSettings(String dataPath) async {
+  String? kept;
   final stamp = DateTime.now().millisecondsSinceEpoch;
   for (final name in ['appdata.json', 'implicitData.json']) {
     for (final candidate in [name, '$name.bak']) {
@@ -49,12 +52,14 @@ Future<void> preserveUnreadableSettings(String dataPath) async {
       try {
         if (await file.exists()) {
           await file.copy('${file.path}.unreadable-$stamp');
+          if (name == 'appdata.json') kept ??= '$candidate.unreadable-$stamp';
         }
       } catch (e, s) {
         Log.error('init', 'Could not keep a copy of $candidate: $e', s);
       }
     }
   }
+  return kept;
 }
 
 Future<void> _loadSettings() async {
@@ -62,15 +67,23 @@ Future<void> _loadSettings() async {
     await appdata.init();
   } catch (e, s) {
     Log.error('init', 'Could not load settings: $e', s);
-    await preserveUnreadableSettings(App.dataPath);
+    final kept = await preserveUnreadableSettings(App.dataPath);
+    if (appdata.unreadable && kept != null) {
+      DataRecovery.instance.reportDamaged('appdata.json', kept);
+    }
   }
 }
 
 Future<void> init() async {
   // Lock errors must stop startup before another process opens the databases.
-  await App.init();
+  await StartupTrace.track('app folders', App.init());
+  StartupTrace.add('restore journal');
   RestoreJournal(App.dataPath).recover();
-  await SingleInstanceCookieJar.createInstance();
+  DataRecovery.instance.load(App.dataPath);
+  await StartupTrace.track(
+    'cookie database',
+    SingleInstanceCookieJar.createInstance(),
+  );
   if (App.isHeadless) {
     await Rhttp.init();
     await appdata.init();
@@ -82,32 +95,41 @@ Future<void> init() async {
     await App.history.init();
     await App.favorites.init();
     await App.local.init();
+    // A command line run cannot show a warning next to made up empty data.
+    final unavailable = DataRecovery.instance.problems
+        .where((p) => p.kind != DataProblemKind.damaged)
+        .toList();
+    if (unavailable.isNotEmpty) throw DataUnavailableException(unavailable);
     App.local.autoStartDownloads = false;
-    CacheManager().setLimitSize(appdata.settings['cacheSize']);
     await _checkOldConfigs();
     return;
   }
   try {
     await Future.wait([
-      Rhttp.init().wait(),
-      _loadSettings(),
-      if (App.isAndroid) SAFTaskWorker().init().wait(),
-      AppTranslation.init().wait(),
-      TagsTranslation.readData().wait(),
-      OpenCC.init().wait(),
-      JsEngine().init().wait(),
+      StartupTrace.track('network', Rhttp.init()).wait(),
+      StartupTrace.track('settings', _loadSettings()),
+      if (App.isAndroid)
+        StartupTrace.track('storage worker', SAFTaskWorker().init()).wait(),
+      StartupTrace.track('translations', AppTranslation.init()).wait(),
+      StartupTrace.track('tag translations', TagsTranslation.readData()).wait(),
+      StartupTrace.track('text conversion', OpenCC.init()).wait(),
+      StartupTrace.track('script engine', JsEngine().init()).wait(),
     ]);
-    await ComicSourceManager().init().wait();
+    await StartupTrace.track(
+      'comic sources',
+      ComicSourceManager().init(),
+    ).wait();
     await Future.wait([
-      App.history.init().wait(),
-      App.favorites.init().wait(),
-      App.local.init().wait(),
+      StartupTrace.track('history', App.history.init()).wait(),
+      StartupTrace.track('favorites', App.favorites.init()).wait(),
+      StartupTrace.track('local library', App.local.init()).wait(),
     ]);
   } catch (e, s) {
     Log.error("init", "$e\n$s");
   }
-  CacheManager().setLimitSize(appdata.settings['cacheSize']);
-  await _checkOldConfigs();
+  // The image cache is deliberately not opened here: it is optional, and opens
+  // when the first image needs it (test/startup_resilience_test.dart).
+  await StartupTrace.track('old settings', _checkOldConfigs()).wait();
   unawaited(initOpdsServer().wait());
   if (App.isAndroid) {
     handleLinks();

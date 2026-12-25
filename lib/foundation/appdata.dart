@@ -20,6 +20,9 @@ class Appdata with Init {
   Object? _writeError;
   bool restoring = false;
 
+  /// Neither appdata.json nor its copy could be read.
+  bool unreadable = false;
+
   Future<void> flushPendingData() async {
     while (true) {
       final current = _writes;
@@ -81,9 +84,11 @@ class Appdata with Init {
     final temp = File('$path.tmp');
     await temp.writeAsString(value, flush: true);
     if (await target.exists()) {
-      final previous = await target.readAsString();
-      // A corrupt live file must never replace the last readable copy.
+      // A corrupt live file must never replace the last readable copy, nor
+      // stop the new one being saved. Bytes that are not UTF-8 fail to read
+      // with a FileSystemException rather than a FormatException.
       try {
+        final previous = await target.readAsString();
         final parsed = jsonDecode(previous);
         if (parsed is Map &&
             (name == 'implicitData.json' ||
@@ -95,6 +100,8 @@ class Appdata with Init {
         }
       } on FormatException {
         // Leave a valid .bak intact.
+      } on FileSystemException catch (e, s) {
+        Log.error('Appdata', 'Could not read the previous $name: $e', s);
       }
     }
     await temp.rename(path);
@@ -241,7 +248,13 @@ class Appdata with Init {
         ? App.dataPath
         : (await getApplicationSupportDirectory()).path;
     final file = File(FilePath.join(dataPath, 'appdata.json'));
-    final json = await readSettingsFile(file);
+    final Map<String, dynamic>? json;
+    try {
+      json = await readSettingsFile(file);
+    } catch (_) {
+      unreadable = true;
+      rethrow;
+    }
     if (json != null) {
       for (final entry in (json['settings'] as Map<String, dynamic>).entries) {
         if (entry.value != null) settings[entry.key] = entry.value;

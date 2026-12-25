@@ -2,6 +2,39 @@
 
 [简体中文](CHANGELOG.md) | **English**
 
+## Unreleased
+
+### Fixes
+
+- **Damaged databases**: with a damaged reading history, favorites, or local library list, the home page showed only a database error. The original is now renamed and kept, the app stays usable, and the home page offers to restore from WebDAV, restore local downloads, import a backup, or save the original.
+- **Locked database, full storage**: the home page could not open in either case. It now opens, the original is left as it is, and a restart after resolving the cause brings everything back.
+- **Sync**: while history or favorites are unavailable, WebDAV uploads, automatic sync, and the NAS app data backup are paused.
+- **Damaged settings**: when the settings file is damaged and has no backup, the home page says that the defaults are in use and where the original is kept.
+- **Comic folder**: when the record of the folder location cannot be read, the prompt says so; choose the folder again.
+- **Accessibility**: the icon buttons of the side bar have names that screen readers can read.
+- **Linux**: opening the reader no longer logs a battery exception on a system without a D-Bus system bus.
+
+### New
+
+- Headless commands `data status` and `data dismiss`; see [Damaged data and recovery](doc/data_recovery.en.md).
+
+## 2.8.10+37 — 2026-12-25
+
+### Fixes
+
+- **White screen at launch**: a damaged image cache database kept the app on a blank screen (since 2.7.2, which indexed the cache at launch without handling failure). Startup no longer opens the cache; when reading or writing it fails, images come from the network, and a damaged cache database is replaced.
+- **White screen at launch**: an empty or damaged settings file stopped startup forever.
+- **Startup**: the app now starts when the cookie database cannot be opened; logins are not saved for that run (Headless still reports the error and exits).
+- **Startup**: if startup fails or takes over 15 seconds, a diagnostic screen appears instead of a blank one. See [Startup and troubleshooting](doc/startup.en.md).
+- **Settings**: once the synced copy of the settings was damaged, no later settings change was saved.
+- **Local library**: if the chosen comic folder cannot be opened at launch, the app now says so, and choosing it again restores access even though it is not empty; nothing in it is overwritten or removed.
+
+### Building
+
+- The iOS cloud build is pinned to Xcode 26.6 and links the system SQLite directly.
+- The Windows cloud build script is saved as UTF-8 with a BOM so that PowerShell 5.1 can parse it.
+- The APK signing script now asks for the password when there is no `key.properties`, instead of exiting silently.
+
 ## 2.8.9+36 — 2026-12-24
 
 ### Fixes

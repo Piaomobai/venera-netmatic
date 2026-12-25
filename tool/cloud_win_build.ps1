@@ -1,7 +1,9 @@
-# 在 Windows x64 上安装 Flutter 与 Rust 并打包便携版，内容与发布工作流一致。
+﻿# 在 Windows x64 上安装 Flutter 与 Rust 并打包便携版，内容与发布工作流一致。
 # 用法：powershell -ExecutionPolicy Bypass -File tool\cloud_win_build.ps1 [-InstallTools]
 # -InstallTools 会在缺少时安装 Visual Studio 2022 Build Tools（C++ 桌面开发）和 NuGet，
 # 使用它表示你同意 Visual Studio Build Tools 的许可条款。需要管理员权限。
+# 本文件必须保存为带 BOM 的 UTF-8：Windows PowerShell 5.1 会把无 BOM 的文件按系统代码页读取，
+# 中文乱码后会出现被当成引号的字符，脚本无法解析。
 param([switch]$InstallTools)
 
 $ErrorActionPreference = 'Stop'
@@ -14,6 +16,8 @@ $flutterVersion = '3.47.3'
 $flutterSha256 = '44822ab53afb543c6fb446c078ba4f495e3eeddaafb88d879bde606447ddce24'
 
 function Invoke-Checked([string]$exe, [string[]]$arguments) {
+    # 成败只看退出码。调用方重定向输出时，PowerShell 5.1 会把 rustup 等写到 stderr 的进度当成错误。
+    $ErrorActionPreference = 'Continue'
     & $exe @arguments
     if ($LASTEXITCODE -ne 0) { throw "$exe $arguments 失败，退出码 $LASTEXITCODE" }
 }

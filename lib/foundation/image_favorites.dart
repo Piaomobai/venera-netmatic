@@ -397,9 +397,9 @@ class ImageFavoriteManager with ChangeNotifier {
     if (count == 0) {
       return Future.value(ImageFavoritesComputed([], [], [], 0));
     } else if (count > 100) {
-      final dbPath = '${App.dataPath}/history.db';
+      final location = HistoryManager().location;
       return Isolate.run(() {
-        final db = sqlite3.open(dbPath, mode: OpenMode.readOnly);
+        final db = location.open(mode: OpenMode.readOnly);
         try {
           db.execute('PRAGMA busy_timeout = 5000;');
           final res = db.select("select * from image_favorites;");
