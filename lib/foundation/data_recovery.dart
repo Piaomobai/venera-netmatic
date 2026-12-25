@@ -229,6 +229,13 @@ OpenedDatabase _openChecked(
   Map<String, Set<String>> columns,
   void Function(Database db) prepare,
 ) {
+  final file = File(path);
+  if (!file.existsSync()) {
+    _create(path, prepare);
+  } else if (file.lengthSync() == 0) {
+    // SQLite would take this for a new database.
+    throw const _Damaged('the file is empty');
+  }
   Database? db;
   try {
     db = sqlite3.open(path);
@@ -243,6 +250,37 @@ OpenedDatabase _openChecked(
     rethrow;
   } catch (_) {
     db?.dispose();
+    rethrow;
+  }
+}
+
+/// Builds a new database beside [path] and renames it into place, so that an
+/// empty file at [path] always means that its content was lost, never that the
+/// app was closed while creating it.
+void _create(String path, void Function(Database db) prepare) {
+  // Without the database itself, SQLite decides what to do with its journal.
+  if (File('$path-wal').existsSync() || File('$path-journal').existsSync()) {
+    return;
+  }
+  final temp = '$path.new';
+  void discard() {
+    for (final suffix in ['', '-wal', '-shm', '-journal']) {
+      final file = File('$temp$suffix');
+      if (file.existsSync()) file.deleteSync();
+    }
+  }
+
+  discard(); // Left by a run that was stopped here.
+  try {
+    final db = sqlite3.open(temp);
+    try {
+      prepare(db);
+    } finally {
+      db.dispose();
+    }
+    File(temp).renameSync(path);
+  } catch (_) {
+    discard();
     rethrow;
   }
 }
