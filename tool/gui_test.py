@@ -31,6 +31,7 @@ import traceback
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from gui_driver import App, GuiError
+from gui_world import World
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PROFILES = ROOT / 'test' / 'fixtures' / 'profiles'
@@ -40,14 +41,14 @@ LATEST_PUBLIC = 'v2.8.10'
 NAV_X = 35
 NAV = {'主页': 75, '收藏': 121, '发现': 167, '分类': 213, 'NAS': 469, '文件管理': 515, '设置': 561}
 SIDEBAR = ['主页', '收藏', '发现', '分类', 'NAS 漫画库', '文件管理', '设置']
-# 每一页至少要看到的文本（简体、英文接口都算）。不能用侧栏上也有的字，否则页面没打开也会通过；
-# NAS 页在各种连线状态下只有标题固定，见 go()。
+# 每一页至少要看到的文本（简体、英文接口都算）。不能用侧栏上也有的字，包括鼠标停在图标上时的提示，
+# 否则页面没打开也会通过。NAS 页看的是连线按钮，或没有连线时的说明。
 PAGE_TEXT = {
     '主页': ('历史', 'History'),
     '收藏': ('网络', 'Network'),
     '发现': ('没有探索页面', 'No Explore Pages'),
     '分类': ('没有分类页面', 'No Category Pages'),
-    'NAS': ('NAS 漫画库', 'NAS Library'),
+    'NAS': ('家裡 NAS · WEBDAV', '尚未添加 NAS 连接', 'No NAS connections yet'),
     '文件管理': ('清除缓存', 'Clear Cache'),
     '设置': ('外观', 'Appearance'),
 }
@@ -81,6 +82,7 @@ def opened(app, timeout=20):
     if title == STORAGE_WARNING:
         app.key('Escape')  # 提示要关得掉，关掉后 App 照常可用
         app.wait_for(*HOME)
+    time.sleep(1)  # 刚开窗口时侧栏还在展开，这时按侧栏会按到主页上的漫画
 
 
 def restart(app):
@@ -106,14 +108,10 @@ def expect_library(app, history=2, local=2):
 
 
 def go(app, page):
-    """按侧栏图标。刚开窗口时版面还会变，按偏了会开到搜索页，所以按 Esc 退回再试。"""
+    """按侧栏图标。版面还在变时会按偏，所以按 Esc 退回再试。"""
     for timeout in (3, 5, 10):
         app.click_at(NAV_X, NAV[page])
         try:
-            if page == 'NAS' and app.find(SIDEBAR[0]) and app.find(SIDEBAR[2]):
-                # 侧栏有名称的版本：侧栏一个、页面标题一个，要有两个才算打开。
-                app.wait_until(lambda: app.texts().count(SIDEBAR[4]) >= 2, 'NAS 页的标题', timeout)
-                return
             return app.wait_for(*PAGE_TEXT[page], timeout=timeout)
         except GuiError:
             if timeout == 10:
@@ -308,6 +306,24 @@ def one_bad_page(path):
     path.write_bytes(data)
 
 
+def user_settings(app):
+    settings = json.loads((app.data / 'appdata.json').read_text())['settings']
+    return {key: settings.get(key) for key in USER_SETTINGS}
+
+
+def expect_settings(app, before):
+    """改一项无关的设定，让 App 把整份设定写回磁盘，再看其他设定有没有被一起改掉。"""
+    go(app, '设置')
+    app.tap('外观')
+    app.tap('主题模式')
+    app.tap('深色')
+    app.wait_until(lambda: json.loads((app.data / 'appdata.json').read_text())['settings']['theme_mode'] == 'dark',
+                   '设定存档')
+    after = user_settings(app)
+    changed = {key: (before[key], after[key]) for key in before if before[key] != after[key]}
+    check(not changed, f'设定被一起改掉（原来，现在）：{changed}')
+
+
 def damage(name, how, with_backup=True):
     def run(app, _):
         unpack(app)
@@ -322,10 +338,13 @@ def damage(name, how, with_backup=True):
             if with_backup:
                 shutil.copy(path, backup)
                 saved = json.loads(backup.read_text())
+        settings = user_settings(app)
         how(path)
         broken = path.read_bytes()
         opened(app)
         visit_every_page(app)
+        if name.endswith('.db') and name in USER_FILES:
+            expect_settings(app, settings)
         # 用户自己的数据换成了空白的，要说清楚哪个坏了、原档在哪；重开后提示还在。
         lost = name in USER_FILES and not saved
         titles = [DATA_NAMES[name] + DAMAGED[name == 'appdata.json']] if lost else []
@@ -461,6 +480,7 @@ def locked_database(name):
         unpack(app)
         # 先读再上锁：同一个进程里开关这个文件，会把 SQLite 的锁一起放掉。
         before = (app.data / name).read_bytes()
+        settings = user_settings(app)
         db = sqlite3.connect(app.data / name, isolation_level=None)
         db.execute('PRAGMA locking_mode = EXCLUSIVE')
         db.execute('BEGIN EXCLUSIVE')
@@ -469,6 +489,8 @@ def locked_database(name):
             if name in USER_FILES:
                 expect_notice(app, f'{DATA_NAMES[name]}暂时无法使用')
             visit_every_page(app)
+            if name in USER_FILES:
+                expect_settings(app, settings)
             app.close()
             # 只是被占用，不是损坏：不能改动，也不能换成新的空档。
             check((app.data / name).read_bytes() == before, f'{name} 被占用时被改动了')
@@ -482,6 +504,139 @@ def locked_database(name):
 
 for _name in ('cache.db', 'history.db', 'local.db', 'local_favorite.db', 'cookie.db', 'scheduler.db'):
     SCENARIOS[f'被其他程序锁住：{_name}'] = locked_database(_name)
+
+
+# --- 完整流程：假网站加假 NAS -------------------------------------------------
+
+def find_comic(app, keyword='abc'):
+    go(app, '主页')
+    app.tap('搜索')
+    app.wait_for('搜索于')
+    # 各种搜索选项都要显示得出来，包括没有写 default 的多选。
+    for option in ('popular', 'Multi A', 'X'):
+        app.wait_for(option, timeout=5)
+    app.click_at(300, 62)
+    app.type(keyword)
+    app.key('Return')
+    app.tap('Comic 41')
+    app.wait_for('章节')
+
+
+@scenario('流程：搜索、下载到 NAS、断网后离线读')
+def download_flow(app, _):
+    unpack(app)
+    world = World()
+    world.install(app)
+    opened(app)
+    find_comic(app)
+    app.tap('下载')
+    app.wait_for('下载目标')
+    app.tap('确认')  # 缺省选中 NAS
+    app.tap('下载全部')
+    index = '/Venera/_venera/library-index.json'
+    app.wait_until(lambda: 'Comic 41' in world.files.get(index, b'').decode(), '上传到 NAS', 60)
+    pages = [name for name in world.files if '/Comic 41/' in name and not name.endswith('cover.png')]
+    check(len(pages) == 18, f'NAS 上应有 3 章共 18 页，实际 {len(pages)}')
+    world.close()
+    restart(app)
+    app.tap('本地')
+    app.tap('Comic 41')
+    expect_colour(app, 20, '下载的漫画断网后读不到')
+
+
+@scenario('流程：整库同步到 NAS，另一台设备下载并阅读')
+def nas_flow(app, _):
+    unpack(app)
+    world = World()
+    world.install(app)
+    opened(app)
+    go(app, 'NAS')
+    app.wait_for('此 NAS 上还没有已同步的漫画')
+    time.sleep(1)  # 换页动画期间按了没有反应
+    app.click_at(804, 62)  # 全库同步按钮只有图标
+    index = '/Venera/_venera/library-index.json'
+    app.wait_until(lambda: '本機章節漫畫' in world.files.get(index, b'').decode(), '上传到 NAS', 60)
+    app.kill()
+    # 第二台设备：同一个漫画源和 NAS，没有任何漫画。
+    shutil.rmtree(app.data / 'local')
+    for name in ('local.db', 'history.db', 'downloading_tasks.json'):
+        (app.data / name).unlink()
+    opened(app)
+    expect_library(app, 0, 0)
+    go(app, 'NAS')
+    app.tap('本機章節漫畫')
+    app.tap('下载到本地')
+    app.wait_until(lambda: len(list((app.data / 'local').rglob('*.png'))) == 10, '从 NAS 下载', 60)
+    world.close()
+    restart(app)
+    expect_library(app, 0, 1)
+    app.tap('本地')
+    app.tap('本機章節漫畫')
+    expect_colour(app, 20, '从 NAS 下载的漫画读不到')
+
+
+@scenario('流程：WebDAV 上传，数据库坏了再从 WebDAV 恢复')
+def webdav_flow(app, _):
+    unpack(app)
+    world = World()
+    world.install(app)
+    settings = user_settings(app)
+    opened(app)
+    go(app, '设置')
+    app.tap('应用')
+    app.tap('数据同步')
+    app.wait_for('自动同步数据')
+    app.click_at(436, 414)  # 单选“上传”
+    app.tap('继续')
+    app.wait_until(lambda: any(name.endswith('.venera') for name in world.files), '上传到 WebDAV', 30)
+    app.kill()
+    for name in ('history.db', 'local_favorite.db'):
+        for suffix in ('-wal', '-shm'):
+            (app.data / f'{name}{suffix}').unlink(missing_ok=True)
+        garbage(app.data / name)
+    opened(app)
+    expect_notice(app, *(f'{DATA_NAMES[name]}无法读取' for name in ('history.db', 'local_favorite.db')))
+    app.tap('从 WebDAV 恢复')
+    app.wait_until(lambda: not notices(app), '恢复完成', 30)
+    restart(app)
+    expect_notice(app)
+    expect_library(app)
+    go(app, '收藏')
+    app.wait_for('預設')
+    expect_settings(app, settings)
+
+
+@scenario('流程：导出应用数据，再导入到新装的 App')
+def export_flow(app, _):
+    unpack(app)
+    before = user_settings(app)
+    opened(app)
+    go(app, '设置')
+    app.tap('应用')
+    app.tap('导出应用数据')
+    time.sleep(4)  # 系统的文件窗口，读不到内容，只能按位置
+    app.click_screen(1047, 771)  # 保存到个人文件夹，缺省名称 data.venera
+    app.wait_until(lambda: (app.home / 'data.venera').exists(), '导出的文件')
+    app.wait_for('导入应用数据')
+    time.sleep(1)
+    app.kill()
+    for name in ('history.db', 'local_favorite.db', 'appdata.json', 'appdata.json.bak'):
+        for suffix in ('', '-wal', '-shm'):
+            (app.data / f'{name}{suffix}').unlink(missing_ok=True)
+    (app.data / 'appdata.json').write_text(json.dumps({'settings': {'language': 'zh-CN'}, 'searchHistory': []}))
+    opened(app)
+    expect_library(app, 0, 2)
+    go(app, '设置')
+    app.tap('应用')
+    app.tap('导入应用数据')
+    time.sleep(4)
+    app.click_screen(250, 55)  # “最近使用”的第一个，就是刚才导出的文件
+    app.click_screen(1047, 771)
+    app.wait_until(lambda: user_settings(app)['followUpdatesFolder'], '导入完成')
+    time.sleep(1)
+    go(app, '主页')
+    expect_library(app)
+    expect_settings(app, before)
 
 
 # --- 磁盘、文件夹、网络 -----------------------------------------------------
@@ -613,7 +768,7 @@ def write_bus_config(folder):
 
 def launch(name, options):
     # 自己分配屏幕编号：同时跑很多个 xvfb-run -a 会抢到同一个。
-    display = str(200 + list(SCENARIOS).index(name))
+    display = str(int(os.environ.get('GUI_DISPLAY', '200')) + list(SCENARIOS).index(name))
     command = ['xvfb-run', '-n', display, '-s', '-screen 0 1280x800x24', 'dbus-run-session', '--config-file', options.bus_config, '--',
                options.python, __file__, '--worker', name, '--executable', options.executable]
     if options.previous_executable:
@@ -623,7 +778,7 @@ def launch(name, options):
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                text=True, start_new_session=True)
     try:
-        output, _ = process.communicate(timeout=240)
+        output, _ = process.communicate(timeout=int(os.environ.get('GUI_TIMEOUT', '240')))
     except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGKILL)  # 连同它的屏幕和 App 一起结束
         return {'name': name, 'state': 'failed', 'detail': '240 秒内没有跑完', 'seconds': 240}

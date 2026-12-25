@@ -46,7 +46,7 @@ class App:
         ) | self.extra_env
         with open(self.home / 'stdout.log', 'ab') as output:
             self.process = subprocess.Popen(
-                [self.executable], env=env, stdout=output, stderr=output
+                [self.executable], env=env, cwd=self.home, stdout=output, stderr=output
             )
         self.started = time.monotonic()
 
@@ -154,8 +154,16 @@ class App:
 
     def click_at(self, x, y):
         """按窗口内的座标。"""
-        subprocess.run(['xdotool', 'mousemove', '--window', self.window(), str(x), str(y),
-                        'click', '1'], check=True)
+        window = self.window()  # 窗口不在前台时，第一下点击只会切到前台
+        subprocess.run(['xdotool', 'windowactivate', '--sync', window,
+                        'mousemove', '--window', window, str(x), str(y),
+                        'sleep', '0.3', 'click', '1'], check=True, timeout=10)
+        time.sleep(0.6)
+
+    @staticmethod
+    def click_screen(x, y):
+        """按整个屏幕的座标，给系统的文件窗口用。"""
+        subprocess.run(['xdotool', 'mousemove', str(x), str(y), 'sleep', '0.3', 'click', '1'], check=True, timeout=10)
         time.sleep(0.6)
 
     def key(self, name):
@@ -163,6 +171,10 @@ class App:
         subprocess.run(['xdotool', 'windowactivate', '--sync', window,
                         'key', name], check=True, timeout=10)
         time.sleep(0.6)
+
+    def type(self, text):
+        subprocess.run(['xdotool', 'windowactivate', '--sync', self.window(), 'type', text], check=True, timeout=20)
+        time.sleep(0.4)
 
     # --- 结束 -------------------------------------------------------------
 
