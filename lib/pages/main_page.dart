@@ -11,6 +11,7 @@ import 'package:venera_netmatic/utils/translations.dart';
 
 import '../components/components.dart';
 import '../foundation/app.dart';
+import '../foundation/local.dart';
 import 'explore_page.dart';
 import 'favorites/favorites_page.dart';
 import 'home_page.dart';
@@ -49,8 +50,25 @@ class _MainPageState extends State<MainPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       flushPendingAppLink();
       flushPendingTextShare();
+      _warnAboutStorage();
     });
     super.initState();
+  }
+
+  /// Tells the user that the chosen comic folder is not the one in use.
+  void _warnAboutStorage() {
+    final lost = LocalManager().unavailablePath;
+    final context = App.mainNavigatorKey?.currentContext;
+    if (lost == null || context == null) return;
+    showConfirmDialog(
+      context: context,
+      title: "Storage folder is not accessible".tl,
+      content:
+          "Comics in @path can't be opened. Choose this folder again to restore access. The files in it are kept."
+              .tlParams({'path': lost}),
+      confirmText: "Settings",
+      onConfirm: () => context.to(() => const SettingsPage(initialPage: 4)),
+    );
   }
 
   final _pages = [

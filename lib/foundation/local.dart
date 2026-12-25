@@ -227,6 +227,10 @@ class LocalManager with ChangeNotifier {
   late String path;
 
   Directory get directory => Directory(path);
+
+  /// The storage folder the user chose, when it could not be opened at launch
+  /// and the library fell back to the default one.
+  String? unavailablePath;
   bool autoStartDownloads = true;
   Future<void> _queueWrites = Future<void>.value();
   Object? _queueWriteError;
@@ -255,7 +259,12 @@ class LocalManager with ChangeNotifier {
     if (nextCanon.startsWith('$currCanon${Platform.pathSeparator}')) {
       return "Cannot move library inside itself";
     }
-    if (!await newDir.list().isEmpty) {
+    // The folder the library lost access to may be chosen again as it is.
+    final lost = unavailablePath;
+    final reopen =
+        lost != null &&
+        (p.canonicalize(lost) == nextCanon || _holdsComics(newDir.path));
+    if (!reopen && !await newDir.list().isEmpty) {
       return "Directory is not empty";
     }
     Uint8List? bookmark;
@@ -271,6 +280,7 @@ class LocalManager with ChangeNotifier {
         return "Could not keep access to this folder: $e";
       }
     }
+    if (reopen) return _reopenStorage(newPath, bookmark);
     try {
       await copyDirectoryIsolate(directory, newDir);
       if (bookmark != null) {
@@ -287,8 +297,64 @@ class LocalManager with ChangeNotifier {
     _rebaseStoredPaths(oldPath, newPath);
     await directory.deleteContents(recursive: true);
     path = newPath;
+    unavailablePath = null;
     _checkNoMedia();
     await saveCurrentDownloadingTasks();
+    return null;
+  }
+
+  /// Whether [root] holds the files of a comic in the catalog.
+  bool _holdsComics(String root) {
+    for (final row in _db.select('SELECT directory FROM comics;')) {
+      final dir = row['directory'] as String;
+      if (dir.isEmpty || dir == '.' || FilePath.isAbsolute(dir)) continue;
+      if (Directory(FilePath.join(root, dir)).existsSync()) return true;
+    }
+    return false;
+  }
+
+  /// Switches back to a folder that already holds the library. Nothing in it
+  /// is replaced or removed. Comics saved to the fallback folder meanwhile are
+  /// copied over, and the fallback copies are left where they are.
+  Future<String?> _reopenStorage(String newPath, Uint8List? bookmark) async {
+    final oldPath = path;
+    try {
+      final probe = File(FilePath.join(newPath, 'venera_test'));
+      if (!probe.existsSync()) {
+        probe.createSync();
+        probe.deleteSync();
+      }
+      final saved = <String>{
+        for (final row in _db.select('SELECT directory FROM comics;'))
+          row['directory'] as String,
+        for (final task in downloadingTasks)
+          if (task.path != null && p.isWithin(oldPath, task.path!))
+            p.relative(task.path!, from: oldPath),
+      };
+      for (final dir in saved) {
+        if (dir.isEmpty || dir == '.' || FilePath.isAbsolute(dir)) continue;
+        final source = Directory(FilePath.join(oldPath, dir));
+        final target = Directory(FilePath.join(newPath, dir));
+        if (!source.existsSync() || target.existsSync()) continue;
+        await target.create(recursive: true);
+        await copyDirectoryIsolate(source, target);
+      }
+      if (bookmark != null) {
+        await File(_bookmarkPath).writeAsBytes(bookmark, flush: true);
+      }
+      await File(
+        FilePath.join(App.dataPath, 'local_path'),
+      ).writeAsString(newPath);
+    } catch (e, s) {
+      Log.error("IO", e, s);
+      return e.toString();
+    }
+    _rebaseStoredPaths(oldPath, newPath);
+    path = newPath;
+    unavailablePath = null;
+    _checkNoMedia();
+    await saveCurrentDownloadingTasks();
+    notifyListeners();
     return null;
   }
 
@@ -417,9 +483,12 @@ class LocalManager with ChangeNotifier {
     if (!columns.any((column) => column['name'] == 'source_key')) {
       _db.execute('ALTER TABLE comics ADD COLUMN source_key TEXT;');
     }
+    unavailablePath = null;
+    String? chosen;
     if (File(FilePath.join(App.dataPath, 'local_path')).existsSync()) {
       path = File(FilePath.join(App.dataPath, 'local_path')).readAsStringSync();
       await _restoreBookmarkedAccess();
+      chosen = path;
       if (!directory.existsSync()) {
         Log.error(
           "IO",
@@ -438,6 +507,7 @@ class LocalManager with ChangeNotifier {
       Log.error("IO", "Failed to create local folder: $e", s);
     }
     await _checkPathValidation();
+    if (chosen != null && chosen != path) unavailablePath = chosen;
     _checkNoMedia();
   }
 
