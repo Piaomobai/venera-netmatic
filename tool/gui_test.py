@@ -780,7 +780,7 @@ def free_displays():
 def launch(name, options):
     display = str(options.first_display + list(SCENARIOS).index(name))
     command = ['xvfb-run', '-n', display, '-s', '-screen 0 1280x800x24', 'dbus-run-session', '--config-file', options.bus_config, '--',
-               options.python, __file__, '--worker', name, '--executable', options.executable]
+               options.python, sys.argv[0], '--worker', name, '--executable', options.executable]
     if options.previous_executable:
         command += ['--previous-executable', options.previous_executable]
     if options.keep:
