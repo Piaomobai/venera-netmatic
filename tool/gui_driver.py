@@ -173,7 +173,28 @@ class App:
         try:
             self.process.wait(timeout)
         except subprocess.TimeoutExpired:
-            raise GuiError(f'关闭窗口后 {timeout} 秒 App 还没结束') from None
+            raise GuiError(f'关闭窗口后 {timeout} 秒 App 还没结束；{self._why_open()}') from None
+
+    def _why_open(self):
+        """分辨是按键没送到、App 还在画面上等什么，还是结束到一半卡住。"""
+        threads = []
+        for task in pathlib.Path(f'/proc/{self.process.pid}/task').iterdir():
+            try:
+                state = (task / 'stat').read_text().rsplit(')', 1)[1].split()[0]
+                threads.append(f"{(task / 'comm').read_text().strip()}:{state}")
+            except OSError:
+                pass  # 线程刚好结束
+        found = subprocess.run(['xdotool', 'search', '--onlyvisible', '--pid', str(self.process.pid)],
+                               capture_output=True, text=True).stdout.split()
+        again = '没有窗口了'
+        if found:
+            subprocess.run(['xdotool', 'windowactivate', found[-1], 'key', 'alt+F4'], timeout=10)
+            try:
+                self.process.wait(8)
+                again = '窗口还在，再按一次 Alt+F4 就结束了'
+            except subprocess.TimeoutExpired:
+                again = '窗口还在，再按一次 Alt+F4 也没有结束'
+        return f'{again}；线程 {threads}'
 
     def kill(self):
         if self.process and self.process.poll() is None:
