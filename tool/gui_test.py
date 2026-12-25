@@ -1,0 +1,576 @@
+#!/usr/bin/env python3
+"""启动打包好的 Linux 版 App，用旧版数据、损坏数据和各种故障情境检查它开得起来。
+
+    python3 tool/gui_test.py --executable <bundle>/venera_netmatic
+
+选项：
+    --previous-executable  上一个公开版的运行档；先用它开一次数据，再换新版
+    --only 文本            只跑名称含这段文本的情境，可重复
+    --report 文件          把结果写成 JSON
+    --keep 文件夹          失败情境的数据、日志与截屏放在这里
+
+不连外网，也不碰用户的数据。每个情境都有自己的暂存文件夹、屏幕与 D-Bus。
+"""
+import argparse
+import concurrent.futures
+import http.server
+import json
+import os
+import pathlib
+import shutil
+import signal
+import socket
+import sqlite3
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import traceback
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from gui_driver import App, GuiError
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+PROFILES = ROOT / 'test' / 'fixtures' / 'profiles'
+LATEST_PUBLIC = 'v2.7.1'
+
+# 侧栏图标没有文本，只能按窗口内的座标。
+NAV_X = 35
+NAV = {'主页': 75, '收藏': 121, '发现': 167, '分类': 213, 'NAS': 469, '文件管理': 515, '设置': 561}
+# 每一页至少要看到的文本（简体、英文接口都算）。
+PAGE_TEXT = {
+    '主页': ('历史', 'History'),
+    '收藏': ('网络', 'Network'),
+    '发现': ('没有探索页面', 'No Explore Pages'),
+    '分类': ('没有分类页面', 'No Category Pages'),
+    'NAS': ('NAS 漫画库', 'NAS Library'),
+    '文件管理': ('文件管理', 'Storage'),
+    '设置': ('外观', 'Appearance'),
+}
+HOME = PAGE_TEXT['主页']
+STORAGE_WARNING = '无法访问存储文件夹'
+SCENARIOS = {}
+
+
+def scenario(name):
+    def register(function):
+        SCENARIOS[name] = function
+        return function
+    return register
+
+
+# --- 共用步骤 ---------------------------------------------------------------
+
+def unpack(app, tag=LATEST_PUBLIC):
+    with tarfile.open(PROFILES / f'{tag}.tar.gz') as archive:
+        archive.extractall(app.data, filter='data')
+
+
+def opened(app, timeout=20):
+    app.start()
+    title, _ = app.wait_for(*HOME, STORAGE_WARNING, timeout=timeout)
+    if title == STORAGE_WARNING:
+        app.key('Escape')  # 提示要关得掉，关掉后 App 照常可用
+        app.wait_for(*HOME)
+
+
+def restart(app):
+    app.close()
+    opened(app)
+
+
+def check(condition, message):
+    if not condition:
+        raise GuiError(message)
+
+
+def count(app, *titles):
+    """主页卡片标题旁的数字。"""
+    go(app, '主页')
+    name, _ = app.wait_for(*titles)
+    return int(name.split('\n')[1])
+
+
+def expect_library(app, history=2, local=2):
+    found = count(app, '历史', 'History'), count(app, '本地', 'Local')
+    check(found == (history, local), f'历史、本地应为 {(history, local)}，实际 {found}')
+
+
+def go(app, page):
+    """按侧栏图标。刚开窗口时版面还会变，按偏了会开到搜索页，所以按 Esc 退回再试。"""
+    for timeout in (3, 5, 10):
+        app.click_at(NAV_X, NAV[page])
+        try:
+            return app.wait_for(*PAGE_TEXT[page], timeout=timeout)
+        except GuiError:
+            if timeout == 10:
+                raise
+            app.key('Escape')
+
+
+def visit_every_page(app):
+    for page in [*NAV, '主页']:
+        go(app, page)
+
+
+def expect_colour(app, red, what):
+    """阅读器中央的颜色就是页码：第 n 页的红色值是 20n。"""
+    deadline = time.monotonic() + 10
+    while True:
+        shot = subprocess.run(
+            ['import', '-window', app.window(), '-crop', '1x1+450+300', '-depth', '8', 'rgb:-'],
+            capture_output=True).stdout
+        if shot == bytes([red, 120, 255 - red]):
+            return
+        if time.monotonic() > deadline:
+            raise GuiError(f'{what}：画面中央应是 {(red, 120, 255 - red)}，实际 {tuple(shot)}')
+        time.sleep(0.3)
+
+
+def query(app, database, sql):
+    with sqlite3.connect(f'file:{app.data / database}?mode=ro', uri=True) as db:
+        return db.execute(sql).fetchall()
+
+
+# --- 正常使用 ---------------------------------------------------------------
+
+@scenario('全新安装')
+def fresh(app, _):
+    opened(app)
+    expect_library(app, 0, 0)
+    visit_every_page(app)
+    restart(app)
+    expect_library(app, 0, 0)
+
+
+def check_upgraded(app):
+    expect_library(app)
+    visit_every_page(app)
+    go(app, '收藏')
+    for folder in ('預設\n2', '追更\n1'):
+        check(folder in app.texts(), f'收藏夹不见了：{folder!r}，画面有 {app.texts()}')
+    go(app, '主页')
+    app.wait_for('定时任务')
+    check(any('已配置 1 个任务' in text for text in app.texts()), '定时任务不见了')
+    # 接着上次的第 2 章第 3 页读，往回翻一页，关掉重开要停在新的位置。
+    app.tap('本地')
+    app.tap('本機章節漫畫')
+    expect_colour(app, 60, '没有接着上次的第 3 页')
+    app.key('Left')
+    expect_colour(app, 40, '往回翻没有到第 2 页')
+    app.key('Escape')
+    app.key('Escape')
+    app.wait_for(*HOME)
+    restart(app)
+    expect_library(app)
+    progress = query(app, 'history.db', "SELECT ep, page FROM history WHERE id = 'local-chapters'")
+    check(progress == [(2, 2)], f'重开后阅读进度应为 (2, 2)，实际 {progress}')
+    app.tap('本地')
+    app.tap('本機章節漫畫')
+    expect_colour(app, 40, '重开后没有停在第 2 页')
+
+
+def upgrade_from(tag):
+    def run(app, _):
+        unpack(app, tag)
+        opened(app)
+        check_upgraded(app)
+    return run
+
+
+for _profile in sorted(PROFILES.glob('*.tar.gz')):
+    _tag = _profile.name.removesuffix('.tar.gz')
+    SCENARIOS[f'升级：{_tag} 的数据'] = upgrade_from(_tag)
+
+
+@scenario('升级：先用上一版开过，再换新版')
+def upgrade_binary(app, options):
+    if not options.previous_executable:
+        return '没有给 --previous-executable'
+    unpack(app)
+    current, app.executable = app.executable, options.previous_executable
+    opened(app)
+    time.sleep(2)
+    app.close()
+    app.executable = current
+    opened(app)
+    check_upgraded(app)
+
+
+@scenario('升级：iOS 覆盖安装后数据文件夹换了位置')
+def container_moved(app, _):
+    """iOS 覆盖安装后，App 的数据可能整个搬到新的绝对路径。"""
+    unpack(app)
+    opened(app)
+    app.close()
+    moved = app.home.with_name(app.home.name + '-moved')
+    app.home.rename(moved)
+    app.move_to(moved)
+    opened(app)
+    expect_library(app)
+    app.tap('本地')
+    app.tap('本機章節漫畫')
+    expect_colour(app, 60, '搬到新位置后读不到漫画')
+
+
+@scenario('重开：强制结束后再开')
+def killed(app, _):
+    unpack(app)
+    for _ in range(3):
+        opened(app)
+        app.kill()
+    opened(app)
+    expect_library(app)
+
+
+# --- 损坏的数据 -------------------------------------------------------------
+
+# 用户自己的数据：坏了也不能被悄悄清掉，原档要留得住。
+USER_FILES = ['history.db', 'local.db', 'local_favorite.db', 'appdata.json']
+OTHER_FILES = ['cache.db', 'cookie.db', 'scheduler.db', 'implicitData.json', 'syncdata.json',
+               'downloading_tasks.json', 'comic_source/upgrade_fixture.js',
+               'comic_source/upgrade_fixture.data', 'local_path', 'window_placement']
+
+
+def garbage(path):
+    path.write_bytes(b'\xff\x00not a real file\n' * 512)
+
+
+def empty(path):
+    path.write_bytes(b'')
+
+
+def half(path):
+    path.write_bytes(path.read_bytes()[: max(1, path.stat().st_size // 2)] if path.exists() else b'{')
+
+
+def other_schema(path):
+    path.unlink(missing_ok=True)
+    with sqlite3.connect(path) as db:
+        for table in ('cache', 'history', 'comics', 'cookies', 'scheduled_tasks', 'folder_order'):
+            db.execute(f'CREATE TABLE {table} (unexpected TEXT)')
+
+
+def one_bad_page(path):
+    """档头正常、中间坏掉：能打开，查到那一页才出错。"""
+    data = bytearray(path.read_bytes())
+    data[4096:] = b'\x5a' * (len(data) - 4096)
+    path.write_bytes(data)
+
+
+def damage(name, how):
+    def run(app, _):
+        unpack(app)
+        path = app.data / name
+        for suffix in ('-wal', '-shm'):
+            pathlib.Path(f'{path}{suffix}').unlink(missing_ok=True)
+        how(path)
+        broken = path.read_bytes()
+        opened(app)
+        visit_every_page(app)
+        restart(app)
+        if name in USER_FILES and broken:
+            kept = any(item.is_file() and item.read_bytes() == broken
+                       for item in app.data.iterdir())
+            check(kept, f'{name} 损坏后原档没有保留，用户无法救回数据')
+    return run
+
+
+for _name in USER_FILES + OTHER_FILES:
+    _kinds = {'乱码': garbage, '空文件': empty, '写到一半': half}
+    if _name.endswith('.db'):
+        _kinds |= {'别的表结构': other_schema, '中间页损坏': one_bad_page}
+    for _kind, _how in _kinds.items():
+        SCENARIOS[f'损坏：{_name}（{_kind}）'] = damage(_name, _how)
+
+
+# --- 缓存不可用 -------------------------------------------------------------
+
+class Site(http.server.BaseHTTPRequestHandler):
+    """给假漫画源用的图片服务器；图片直接拿旧数据里的第 5 页。"""
+    image = b''
+    hang = False
+
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        if self.hang:
+            time.sleep(300)
+        self.send_response(200)
+        self.send_header('Content-Type', 'image/png')
+        self.send_header('Content-Length', str(len(self.image)))
+        self.end_headers()
+        self.wfile.write(self.image)
+
+
+def online_source(app):
+    """把旧数据里的漫画源改指向本机图片服务器。"""
+    Site.image = (app.data / 'local/single/5.png').read_bytes()
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Site)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    script = app.data / 'comic_source/upgrade_fixture.js'
+    pages = ', '.join(f'"http://127.0.0.1:{server.server_port}/{n}.png"' for n in range(1, 9))
+    script.write_text(script.read_text().replace('({images: []})', f'({{images: [{pages}]}})'))
+    app.extra_env['no_proxy'] = '127.0.0.1'
+
+
+def read_online(app):
+    app.tap('历史')
+    app.tap("Net ' \" 100%_")
+    app.wait_for('继续', '继续阅读', '阅读')
+    app.tap('继续', '继续阅读', '阅读')
+    expect_colour(app, 100, '在线图片没有显示')
+
+
+@scenario('在线阅读：缓存正常')
+def online(app, _):
+    unpack(app)
+    online_source(app)
+    opened(app)
+    read_online(app)
+
+
+@scenario('在线阅读：缓存数据库和文件夹都不能用')
+def online_without_cache(app, _):
+    unpack(app)
+    online_source(app)
+    (app.data / 'cache.db').unlink()
+    (app.data / 'cache.db').mkdir()
+    (app.data / 'cache.db/keep').write_text('x')
+    app.cache.mkdir(parents=True)
+    (app.cache / 'cache').write_text('a file where the folder should be')
+    opened(app)
+    read_online(app)
+
+
+@scenario('缓存：很大（30 万笔）')
+def huge_cache(app, _):
+    unpack(app)
+    with sqlite3.connect(app.data / 'cache.db') as db:
+        db.executemany(
+            'INSERT INTO cache (key, dir, name, expires) VALUES (?, ?, ?, ?)',
+            ((f'https://example.invalid/{i}/' + 'x' * 80, str(i % 100), f'{i:032x}', 4 * 10**12)
+             for i in range(300_000)))
+    opened(app, timeout=10)
+
+
+def locked_database(name):
+    def run(app, _):
+        unpack(app)
+        db = sqlite3.connect(app.data / name, isolation_level=None)
+        db.execute('PRAGMA locking_mode = EXCLUSIVE')
+        db.execute('BEGIN EXCLUSIVE')
+        try:
+            opened(app, timeout=30)
+        finally:
+            db.close()
+    return run
+
+
+for _name in ('cache.db', 'history.db', 'local.db', 'local_favorite.db', 'cookie.db', 'scheduler.db'):
+    SCENARIOS[f'被其他程序锁住：{_name}'] = locked_database(_name)
+
+
+# --- 磁盘、文件夹、网络 -----------------------------------------------------
+
+@scenario('磁盘满：数据与缓存都写不进去')
+def disk_full(app, _):
+    """需要能挂载 tmpfs；在用户命名空间里也行。"""
+    size = '3m'
+    if subprocess.run(['mount', '-t', 'tmpfs', '-o', f'size={size}', 'tmpfs', str(app.home)],
+                      capture_output=True).returncode:
+        return '这台机器不能挂载 tmpfs'
+    app.data.mkdir(parents=True)
+    unpack(app)
+    before = {name: (app.data / name).read_bytes() for name in ('appdata.json', 'local.db')}
+    filler = app.home / 'filler'
+    with open(filler, 'wb', buffering=0) as out:
+        try:
+            while True:
+                out.write(b'\0' * 4096)
+        except OSError:
+            pass
+    opened(app)
+    visit_every_page(app)
+    app.close()
+    filler.unlink()
+    for name, data in before.items():
+        check((app.data / name).stat().st_size > 0, f'磁盘满之后 {name} 变成空档')
+    opened(app)
+    expect_library(app)
+
+
+@scenario('文件夹：自选的漫画文件夹不见了，接回来后要恢复')
+def library_missing(app, _):
+    unpack(app)
+    external = app.home / '外置硬盘' / '漫画'
+    external.parent.mkdir()
+    shutil.move(app.data / 'local', external)
+    (app.data / 'local_path').write_text(str(external))
+    opened(app)
+    expect_library(app)
+    app.close()
+    away = external.with_name('拔掉')
+    external.rename(away)
+    opened(app)
+    visit_every_page(app)
+    app.close()
+    away.rename(external)
+    opened(app)
+    app.tap('本地')
+    app.tap('本機章節漫畫')
+    expect_colour(app, 60, '文件夹接回来后读不到漫画')
+
+
+@scenario('网络：NAS 与 WebDAV 接受连接但不回应')
+def hanging_nas(app, _):
+    unpack(app)
+    silent = socket.socket()
+    silent.bind(('127.0.0.1', 0))
+    silent.listen(50)
+    address = f'http://127.0.0.1:{silent.getsockname()[1]}'
+    path = app.data / 'appdata.json'
+    path.write_text(path.read_text().replace('http://127.0.0.1:9', address))
+    opened(app)
+    expect_library(app)
+    visit_every_page(app)
+    app.close()
+
+
+# --- 运行 -------------------------------------------------------------------
+
+def run_one(options):
+    """在 xvfb 与 dbus 里面跑单一情境，把结果印成一行 JSON。"""
+    app = App(options.executable, tempfile.mkdtemp(prefix='venera-gui-'))
+    manager = subprocess.Popen(['openbox'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    began = time.monotonic()
+    result = {'name': options.worker, 'state': 'passed'}
+    try:
+        skipped = SCENARIOS[options.worker](app, options)
+        if skipped:
+            result.update(state='skipped', detail=skipped)
+        elif app.errors():
+            result.update(state='failed', detail='日志有未处理的例外：' + app.errors()[0][:600])
+    except Exception as error:  # noqa: BLE001 任何失败都要回报，不能让整批中断
+        detail = str(error) if isinstance(error, GuiError) else traceback.format_exc()
+        result.update(state='failed', detail=detail)
+    if result['state'] == 'failed' and options.keep:
+        app.screenshot(app.home / 'screenshot.png')
+    app.kill()
+    manager.terminate()
+    home = app.home
+    if result['state'] == 'failed' and options.keep:
+        target = pathlib.Path(options.keep) / options.worker.replace('/', '_')
+        shutil.rmtree(target, ignore_errors=True)
+        shutil.copytree(home, target, ignore=shutil.ignore_patterns('mesa_shader_cache', 'at-spi2-socket*'))
+        result['kept'] = str(target)
+    subprocess.run(['umount', '-l', str(home)], capture_output=True)  # 磁盘满情境挂的
+    shutil.rmtree(home, ignore_errors=True)
+    result['seconds'] = round(time.monotonic() - began, 1)
+    print('RESULT ' + json.dumps(result, ensure_ascii=False), flush=True)
+
+
+BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:tmpdir=/tmp</listen>
+  <servicedir>{services}</servicedir>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+"""
+
+
+def write_bus_config(folder):
+    """只提供无障碍服务的 D-Bus。缺省设置会为每个情境启动 xdg-document-portal，
+    它们结束不掉、又各自挂载同一个 FUSE 文件夹，累积几十个后 App 会卡住。"""
+    services = folder / 'services'
+    services.mkdir()
+    shutil.copy('/usr/share/dbus-1/services/org.a11y.Bus.service', services)
+    config = folder / 'session.conf'
+    config.write_text(BUS_CONFIG.format(services=services))
+    return str(config)
+
+
+def launch(name, options):
+    # 自己分配屏幕编号：同时跑很多个 xvfb-run -a 会抢到同一个。
+    display = str(200 + list(SCENARIOS).index(name))
+    command = ['xvfb-run', '-n', display, '-s', '-screen 0 1280x800x24', 'dbus-run-session', '--config-file', options.bus_config, '--',
+               options.python, __file__, '--worker', name, '--executable', options.executable]
+    if options.previous_executable:
+        command += ['--previous-executable', options.previous_executable]
+    if options.keep:
+        command += ['--keep', options.keep]
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, start_new_session=True)
+    try:
+        output, _ = process.communicate(timeout=240)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)  # 连同它的屏幕和 App 一起结束
+        return {'name': name, 'state': 'failed', 'detail': '240 秒内没有跑完', 'seconds': 240}
+    for line in output.splitlines():
+        if line.startswith('RESULT '):
+            return json.loads(line.removeprefix('RESULT '))
+    return {'name': name, 'state': 'failed', 'seconds': 0,
+            'detail': '测试程序自己出错：' + output[-1500:]}
+
+
+def find_python():
+    """python3-pyatspi 只装给系统的 Python，不一定是 PATH 里那一个。"""
+    for candidate in (sys.executable, '/usr/bin/python3', *sorted(map(str, pathlib.Path('/usr/bin').glob('python3.??')))):
+        code = "import gi; gi.require_version('Atspi', '2.0'); from gi.repository import Atspi"
+        if subprocess.run([candidate, '-c', code], capture_output=True).returncode == 0:
+            return candidate
+    return None
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--executable', required=True)
+    parser.add_argument('--previous-executable')
+    parser.add_argument('--only', action='append')
+    parser.add_argument('--report')
+    parser.add_argument('--keep')
+    parser.add_argument('--jobs', type=int, default=os.cpu_count() or 2)
+    parser.add_argument('--worker', help=argparse.SUPPRESS)
+    options = parser.parse_args()
+    if options.worker:
+        return run_one(options)
+
+    missing = [tool for tool in ('xvfb-run', 'dbus-run-session', 'openbox', 'xdotool', 'import')
+               if not shutil.which(tool)]
+    options.python = find_python()
+    if missing or not options.python:
+        sys.exit('缺少工具。Ubuntu 上运行：apt install xvfb dbus-x11 openbox xdotool imagemagick '
+                 'python3-pyatspi at-spi2-core\n缺：' + ', '.join(missing or ['python3-pyatspi']))
+    options.executable = str(pathlib.Path(options.executable).resolve())
+    names = [n for n in SCENARIOS if not options.only or any(text in n for text in options.only)]
+    results = []
+    shared = tempfile.TemporaryDirectory(prefix='venera-gui-bus-')
+    options.bus_config = write_bus_config(pathlib.Path(shared.name))
+    with shared, concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
+        for result in pool.map(lambda name: launch(name, options), names):
+            results.append(result)
+            mark = {'passed': '通过', 'failed': '失败', 'skipped': '略过'}[result['state']]
+            print(f"[{mark}] {result['name']}（{result['seconds']} 秒）", flush=True)
+            if result.get('detail'):
+                print('       ' + result['detail'].replace('\n', '\n       '), flush=True)
+    failed = [r for r in results if r['state'] == 'failed']
+    skipped = [r for r in results if r['state'] == 'skipped']
+    print(f'\n共 {len(results)} 项：{len(results) - len(failed) - len(skipped)} 通过，'
+          f'{len(failed)} 失败，{len(skipped)} 略过')
+    if options.report:
+        pathlib.Path(options.report).write_text(json.dumps(results, ensure_ascii=False, indent=2))
+    return 1 if failed or not results else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

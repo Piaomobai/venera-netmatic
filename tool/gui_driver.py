@@ -1,0 +1,177 @@
+"""在 Linux 上启动打包好的 App，通过无障碍接口读画面文本、点按钮。
+
+读到的是真正的发布档画出来的内容，不是测试环境里的替身，所以白屏、数据消失、
+页面打不开都看得出来。需要 xvfb、dbus、openbox、xdotool、ImageMagick 和
+python3-pyatspi；gui_test.py 会检查并代为启动 xvfb 与 dbus。
+"""
+import os
+import pathlib
+import signal
+import subprocess
+import time
+
+APP_ID = 'com.piaomobai.veneranetmatic'
+# WindowPlacement 的缺省位置与大小。
+WINDOW = ['10', '10', '900', '600']
+
+
+class GuiError(AssertionError):
+    pass
+
+
+class App:
+    def __init__(self, executable, home, env=None):
+        self.executable = str(executable)
+        self.extra_env = env or {}
+        self.process = None
+        self.move_to(home)
+        self.data.mkdir(parents=True, exist_ok=True)
+
+    def move_to(self, home):
+        self.home = pathlib.Path(home)
+        self.data = self.home / 'data' / APP_ID
+        self.cache = self.home / 'cache' / APP_ID
+
+    def start(self):
+        env = dict(
+            os.environ,
+            HOME=str(self.home),
+            XDG_DATA_HOME=str(self.home / 'data'),
+            XDG_CACHE_HOME=str(self.home / 'cache'),
+            XDG_CONFIG_HOME=str(self.home / 'config'),
+            LIBGL_ALWAYS_SOFTWARE='1',
+            LANG='C.UTF-8',
+            # 容器里通常没有系统总线；读电量等功能改连测试自己的总线。
+            DBUS_SYSTEM_BUS_ADDRESS=os.environ.get('DBUS_SESSION_BUS_ADDRESS', ''),
+            **self.extra_env,
+        )
+        with open(self.home / 'stdout.log', 'ab') as output:
+            self.process = subprocess.Popen(
+                [self.executable], env=env, stdout=output, stderr=output
+            )
+        self.started = time.monotonic()
+
+    # --- 读画面 -----------------------------------------------------------
+
+    def nodes(self):
+        """画面上所有 (角色, 文本, 节点)。"""
+        import gi
+
+        gi.require_version('Atspi', '2.0')
+        from gi.repository import Atspi, GLib
+
+        found = []
+
+        def walk(node):
+            found.append((node.get_role_name(), node.get_name() or '', node))
+            for index in range(node.get_child_count()):
+                child = node.get_child_at_index(index)
+                if child is not None:
+                    walk(child)
+
+        desktop = Atspi.get_desktop(0)
+        for index in range(desktop.get_child_count()):
+            app = desktop.get_child_at_index(index)
+            try:
+                if app is not None and app.get_process_id() == self.process.pid:
+                    walk(app)
+            except GLib.Error:
+                # 画面正在重建，节点在读的途中消失；下一轮再读。
+                continue
+        return found
+
+    def texts(self):
+        return [name for _, name, _ in self.nodes() if name.strip()]
+
+    def find(self, *wanted):
+        """找到第一个文本以 wanted 之一开头（逐行比对整行）的节点。"""
+        nodes = self.nodes()
+        for text in wanted:
+            for _, name, node in nodes:
+                if text in name.split('\n'):
+                    return name, node
+        return None
+
+    def wait_for(self, *wanted, timeout=20):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.process.poll() is not None:
+                raise GuiError(f'App 自己结束了，结束码 {self.process.returncode}')
+            found = self.find(*wanted)
+            if found:
+                return found
+            time.sleep(0.25)
+        raise GuiError(f'{timeout} 秒内画面上没有出现 {" / ".join(wanted)}；'
+                       f'目前文本：{self.texts()[1:30]}')
+
+    def screenshot(self, path):
+        subprocess.run(['import', '-window', 'root', str(path)], check=False)
+
+    # --- 操作 -------------------------------------------------------------
+
+    def tap(self, *wanted, timeout=10):
+        """按下有文本的组件。用无障碍动作而不是座标：在 Linux 上查座标会让 App 卡住。"""
+        from gi.repository import GLib
+
+        deadline = time.monotonic() + timeout
+        while True:
+            _, node = self.wait_for(*wanted, timeout=timeout)
+            try:
+                if node.do_action(0):
+                    break
+            except GLib.Error:
+                pass
+            if time.monotonic() > deadline:
+                raise GuiError(f'按不到 {" / ".join(wanted)}')
+        time.sleep(0.8)
+
+    def window(self):
+        """主窗口的编号。App 显示窗口后才把它移到定位，移完之前座标不能用。"""
+        deadline = time.monotonic() + 20
+        fields = {}
+        while time.monotonic() < deadline:
+            result = subprocess.run(
+                ['xdotool', 'search', '--onlyvisible', '--pid', str(self.process.pid),
+                 '--name', 'Venera Netmatic', 'getwindowgeometry', '--shell'],
+                capture_output=True, text=True)
+            fields = dict(line.split('=') for line in result.stdout.splitlines() if '=' in line)
+            if [fields.get(key) for key in ('X', 'Y', 'WIDTH', 'HEIGHT')] == WINDOW:
+                return fields['WINDOW']
+            time.sleep(0.1)
+        raise GuiError(f'主窗口没有移到缺省位置：{fields}')
+
+    def click_at(self, x, y):
+        """按窗口内的座标。"""
+        subprocess.run(['xdotool', 'mousemove', '--window', self.window(), str(x), str(y),
+                        'click', '1'], check=True)
+        time.sleep(0.6)
+
+    def key(self, name):
+        window = self.window()
+        subprocess.run(['xdotool', 'windowactivate', '--sync', window,
+                        'key', name], check=True, timeout=10)
+        time.sleep(0.6)
+
+    # --- 结束 -------------------------------------------------------------
+
+    def close(self, timeout=20):
+        """像用户一样关窗口（Alt+F4），会走保存进度的流程。"""
+        subprocess.run(['xdotool', 'windowactivate', '--sync', self.window(),
+                        'key', 'alt+F4'], check=True, timeout=10)
+        try:
+            self.process.wait(timeout)
+        except subprocess.TimeoutExpired:
+            raise GuiError(f'关闭窗口后 {timeout} 秒 App 还没结束') from None
+
+    def kill(self):
+        if self.process and self.process.poll() is None:
+            self.process.send_signal(signal.SIGKILL)
+            self.process.wait()
+
+    def errors(self):
+        """logs.txt 里没有人处理的例外。"""
+        log = self.data / 'logs.txt'
+        if not log.exists():
+            return []
+        blocks = log.read_text(errors='replace').split('\n\n')
+        return [b for b in blocks if b.startswith('error Unhandled Exception')]
