@@ -115,9 +115,12 @@ Future<void> init() async {
   } catch (e, s) {
     Log.error("init", "$e\n$s");
   }
-  StartupTrace.add('image cache');
-  CacheManager().setLimitSize(appdata.settings['cacheSize']);
-  await StartupTrace.track('old settings', _checkOldConfigs());
+  // Neither is worth stopping the app for.
+  await StartupTrace.track(
+    'image cache',
+    Future(() => CacheManager().setLimitSize(appdata.settings['cacheSize'])),
+  ).wait();
+  await StartupTrace.track('old settings', _checkOldConfigs()).wait();
   unawaited(initOpdsServer().wait());
   if (App.isAndroid) {
     handleLinks();

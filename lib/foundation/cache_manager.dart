@@ -46,10 +46,13 @@ class CacheManager {
             var segments = file.uri.pathSegments;
             var name = segments.last;
             var dirName = segments.elementAtOrNull(segments.length - 2) ?? "*";
-            var res = db.select('''
+            var res = db.select(
+              '''
               SELECT 1 FROM cache
               WHERE dir = ? AND name = ?
-            ''', [dirName, name]);
+            ''',
+              [dirName, name],
+            );
             if (res.isEmpty) {
               unmanagedFiles.add(file.path);
             } else {
@@ -60,10 +63,7 @@ class CacheManager {
       } finally {
         db.dispose();
       }
-      return {
-        'totalSize': totalSize,
-        'unmanagedFiles': unmanagedFiles,
-      };
+      return {'totalSize': totalSize, 'unmanagedFiles': unmanagedFiles};
     });
     // delete unmanaged files
     // Only modify the database in the main isolate to avoid deadlock
@@ -73,10 +73,13 @@ class CacheManager {
       var segments = file.uri.pathSegments;
       var name = segments.last;
       var dirName = segments.elementAtOrNull(segments.length - 2) ?? "*";
-      final existsInDb = CacheManager()._db.select('''
+      final existsInDb = CacheManager()._db.select(
+        '''
         SELECT 1 FROM cache
         WHERE dir = ? AND name = ?
-      ''', [dirName, name]);
+      ''',
+        [dirName, name],
+      );
       if (existsInDb.isNotEmpty) {
         if (await file.exists()) {
           totalSize += await file.length();
@@ -86,10 +89,13 @@ class CacheManager {
       if (await file.exists()) {
         await file.delete();
       }
-      CacheManager()._db.execute('''
+      CacheManager()._db.execute(
+        '''
         DELETE FROM cache
         WHERE dir = ? AND name = ?
-      ''', [dirName, name]);
+      ''',
+        [dirName, name],
+      );
     }
     return totalSize;
   }
@@ -97,22 +103,56 @@ class CacheManager {
   CacheManager._create() {
     Directory(cachePath).createSync(recursive: true);
     _dbPath = '${App.dataPath}/cache.db';
-    _db = sqlite3.open(_dbPath);
-    _configureCacheDb(_db);
-    _db.execute('''
-      CREATE TABLE IF NOT EXISTS cache (
-        key TEXT PRIMARY KEY NOT NULL,
-        dir TEXT NOT NULL,
-        name TEXT NOT NULL,
-        expires INTEGER NOT NULL,
-        type TEXT
-      )
-    ''');
-    ensureIndexes(_db);
+    _db = openDatabase(_dbPath);
     _scanDir(_dbPath, cachePath).then((value) {
       _currentSize = value;
       checkCache();
     });
+  }
+
+  static const _schema = '''
+    CREATE TABLE IF NOT EXISTS cache (
+      key TEXT PRIMARY KEY NOT NULL,
+      dir TEXT NOT NULL,
+      name TEXT NOT NULL,
+      expires INTEGER NOT NULL,
+      type TEXT
+    )
+  ''';
+
+  /// Opens the cache index. It only describes files that can be fetched again,
+  /// and it is opened during startup, so a damaged one is replaced rather than
+  /// allowed to stop the app from starting.
+  static Database openDatabase(String path) {
+    Database open(String target) {
+      final db = sqlite3.open(target);
+      try {
+        _configureCacheDb(db);
+        db.execute(_schema);
+        ensureIndexes(db);
+        return db;
+      } catch (_) {
+        db.dispose();
+        rethrow;
+      }
+    }
+
+    try {
+      return open(path);
+    } on SqliteException catch (e, s) {
+      Log.error('Cache', 'Replacing the damaged cache index: $e', s);
+    }
+    try {
+      for (final suffix in ['', '-wal', '-shm', '-journal']) {
+        final file = File('$path$suffix');
+        if (file.existsSync()) file.deleteSync();
+      }
+      return open(path);
+    } catch (e, s) {
+      // Such as a full disk: keep the index in memory for this run.
+      Log.error('Cache', 'Cannot create the cache index: $e', s);
+      return open(':memory:');
+    }
   }
 
   /// Apply to pre-existing caches as well as newly created databases.
@@ -133,8 +173,11 @@ class CacheManager {
   ///
   /// A failure (such as a full disk) is logged, not thrown: the caller already
   /// has the bytes, so the image can still be shown.
-  Future<void> writeCache(String key, List<int> data,
-      [int duration = 7 * 24 * 60 * 60 * 1000]) async {
+  Future<void> writeCache(
+    String key,
+    List<int> data, [
+    int duration = 7 * 24 * 60 * 60 * 1000,
+  ]) async {
     await delete(key);
     this.dir++;
     this.dir %= 100;
@@ -154,9 +197,12 @@ class CacheManager {
     }
     // Only listed once complete, so a concurrent reader (or the next launch
     // after being killed mid-write) never sees half a file.
-    _db.execute('''
+    _db.execute(
+      '''
       INSERT OR REPLACE INTO cache (key, dir, name, expires) VALUES (?, ?, ?, ?)
-    ''', [key, dir.toString(), name, expires]);
+    ''',
+      [key, dir.toString(), name, expires],
+    );
     if (_currentSize != null) {
       _currentSize = _currentSize! + data.length;
     }
@@ -168,10 +214,13 @@ class CacheManager {
   /// If cache is not found, it will return null.
   /// If cache is found, it will return the file, and update the expires time.
   Future<File?> findCache(String key) async {
-    var res = _db.select('''
+    var res = _db.select(
+      '''
       SELECT * FROM cache
       WHERE key = ?
-    ''', [key]);
+    ''',
+      [key],
+    );
     if (res.isEmpty) {
       return null;
     }
@@ -183,10 +232,13 @@ class CacheManager {
     var now = DateTime.now().millisecondsSinceEpoch;
     if (expires < now) {
       // expired
-      _db.execute('''
+      _db.execute(
+        '''
         DELETE FROM cache
         WHERE key = ?
-      ''', [key]);
+      ''',
+        [key],
+      );
       if (await file.exists()) {
         final size = await file.length();
         await file.delete();
@@ -199,17 +251,23 @@ class CacheManager {
     if (await file.exists()) {
       // update time
       var expires = now + 7 * 24 * 60 * 60 * 1000;
-      _db.execute('''
+      _db.execute(
+        '''
         UPDATE cache
         SET expires = ?
         WHERE key = ?
-      ''', [expires, key]);
+      ''',
+        [expires, key],
+      );
       return file;
     } else {
-      _db.execute('''
+      _db.execute(
+        '''
         DELETE FROM cache
         WHERE key = ?
-      ''', [key]);
+      ''',
+        [key],
+      );
     }
     return null;
   }
@@ -234,10 +292,13 @@ class CacheManager {
     _isChecking = true;
     try {
       final now = DateTime.now().millisecondsSinceEpoch;
-      var res = _db.select('''
+      var res = _db.select(
+        '''
         SELECT * FROM cache
         WHERE expires < ?
-      ''', [now]);
+      ''',
+        [now],
+      );
       for (var row in res) {
         var dir = row[1] as String;
         var name = row[2] as String;
@@ -251,10 +312,13 @@ class CacheManager {
         }
       }
       if (res.isNotEmpty) {
-        _db.execute('''
+        _db.execute(
+          '''
         DELETE FROM cache
         WHERE expires < ?
-      ''', [now]);
+      ''',
+          [now],
+        );
       }
 
       while (_currentSize != null && _currentSize! > _limitSize) {
@@ -279,10 +343,13 @@ class CacheManager {
           if (await file.exists()) {
             var size = await file.length();
             await file.delete();
-            _db.execute('''
+            _db.execute(
+              '''
               DELETE FROM cache
               WHERE key = ?
-            ''', [key]);
+            ''',
+              [key],
+            );
             if (_currentSize != null) {
               _currentSize = (_currentSize! - size).clamp(0, 1 << 62);
               if (_currentSize! <= _limitSize) {
@@ -290,10 +357,13 @@ class CacheManager {
               }
             }
           } else {
-            _db.execute('''
+            _db.execute(
+              '''
               DELETE FROM cache
               WHERE key = ?
-            ''', [key]);
+            ''',
+              [key],
+            );
           }
         }
       }
@@ -304,10 +374,13 @@ class CacheManager {
 
   /// Delete cache by key.
   Future<void> delete(String key) async {
-    var res = _db.select('''
+    var res = _db.select(
+      '''
       SELECT * FROM cache
       WHERE key = ?
-    ''', [key]);
+    ''',
+      [key],
+    );
     if (res.isEmpty) {
       return;
     }
@@ -320,10 +393,13 @@ class CacheManager {
       fileSize = await file.length();
       await file.delete();
     }
-    _db.execute('''
+    _db.execute(
+      '''
       DELETE FROM cache
       WHERE key = ?
-    ''', [key]);
+    ''',
+      [key],
+    );
     if (_currentSize != null) {
       _currentSize = _currentSize! - fileSize;
     }

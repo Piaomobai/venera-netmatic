@@ -272,7 +272,12 @@ class LocalFavoritesManager with ChangeNotifier, Init {
         }
       }
     }
-    await appdata.ensureInit();
+    try {
+      await appdata.ensureInit();
+    } catch (e, s) {
+      // Unreadable settings leave the defaults, which is enough to go on.
+      Log.error('Favorites', 'Settings are not loaded: $e', s);
+    }
     // Make sure the follow updates folder is ready
     var followUpdateFolder = appdata.settings['followUpdatesFolder'];
     if (followUpdateFolder is String &&

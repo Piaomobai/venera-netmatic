@@ -353,7 +353,12 @@ class LocalManager with ChangeNotifier {
     await openLibrary();
     // Not ensureInit: after a failed load it waits for a retry that nothing
     // starts, and startup would never finish.
-    await ComicSourceManager().init();
+    try {
+      await ComicSourceManager().init();
+    } catch (e, s) {
+      // Downloads of sources that did not load are kept for later.
+      Log.error('LocalManager', 'Comic sources are not loaded: $e', s);
+    }
     restoreDownloadingTasks();
     ComicSourceManager()
       ..removeListener(restoreUnavailableDownloads)
@@ -795,9 +800,7 @@ class LocalManager with ChangeNotifier {
           _removingDirectories.any((path) => same(path, candidate)),
     );
     // Recursive: a cancelled download may just have removed the empty parent.
-    return Directory(
-      FilePath.join(parent.path, dir),
-    ).create(recursive: true);
+    return Directory(FilePath.join(parent.path, dir)).create(recursive: true);
   }
 
   /// Top-level folder for a comic source, e.g. `picacg`.
@@ -888,7 +891,8 @@ class LocalManager with ChangeNotifier {
       _refusedUntil[task.comicType] = DateTime.now().add(refusalPause);
     }
     scheduleMicrotask(() {
-      if (isQueueHead(task) && task.isError) _startNextRunnable(avoidRefusing: true);
+      if (isQueueHead(task) && task.isError)
+        _startNextRunnable(avoidRefusing: true);
     });
   }
 
