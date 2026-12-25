@@ -37,7 +37,7 @@ Windows 的可执行文件为 `venera-netmatic.exe`。在 PowerShell 中从解�
 | 0 | 成功、无需执行，或明确要求的仅入队操作已持久化 |
 | 1 | 业务、网络、初始化或存储失败；批处理有失败项也返回 1 |
 | 2 | 参数错误 |
-| 3 | 数据目录已被其他进程占用 |
+| 3 | 数据目录已被其他进程占用，或数据库暂时打不开（`data_unavailable`） |
 | 124 | 超时 |
 | 130 | 收到取消信号 |
 
@@ -151,6 +151,7 @@ HTTP 命令异步返回 request ID，使用该 ID 查询结果或取消。已接
 | `libraries list` | 远程书库（OPDS、Komga、Kavita）的 ID、类型、地址和 `sourceKey`，不返回密码和 API 密钥 |
 | `libraries test <id\|sourceKey>` | 测试远程书库连接，返回其中的书库/分区 |
 | `downloads list` | 已保存下载队列、进度及关联 jobId；返回 `total`、`offset`、`limit`、`nextOffset`，用 `--offset N --limit 1..1000`（默认 1000）翻页 |
+| `data status` | 损坏或打不开的数据文件，以及同步是否暂停，见[数据损坏与恢复](data_recovery.md#headlesshttp-apimcp-和-docker)；`data dismiss <文件名>`（写入命令）收起损坏记录 |
 | `jobs list` | CLI 作业记录 |
 | `jobs get <jobId>` | 指定作业状态和结果 |
 

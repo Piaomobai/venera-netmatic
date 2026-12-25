@@ -7,6 +7,7 @@ import 'package:flutter_saf/flutter_saf.dart';
 import 'package:rhttp/rhttp.dart';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
+import 'package:venera_netmatic/foundation/data_recovery.dart';
 import 'package:venera_netmatic/foundation/js_engine.dart';
 import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/foundation/opds_server/opds_server.dart';
@@ -40,8 +41,10 @@ extension _FutureInit<T> on Future<T> {
 
 /// Loading settings failed, so the app continues with defaults and will save
 /// them over the files. Keep a copy of every settings file first: the data may
-/// only be temporarily unreadable, or fixable by hand.
-Future<void> preserveUnreadableSettings(String dataPath) async {
+/// only be temporarily unreadable, or fixable by hand. Returns the name of the
+/// copy of appdata.json.
+Future<String?> preserveUnreadableSettings(String dataPath) async {
+  String? kept;
   final stamp = DateTime.now().millisecondsSinceEpoch;
   for (final name in ['appdata.json', 'implicitData.json']) {
     for (final candidate in [name, '$name.bak']) {
@@ -49,12 +52,14 @@ Future<void> preserveUnreadableSettings(String dataPath) async {
       try {
         if (await file.exists()) {
           await file.copy('${file.path}.unreadable-$stamp');
+          if (name == 'appdata.json') kept ??= '$candidate.unreadable-$stamp';
         }
       } catch (e, s) {
         Log.error('init', 'Could not keep a copy of $candidate: $e', s);
       }
     }
   }
+  return kept;
 }
 
 Future<void> _loadSettings() async {
@@ -62,7 +67,10 @@ Future<void> _loadSettings() async {
     await appdata.init();
   } catch (e, s) {
     Log.error('init', 'Could not load settings: $e', s);
-    await preserveUnreadableSettings(App.dataPath);
+    final kept = await preserveUnreadableSettings(App.dataPath);
+    if (appdata.unreadable && kept != null) {
+      DataRecovery.instance.reportDamaged('appdata.json', kept);
+    }
   }
 }
 
@@ -71,6 +79,7 @@ Future<void> init() async {
   await StartupTrace.track('app folders', App.init());
   StartupTrace.add('restore journal');
   RestoreJournal(App.dataPath).recover();
+  DataRecovery.instance.load(App.dataPath);
   await StartupTrace.track(
     'cookie database',
     SingleInstanceCookieJar.createInstance(),
@@ -86,6 +95,11 @@ Future<void> init() async {
     await App.history.init();
     await App.favorites.init();
     await App.local.init();
+    // A command line run cannot show a warning next to made up empty data.
+    final unavailable = DataRecovery.instance.problems
+        .where((p) => p.kind != DataProblemKind.damaged)
+        .toList();
+    if (unavailable.isNotEmpty) throw DataUnavailableException(unavailable);
     App.local.autoStartDownloads = false;
     await _checkOldConfigs();
     return;

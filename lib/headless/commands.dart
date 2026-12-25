@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
+import 'package:venera_netmatic/foundation/data_recovery.dart';
 import 'package:venera_netmatic/foundation/favorites.dart';
 import 'package:venera_netmatic/foundation/follow_updates.dart';
 import 'package:venera_netmatic/foundation/history.dart';
@@ -597,6 +598,32 @@ class HeadlessCommands {
             ),
           ),
         );
+      case 'data status':
+        final recovery = DataRecovery.instance;
+        return CliResult({
+          'syncPaused': recovery.holdsSync,
+          'problems': [
+            for (final problem in recovery.problems)
+              {
+                'file': problem.file,
+                'kind': problem.kind.name,
+                'original': ?problem.keptAs,
+              },
+          ],
+        });
+      case 'data dismiss':
+        if (!DataRecovery.instance.problems.any(
+          (problem) =>
+              problem.file == args[0] &&
+              problem.kind == DataProblemKind.damaged,
+        )) {
+          throw const CliException(
+            'not_found',
+            'No damaged file has that name. See "data status".',
+          );
+        }
+        DataRecovery.instance.dismiss(args[0]);
+        return CliResult({'dismissed': args[0]});
       case 'jobs list':
         return CliResult({'jobs': jobs.all});
       case 'jobs get':

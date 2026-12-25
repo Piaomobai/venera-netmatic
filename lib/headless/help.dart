@@ -56,6 +56,8 @@ const commandSummaries = <String, String>{
   'libraries remove': 'Remove a remote library, keeping downloaded comics.',
   'webdav up': 'Upload the app configuration backup.',
   'webdav down': 'Restore the app configuration backup.',
+  'data status': 'Damaged data files that were started over.',
+  'data dismiss': 'Go on without a damaged file, for example history.db.',
   'updatescript all': 'Update all source scripts.',
   'updatesubscribe': 'Check followed comics for updates.',
   'scheduler list': 'Scheduled tasks.',

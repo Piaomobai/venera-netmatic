@@ -20,6 +20,9 @@ class Appdata with Init {
   Object? _writeError;
   bool restoring = false;
 
+  /// Neither appdata.json nor its copy could be read.
+  bool unreadable = false;
+
   Future<void> flushPendingData() async {
     while (true) {
       final current = _writes;
@@ -245,7 +248,13 @@ class Appdata with Init {
         ? App.dataPath
         : (await getApplicationSupportDirectory()).path;
     final file = File(FilePath.join(dataPath, 'appdata.json'));
-    final json = await readSettingsFile(file);
+    final Map<String, dynamic>? json;
+    try {
+      json = await readSettingsFile(file);
+    } catch (_) {
+      unreadable = true;
+      rethrow;
+    }
     if (json != null) {
       for (final entry in (json['settings'] as Map<String, dynamic>).entries) {
         if (entry.value != null) settings[entry.key] = entry.value;

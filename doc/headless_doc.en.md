@@ -37,7 +37,7 @@ Failed results contain a stable `code` field and `retryable` (whether retrying u
 | 0 | Success, nothing to do, or an explicitly requested enqueue-only operation has been persisted |
 | 1 | Business, network, initialization, or storage failure. A batch with failed items also returns 1 |
 | 2 | Invalid arguments |
-| 3 | The data directory is in use by another process |
+| 3 | The data directory is in use by another process, or a database cannot be opened for now (`data_unavailable`) |
 | 124 | Timeout |
 | 130 | Received a cancellation signal |
 
@@ -151,6 +151,7 @@ For endpoints, authentication, error codes, and deployment examples, see [Docker
 | `libraries list` | IDs, types, addresses, and `sourceKey` of remote libraries (OPDS, Komga, Kavita), without passwords or API keys |
 | `libraries test <id\|sourceKey>` | Tests a remote library connection and returns its libraries/sections |
 | `downloads list` | Saved download queue, progress, and associated jobId. Returns `total`, `offset`, `limit`, and `nextOffset`; page with `--offset N --limit 1..1000` (default 1000) |
+| `data status` | Damaged or unavailable data files, and whether sync is paused; see [Damaged data and recovery](data_recovery.en.md#headless-http-api-mcp-and-docker). `data dismiss <file>` (a write command) clears a damaged record |
 | `jobs list` | CLI job records |
 | `jobs get <jobId>` | State and result of one job |
 

@@ -492,6 +492,7 @@ class ImportComic {
     bool copy,
   ) async {
     try {
+      LocalManager().requireCatalog();
       if (copy) {
         importedComics = await _copyComicsToLocalDir(importedComics);
       }
@@ -520,6 +521,9 @@ class ImportComic {
       App.rootContext.showMessage(
         message: "Imported @a comics".tlParams({'a': importedCount}),
       );
+    } on LibraryUnavailableException catch (e) {
+      App.rootContext.showMessage(message: e.toString());
+      return false;
     } catch (e, s) {
       App.rootContext.showMessage(message: "Failed to register comics".tl);
       Log.error("Import Comic", e.toString(), s);

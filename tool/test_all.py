@@ -41,8 +41,8 @@ def check_versions():
         'lib/foundation/app.dart': find('lib/foundation/app.dart', r'version = "([^"]+)"'),
         'windows/runner/Runner.rc': find('windows/runner/Runner.rc', r'VERSION_AS_STRING "([^"]+)"'),
         'docker/mcp_tools.py': find('docker/mcp_tools.py', r'SERVER_INFO.*?[\'"]version[\'"]: *[\'"]([^\'"]+)'),
-        'CHANGELOG.md': find('CHANGELOG.md', r'^## (\S+)'),
-        'CHANGELOG.en.md': find('CHANGELOG.en.md', r'^## (\S+)'),
+        'CHANGELOG.md': find('CHANGELOG.md', r'^## (?!未发布)(\S+)'),
+        'CHANGELOG.en.md': find('CHANGELOG.en.md', r'^## (?!Unreleased)(\S+)'),
     }
     problems = [f'{name}：{value}，应为 {version}' for name, value in found.items()
                 if value is None or value.split('+')[0] != version]

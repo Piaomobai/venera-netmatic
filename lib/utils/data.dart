@@ -7,6 +7,7 @@ import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/comic_type.dart';
+import 'package:venera_netmatic/foundation/data_recovery.dart';
 import 'package:venera_netmatic/foundation/favorites.dart';
 import 'package:venera_netmatic/foundation/history.dart';
 import 'package:venera_netmatic/foundation/log.dart';
@@ -139,14 +140,20 @@ Future<ImportResult> importAppData(
   int? expectedVersion,
   String? expectedRevision,
   bool Function()? allowed,
+  Set<String> only = const {},
 ]) async {
+  // Replacing a file that another program holds, or a full disk keeps from
+  // being written, could lose it.
+  if (DataRecovery.syncedFiles.any(DataRecovery.instance.isUnavailable)) {
+    throw StateError('A database is unavailable. Restart the app first.');
+  }
   final cacheDir = await Directory(App.cachePath).createTemp('temp_data_');
   try {
     final cachePath = cacheDir.path;
     await Isolate.run(() => extractComicArchive(file.path, cachePath));
     final dataFile = cacheDir.joinFile('appdata.json');
     Map<String, dynamic>? data;
-    if (dataFile.existsSync()) {
+    if (dataFile.existsSync() && only.isEmpty) {
       data = await Appdata.readSettingsFile(dataFile);
       final settings = data!['settings'] as Map;
       final version = settings['dataVersion'];
@@ -178,8 +185,13 @@ Future<ImportResult> importAppData(
         'cookie.db',
         'scheduler.db',
       ])
-        if (cacheDir.joinFile(name).existsSync()) name: cacheDir.joinFile(name),
+        if ((only.isEmpty || only.contains(name)) &&
+            cacheDir.joinFile(name).existsSync())
+          name: cacheDir.joinFile(name),
     };
+    if (only.isNotEmpty && databases.isEmpty) {
+      throw const FormatException('The backup does not contain this data');
+    }
     for (final db in databases.values) {
       _verifyDatabaseIntegrity(db.path);
       _checkSchema(db);
@@ -202,7 +214,7 @@ Future<ImportResult> importAppData(
 
     final sourceDir = Directory(FilePath.join(cachePath, 'comic_source'));
     final sources = <File>[];
-    if (sourceDir.existsSync()) {
+    if (sourceDir.existsSync() && only.isEmpty) {
       for (final entry in sourceDir.listSync(followLinks: false)) {
         if (entry is! File ||
             entry.name.contains('\\') ||
@@ -332,6 +344,8 @@ Future<ImportResult> importAppData(
       await appdata.flushPendingData();
       await resumeScheduler();
       journal.commit();
+      databases.keys.forEach(DataRecovery.instance.dismiss);
+      if (data != null) DataRecovery.instance.dismiss('appdata.json');
       return ImportResult.applied;
     } catch (_) {
       closeDatabases();

@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/comic_type.dart';
+import 'package:venera_netmatic/foundation/data_recovery.dart';
 import 'package:venera_netmatic/foundation/favorites.dart';
 import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/network/download.dart';
@@ -18,6 +19,7 @@ import 'package:venera_netmatic/network/file_downloader.dart';
 import 'package:venera_netmatic/pages/reader/reader.dart';
 import 'package:venera_netmatic/utils/comic_files.dart';
 import 'package:venera_netmatic/utils/io.dart';
+import 'package:venera_netmatic/utils/translations.dart';
 
 import 'app.dart';
 import 'history.dart';
@@ -212,6 +214,15 @@ class LocalComic with HistoryMixin implements Comic {
   double? get stars => null;
 }
 
+/// local.db is unavailable, so a comic added now would be forgotten.
+class LibraryUnavailableException implements Exception {
+  const LibraryUnavailableException();
+
+  @override
+  String toString() =>
+      'The local library is unavailable. Restart the app and try again.'.tl;
+}
+
 class LocalManager with ChangeNotifier {
   static LocalManager? _instance;
 
@@ -222,6 +233,13 @@ class LocalManager with ChangeNotifier {
   }
 
   late Database _db;
+
+  bool _catalogIsStandIn = false;
+
+  /// Call before writing comic files that the catalog has to remember.
+  void requireCatalog() {
+    if (_catalogIsStandIn) throw const LibraryUnavailableException();
+  }
 
   /// path to the directory where all the comics are stored
   late String path;
@@ -247,6 +265,7 @@ class LocalManager with ChangeNotifier {
 
   // return error message if failed
   Future<String?> setNewPath(String newPath) async {
+    if (_catalogIsStandIn) return const LibraryUnavailableException().toString();
     var newDir = Directory(newPath);
     if (!await newDir.exists()) {
       return "Directory does not exist";
@@ -466,36 +485,46 @@ class LocalManager with ChangeNotifier {
 
   /// Opens the local catalog independently of JS and the download queue.
   Future<void> openLibrary() async {
-    _db = sqlite3.open('${App.dataPath}/local.db');
-    _db.execute('''
-      CREATE TABLE IF NOT EXISTS comics (
-        id TEXT NOT NULL,
-        title TEXT NOT NULL,
-        subtitle TEXT NOT NULL,
-        tags TEXT NOT NULL,
-        directory TEXT NOT NULL,
-        chapters TEXT NOT NULL,
-        cover TEXT NOT NULL,
-        comic_type INTEGER NOT NULL,
-        downloadedChapters TEXT NOT NULL,
-        created_at INTEGER,
-        source_key TEXT,
-        PRIMARY KEY (id, comic_type)
-      );
-    ''');
-    // `source_key` was added after the first database format.  Keep existing
-    // libraries readable while preserving the original source for every new
-    // NAS download.
-    final columns = _db.select('PRAGMA table_info(comics);');
-    if (!columns.any((column) => column['name'] == 'source_key')) {
-      _db.execute('ALTER TABLE comics ADD COLUMN source_key TEXT;');
-    }
+    final opened = openUserDatabase(
+      '${App.dataPath}/local.db',
+      columns: const {
+        'comics': {
+          'id',
+          'title',
+          'subtitle',
+          'tags',
+          'directory',
+          'chapters',
+          'cover',
+          'comic_type',
+          'downloadedChapters',
+          'created_at',
+        },
+      },
+      prepare: _prepare,
+    );
+    _db = opened.db;
+    _catalogIsStandIn = opened.location.isStandIn;
     unavailablePath = null;
     String? chosen;
-    if (File(FilePath.join(App.dataPath, 'local_path')).existsSync()) {
-      path = File(FilePath.join(App.dataPath, 'local_path')).readAsStringSync();
+    final record = File(FilePath.join(App.dataPath, 'local_path'));
+    var recorded = '';
+    var recordLost = false;
+    if (record.existsSync()) {
+      try {
+        recorded = record.readAsStringSync();
+      } on FileSystemException catch (e) {
+        Log.error("IO", "Could not read the storage path: $e");
+      }
+      recordLost = recorded.trim().isEmpty || recorded.contains('\u0000');
+    }
+    if (record.existsSync()) {
+      path = recordLost ? '' : recorded;
+      // On Apple systems the saved bookmark still names the folder.
       await _restoreBookmarkedAccess();
-      chosen = path;
+      recordLost = path.isEmpty;
+      if (recordLost) path = await findDefaultPath();
+      if (!recordLost) chosen = path;
       if (!directory.existsSync()) {
         Log.error(
           "IO",
@@ -515,7 +544,35 @@ class LocalManager with ChangeNotifier {
     }
     await _checkPathValidation();
     if (chosen != null && chosen != path) unavailablePath = chosen;
+    // An empty path means the chosen folder is no longer known.
+    if (recordLost) unavailablePath = '';
     _checkNoMedia();
+  }
+
+  static void _prepare(Database db) {
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS comics (
+        id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        subtitle TEXT NOT NULL,
+        tags TEXT NOT NULL,
+        directory TEXT NOT NULL,
+        chapters TEXT NOT NULL,
+        cover TEXT NOT NULL,
+        comic_type INTEGER NOT NULL,
+        downloadedChapters TEXT NOT NULL,
+        created_at INTEGER,
+        source_key TEXT,
+        PRIMARY KEY (id, comic_type)
+      );
+    ''');
+    // `source_key` was added after the first database format.  Keep existing
+    // libraries readable while preserving the original source for every new
+    // NAS download.
+    final columns = db.select('PRAGMA table_info(comics);');
+    if (!columns.any((column) => column['name'] == 'source_key')) {
+      db.execute('ALTER TABLE comics ADD COLUMN source_key TEXT;');
+    }
   }
 
   String findValidId(ComicType type) {
@@ -1095,6 +1152,8 @@ class LocalManager with ChangeNotifier {
   }
 
   Future<void> _writePlan([DownloadTask? addition]) async {
+    // Nothing was restored from the saved queue, so keep it as it is.
+    if (_catalogIsStandIn) return;
     final contents = jsonEncode([
       for (final task in downloadingTasks) task.toJson(),
       if (addition != null) addition.toJson(),
@@ -1132,6 +1191,8 @@ class LocalManager with ChangeNotifier {
   }
 
   void restoreDownloadingTasks() {
+    // Finished tasks could not be recorded; they wait for the next start.
+    if (_catalogIsStandIn) return;
     var file = File(FilePath.join(App.dataPath, 'downloading_tasks.json'));
     if (file.existsSync()) {
       try {
@@ -1170,6 +1231,7 @@ class LocalManager with ChangeNotifier {
 
   /// A task becomes visible to the UI and ranking monitor only after rename.
   Future<bool> addTask(DownloadTask task) async {
+    requireCatalog();
     var inserted = false;
     await _serializeWrite(() async {
       if (isDownloading(task.id, task.comicType)) return;

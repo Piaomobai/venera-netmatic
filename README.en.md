@@ -108,6 +108,7 @@ Every document has a Simplified Chinese and an English version; use the link at 
 - [Download queue](doc/downloads.en.md)
 - [Local library, download location, and NAS pages](doc/library_ui.en.md)
 - [Startup and troubleshooting](doc/startup.en.md)
+- [Damaged data and recovery](doc/data_recovery.en.md)
 - [Importing comics and restoring local downloads](doc/import_comic.en.md) (including [how to clean up chapter duplicates from older scans](doc/import_comic.en.md#cleaning-up-chapter-duplicates-from-older-scans))
 
 ## AI-assisted development notice

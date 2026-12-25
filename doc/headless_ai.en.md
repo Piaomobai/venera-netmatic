@@ -179,6 +179,7 @@ When `retryable` is false, handle the common error codes as follows:
 | `interaction_required` | A person must act, for example log in on a web page or pass a captcha |
 | `not_configured` | Configure the feature in the app first, for example WebDAV |
 | `service_required` | The command only works through a resident worker |
+| `data_unavailable` | A database is locked or storage is full. Resolve it and run again; see [Damaged data and recovery](data_recovery.en.md) |
 | `confirmation_required` | Confirm, then submit again with `--yes` |
 | `result_too_large` | Return fewer items at a time with `--limit` |
 | `nas_unlock_required`, `nas_partial` | See [the NAS commands](headless_doc.en.md) |

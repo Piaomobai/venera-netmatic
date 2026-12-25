@@ -19,7 +19,7 @@ class _AppSettingsState extends State<AppSettings> {
         ),
         ListTile(
           title: Text("Storage Path for local comics".tl),
-          subtitle: LocalManager().unavailablePath == null
+          subtitle: (LocalManager().unavailablePath ?? '').isEmpty
               ? Text(LocalManager().path, softWrap: false)
               : Text(
                   "${LocalManager().path}\n${"Not accessible: @path. Set it again to restore access.".tlParams({'path': LocalManager().unavailablePath!})}",

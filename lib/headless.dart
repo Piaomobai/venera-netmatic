@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
+import 'package:venera_netmatic/foundation/data_recovery.dart';
 import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/foundation/process_lock.dart';
 import 'package:venera_netmatic/foundation/scheduler/engine.dart';
@@ -311,6 +312,8 @@ Future<void> runHeadlessMode(List<String> args) async {
         await overrideIO(() => init());
       } on AppBusyException catch (e) {
         throw CliException('app_busy', e.toString(), exitCode: 3);
+      } on DataUnavailableException catch (e) {
+        throw CliException('data_unavailable', e.toString(), exitCode: 3);
       }
       ready = true;
       control.check();

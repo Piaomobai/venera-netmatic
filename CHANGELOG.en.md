@@ -2,6 +2,22 @@
 
 [简体中文](CHANGELOG.md) | **English**
 
+## Unreleased
+
+### Fixes
+
+- **Damaged databases**: with a damaged reading history, favorites, or local library list, the home page showed only a database error. The original is now renamed and kept, the app stays usable, and the home page offers to restore from WebDAV, restore local downloads, import a backup, or save the original.
+- **Locked database, full storage**: the home page could not open in either case. It now opens, the original is left as it is, and a restart after resolving the cause brings everything back.
+- **Sync**: while history or favorites are unavailable, WebDAV uploads, automatic sync, and the NAS app data backup are paused.
+- **Damaged settings**: when the settings file is damaged and has no backup, the home page says that the defaults are in use and where the original is kept.
+- **Comic folder**: when the record of the folder location cannot be read, the prompt says so; choose the folder again.
+- **Accessibility**: the icon buttons of the side bar have names that screen readers can read.
+- **Linux**: opening the reader no longer logs a battery exception on a system without a D-Bus system bus.
+
+### New
+
+- Headless commands `data status` and `data dismiss`; see [Damaged data and recovery](doc/data_recovery.en.md).
+
 ## 2.8.10+37 — 2026-12-25
 
 ### Fixes
