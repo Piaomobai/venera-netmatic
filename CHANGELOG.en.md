@@ -6,6 +6,8 @@
 
 ### Fixes
 
+- **Linux without a system language**: in Docker and other environments with no `LANG`, every MangaDex title was empty; such a system is now treated as English.
+- **MangaDex**: searching and reading were stopped by MangaDex's bot challenge page, which refuses a User-Agent that imitates a browser; requests to MangaDex now carry the app's own name.
 - **Imported comics**: in Headless, `comic get` and `comic chapters` (MCP `venera_comic`) answered "comic source not found" for a `local` comic; they now read the local library. A wrong chapter ID is reported as a wrong argument instead of a missing source.
 - **Damaged databases**: with a damaged reading history, favorites, or local library list, the home page showed only a database error, and an emptied one was opened as brand-new data. The original is now renamed and kept, the app stays usable, and the home page offers to restore from WebDAV, restore local downloads, import a backup, or save the original.
 - **Locked database, full storage**: the home page could not open in either case. It now opens, the original is left as it is, and a restart after resolving the cause brings everything back.

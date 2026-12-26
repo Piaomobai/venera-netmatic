@@ -28,10 +28,10 @@ import 'package:venera_netmatic/foundation/js_pool.dart';
 import 'package:venera_netmatic/network/app_dio.dart';
 import 'package:venera_netmatic/network/cookie_jar.dart';
 import 'package:venera_netmatic/network/proxy.dart';
+import 'package:venera_netmatic/network/user_agent.dart';
 import 'package:venera_netmatic/utils/init.dart';
 
 import 'comic_source/comic_source.dart';
-import 'consts.dart';
 import 'log.dart';
 
 class JavaScriptRuntimeException implements Exception {
@@ -241,7 +241,7 @@ class JsEngine with _JSEngineApi, JsUiApi, Init {
       var extra = Map<String, dynamic>.from(req["extra"] ?? {});
       if (req['source_key'] is String) extra['source_key'] = req['source_key'];
       if (headers["user-agent"] == null && headers["User-Agent"] == null) {
-        headers["User-Agent"] = webUA;
+        headers["User-Agent"] = defaultUserAgent(req["url"].toString());
       }
       var dio = _dio;
       if (headers['http_client'] == "dart:io") {
