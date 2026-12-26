@@ -83,7 +83,7 @@ SOURCE = r'''class UpgradeFixture extends ComicSource {
     },
     loadThumbnails: async () => ({thumbnails: [1, 2, 3, 4, 5, 6].map(n => `SITE/thumbnail/${n}.png`), next: null}),
     loadEp: async (id, episode) => ({images: [1, 2, 3, 4, 5, 6].map(n => `SITE/page/${id}/${episode}/${n}.png`)}),
-    starRating: async () => "ok", likeComic: async () => {}, sendComment: async () => "ok", sendChapterComment: async () => "ok",
+    starRating: async () => "ok", likeComic: async (id, isLike) => { await Network.get(`SITE/like/${id}/${isLike}`); }, sendComment: async () => "ok", sendChapterComment: async () => "ok",
     loadComments: async (id, subId, page, replyTo) => ({comments: [1, 2, 3, 4, 5].map(n => this.comment(n + page * 5, replyTo)), maxPage: 2}),
     loadChapterComments: async (id, episode, page, replyTo) => ({comments: [1, 2, 3].map(n => this.comment(n, replyTo)), maxPage: 1}),
     likeComment: async (id, subId, commentId, isLike) => isLike ? 1 : 0, voteComment: async () => 3,
@@ -111,10 +111,15 @@ class World:
     """一个网站加一台 NAS。图片颜色就是页码：第 n 页的红色值是 20n。"""
 
     def __init__(self):
+        likes = self.likes = []  # 漫画源收到的点赞：(漫画, 'true' 或 'false')
+
         class Handler(Dav):
             files, dirs = {}, {'/', '/Venera'}
 
             def do_GET(self):
+                if self.path.startswith('/like/'):
+                    likes.append(tuple(self.path.split('/')[2:]))
+                    return self.reply(200, b'ok')
                 page = re.search(r'/(\d+)\.png$', self.path)
                 if page and self.path.split('/')[1] in ('cover', 'page', 'thumbnail', 'avatar'):
                     red = 20 * (int(page.group(1)) % 12)

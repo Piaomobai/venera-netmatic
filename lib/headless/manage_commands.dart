@@ -17,6 +17,7 @@ import 'package:venera_netmatic/pages/comic_source_page.dart';
 import 'package:venera_netmatic/utils/request_throttle.dart';
 import 'cli.dart';
 import 'commands.dart';
+import 'credentials.dart';
 
 /// 收藏、漫画源安装、探索页、章节图片和追更总览等管理命令。
 ///
@@ -1119,15 +1120,31 @@ extension HeadlessManageCommands on HeadlessCommands {
 
   Future<CliResult> notifySet() async {
     final current = WebhookNotifier.config;
-    final url = request.options['webhook'] ?? current?['url'] as String?;
-    if (url == null) {
+    final secrets = await readSecrets(request, control);
+    final secret = secrets?['webhook'];
+    if (secrets != null &&
+        (secrets.length != 1 ||
+            secret is! String ||
+            secret.trim().isEmpty ||
+            request.options.containsKey('webhook'))) {
       throw const CliException(
-        'invalid_arguments',
-        'Provide --webhook URL.',
+        'invalid_credentials',
+        'The secrets of notify set are {"webhook":"https://..."}, without '
+            '--webhook.',
         exitCode: 2,
       );
     }
-    final keepOld = !request.options.containsKey('webhook');
+    final given = secret as String? ?? request.options['webhook'];
+    final url = given ?? current?['url'] as String?;
+    if (url == null) {
+      throw const CliException(
+        'invalid_arguments',
+        'Provide the webhook address: --webhook in the CLI, or the secrets '
+            'object {"webhook":"https://..."} over the service.',
+        exitCode: 2,
+      );
+    }
+    final keepOld = given == null;
     Map<String, dynamic> value;
     try {
       value = WebhookNotifier.normalize(

@@ -318,6 +318,14 @@ class ServiceQueue {
         exitCode: 2,
       );
     }
+    if (request.options.containsKey('webhook')) {
+      throw const CliException(
+        'invalid_arguments',
+        'A webhook address works like a password. Send it as the request\'s '
+            'secrets object: {"webhook":"https://..."}.',
+        exitCode: 2,
+      );
+    }
     final splitAt = args.indexOf('--');
     final optionTokens = splitAt < 0 ? args : args.sublist(0, splitAt);
     if (request.command == 'service serve' ||

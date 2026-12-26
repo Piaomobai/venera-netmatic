@@ -131,6 +131,26 @@ void main() {
     await queue.shutdown();
   });
 
+  test('a webhook address is only accepted as a secret', () {
+    expect(
+      () => ServiceQueue.validate([
+        'notify',
+        'set',
+        '--webhook',
+        'https://api.telegram.org/botTOKEN',
+      ]),
+      throwsA(
+        isA<CliException>().having(
+          (e) => e.message,
+          'message',
+          contains('secrets'),
+        ),
+      ),
+    );
+    ServiceQueue.validate(['notify', 'set', '--disabled']);
+    expect(secretCommands, contains('notify set'));
+  });
+
   test('login accepts its account as secrets', () async {
     final seen = <String?>[];
     final queue = ServiceQueue(

@@ -24,6 +24,7 @@
 - **Import**: the reason an import failed, such as a damaged archive, was covered by "Imported 0 comics".
 - **Export**: exporting app data left a temporary file in the cache, and the loading dialog stayed open when the export failed.
 - **Reader and interface**: long-press zoom, menu actions that finish after their page is closed, and covers that fail to load no longer leave unhandled exceptions.
+- **Comic details page**: the like button told the comic source to unlike when liking, and the reverse. JM and Picacg in the known source list are not affected.
 
 ### New
 
@@ -35,7 +36,7 @@
   - Explore pages: `explore list/get`.
   - Comic pages: `comic pages` lists a chapter's images, and `comic image` returns one page, resized when too large; downloaded chapters are read from local files. The MCP tool `venera_comic_image` returns the picture itself, so AI models with vision can look at it.
   - Follow updates: `updates status` sums up comics with new chapters, never checked, due, or without their source; `updates mark-read` clears update marks; the `updatesubscribe` result now has `failures`, the comics that could not be checked.
-- **Result notifications**: when a scheduled task fails or finishes, or follow updates find new chapters, a message can go to ntfy, Telegram, Bark, or a generic webhook. Set it at the top right of the scheduled task page on every platform, or with `notify get/set/test/clear` in Headless and Docker; the setting is not synced over WebDAV. See [Result notifications](doc/task_notify.en.md).
+- **Result notifications**: when a scheduled task fails or finishes, or follow updates find new chapters, a message can go to ntfy, Telegram, Bark, or a generic webhook. Set it at the top right of the scheduled task page on every platform, or with `notify get/set/test/clear` in Headless and Docker (the HTTP API and MCP take the address in `secrets`); the setting is not synced over WebDAV. See [Result notifications](doc/task_notify.en.md).
 - **AI and API clients can log in**: comic source login, and adding a Komga, Kavita, or OPDS library that needs a password, work through the MCP `venera_command` tool or `/v1/commands`, with the password in `secrets`.
 - **Read-only tokens**: the MCP tool list includes download queue queries and query commands, and `help` lists only the commands the token may use.
 - **help**: over the resident service, `help` no longer lists the credential options that only a one-shot CLI accepts, and says which commands take `secrets`.

@@ -513,6 +513,26 @@ void main() {
       reason: 'updatesFound is not subscribed',
     );
 
+    final file = File('${temp.path}/hook.json');
+    await file.writeAsString('{"webhook":"https://hook.example/TOKEN"}');
+    if (!Platform.isWindows) await Process.run('chmod', ['600', file.path]);
+    final fromFile = await run([
+      'notify',
+      'set',
+      '--credentials-file',
+      file.path,
+    ]);
+    expect(data(fromFile)['host'], 'hook.example', reason: fromFile.message);
+    expect(data(fromFile)['format'], 'generic');
+    await run([
+      'notify',
+      'set',
+      '--webhook',
+      'https://ntfy.example/secret-topic',
+      '--format',
+      'ntfy',
+    ]);
+
     // Changing only the events keeps the address and format.
     await run(['notify', 'set', '--events', '["updatesFound"]']);
     expect(WebhookNotifier.config!['format'], 'ntfy');

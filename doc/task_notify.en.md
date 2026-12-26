@@ -59,9 +59,11 @@ With Docker, submit them through the HTTP gateway, for example:
 ```bash
 curl -s -H "Authorization: Bearer $(cat /private/api-token)" \
   -H 'Content-Type: application/json' \
-  -d '{"args":["notify","set","--webhook","https://ntfy.sh/my-venera-topic","--format","ntfy"]}' \
+  -d '{"args":["notify","set","--format","ntfy"],"secrets":{"webhook":"https://ntfy.sh/my-venera-topic"}}' \
   'http://127.0.0.1:8080/v1/commands?wait=10'
 ```
+
+Over the HTTP API and MCP the address goes in `secrets`, and `--webhook` is refused, so the address is never written to the request records. To keep it out of the shell history in the one-shot CLI, put `{"webhook":"https://..."}` in a file and use `--credentials-file`, or pass it on standard input with `--credentials-stdin`.
 
 `notify get` is a read command; `notify set`, `notify test`, and `notify clear` need a token that can write.
 

@@ -354,7 +354,11 @@ const optionHelp = <String, (String, String)>{
   'create-folder': ('flag', 'Create the folder when it does not exist.'),
   'to': ('string', 'Target favorite folder.'),
   'only-new': ('flag', 'Only comics with a new update.'),
-  'webhook': ('string', 'Webhook address (http or https).'),
+  'webhook': (
+    'string',
+    'Webhook address (http or https). One-shot CLI only; the service takes it '
+        'as a secret.',
+  ),
   'format': (
     'string',
     'notify: generic, ntfy, telegram or bark. library export: cbz (default), pdf or epub.',

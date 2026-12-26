@@ -79,6 +79,7 @@ class CliResult {
 const secretCommands = <String, String>{
   'sources login': '{"username","password"} or {"cookies":[...]}',
   'libraries add': '{"username","password"} and/or {"apiKey"}',
+  'notify set': '{"webhook"}',
 };
 
 /// Options only a one-shot CLI command may use. The service refuses them and
@@ -95,6 +96,8 @@ const localOnlyOptions = {
   // Local file output and installing scripts from arbitrary URLs.
   'output',
   'url',
+  // Holds a token for most services, so the service takes it as a secret.
+  'webhook',
 };
 
 /// Validates syntax before touching the profile, network or databases.
@@ -295,7 +298,15 @@ class CliRequest {
     'notify set': (
       0,
       0,
-      {'webhook', 'format', 'chat-id', 'events', 'disabled'},
+      {
+        'webhook',
+        'format',
+        'chat-id',
+        'events',
+        'disabled',
+        'credentials-file',
+        'credentials-stdin',
+      },
     ),
     'notify test': (0, 0, {}),
     'notify clear': (0, 0, {}),
