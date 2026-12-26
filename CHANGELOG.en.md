@@ -22,6 +22,7 @@
 - **Linux**: "Share" in the reader did nothing and now saves the file; text is copied to the clipboard when the system cannot share it.
 - **Window size**: on a busy computer the size saved could be the one from before a change (1280x720 on Linux), and was used at the next launch.
 - **Import**: the reason an import failed, such as a damaged archive, was covered by "Imported 0 comics".
+- **Import**: importing from folders or EhViewer, or restoring local downloads, stopped at the first comic that could not be read or copied. That comic is now skipped, the others are imported, and the number of failures is shown.
 - **Export**: exporting app data left a temporary file in the cache, and the loading dialog stayed open when the export failed.
 - **Reader and interface**: long-press zoom, menu actions that finish after their page is closed, and covers that fail to load no longer leave unhandled exceptions.
 - **Comic details page**: the like button told the comic source to unlike when liking, and the reverse. JM and Picacg in the known source list are not affected.

@@ -68,7 +68,7 @@ library import /path/download --ehviewer-db /path/export.db
 
 书库中已有同名漫画时跳过。没有导入任何内容时状态为 `skipped`；部分失败时返回 `partial_failure`，`failed` 列出原因。
 
-如果书库文件夹里有漫画文件、书库列表中却没有（例如手动复制进去的），用 `library restore` 重新登记。
+如果书库文件夹里有漫画文件、书库列表中却没有（例如手动复制进去的），用 `library restore` 重新登记；读不出来的漫画同样列在 `failed`，其余照常登记。
 
 ## 导出 CBZ、PDF、EPUB
 

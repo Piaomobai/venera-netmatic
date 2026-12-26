@@ -331,6 +331,49 @@ void main() {
       expect(local.count, 1);
     });
 
+    test('one unreadable comic does not stop the others', () async {
+      final many = source('mixed');
+      for (final name in ['A', 'B', 'C', 'D']) {
+        await image(p.join(many, name, 'ch1', '1.jpg'));
+      }
+      Future<void> mode(String mode, String path) =>
+          Process.run('chmod', [mode, path]);
+      // B cannot be listed; C can, but its page cannot be copied.
+      final folder = p.join(many, 'B', 'ch1');
+      final file = p.join(many, 'C', 'ch1', '1.jpg');
+      await mode('000', folder);
+      await mode('000', file);
+      try {
+        if (await Directory(
+          folder,
+        ).list().isEmpty.then((_) => true, onError: (_) => false)) {
+          markTestSkipped('Root reads files whatever their permissions.');
+          return;
+        }
+        final result = await run([
+          'library',
+          'import',
+          many,
+          '--type',
+          'folders',
+        ]);
+        expect(result.code, 'partial_failure', reason: result.message);
+        final data = result.data as Map;
+        expect((data['imported'] as List).map((e) => e['title']).toSet(), {
+          'A',
+          'D',
+        });
+        expect((data['failed'] as List).map((e) => e['path']).toSet(), {
+          p.join(many, 'B'),
+          p.join(many, 'C'),
+        });
+        expect(Directory(p.join(local.path, 'C')).existsSync(), isFalse);
+      } finally {
+        await mode('755', folder);
+        await mode('644', file);
+      }
+    }, skip: Platform.isWindows);
+
     test('history clear needs --yes and can keep favorites', () async {
       History entry(String id) => History.fromMap({
         'type': ComicType.local.value,

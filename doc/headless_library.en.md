@@ -68,7 +68,7 @@ library import /path/download --ehviewer-db /path/export.db
 
 A comic whose name is already in the library is skipped. When nothing was imported the status is `skipped`; when some items failed the result is `partial_failure` and `failed` lists the reasons.
 
-If the library folder holds comic files that the library does not list (copied in by hand, for example), `library restore` adds them again.
+If the library folder holds comic files that the library does not list (copied in by hand, for example), `library restore` adds them again; comics that cannot be read are listed in `failed`, and the others are still added.
 
 ## Exporting CBZ, PDF, EPUB
 

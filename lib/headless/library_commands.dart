@@ -293,16 +293,14 @@ extension HeadlessLibraryCommands on HeadlessCommands {
     final imported = <Map<String, dynamic>>[];
     final failed = <Map<String, dynamic>>[];
 
+    void onFailed(String path, Object error) =>
+        failed.add({'path': path, 'message': error.toString()});
+
     Future<void> register(
       Map<String?, List<LocalComic>> comics,
       bool copy,
     ) async {
-      final added = await importer.register(
-        comics,
-        copy,
-        onCopyError: (error) =>
-            failed.add({'path': path, 'message': error.toString()}),
-      );
+      final added = await importer.register(comics, copy, onFailed: onFailed);
       imported.addAll(added.map(_importedComic));
     }
 
@@ -311,6 +309,7 @@ extension HeadlessLibraryCommands on HeadlessCommands {
         await importer.readEhViewer(
           File(database),
           Directory(path),
+          onFailed: onFailed,
           isCancelled: () => control.cancelled || control.timedOut,
         ),
         copy,
@@ -336,13 +335,14 @@ extension HeadlessLibraryCommands on HeadlessCommands {
               folder: [await CBZ.import(files[i])],
             }, false);
           } catch (e) {
-            failed.add({'path': files[i].path, 'message': e.toString()});
+            onFailed(files[i].path, e);
           }
         }
       } else {
         final found = await importer.scanDirectory(
           Directory(path),
           single: type == 'folder',
+          onFailed: onFailed,
           isCancelled: () => control.cancelled || control.timedOut,
         );
         control.check();
@@ -351,15 +351,7 @@ extension HeadlessLibraryCommands on HeadlessCommands {
     }
     control.check();
     final data = {'imported': imported, 'failed': failed};
-    if (failed.isNotEmpty) {
-      return CliResult(
-        data,
-        status: 'error',
-        code: imported.isEmpty ? 'import_failed' : 'partial_failure',
-        message: failed.first['message'] as String,
-        exitCode: 1,
-      );
-    }
+    if (failed.isNotEmpty) return _importFailed(data);
     if (imported.isEmpty) {
       return CliResult(
         data,
@@ -371,6 +363,15 @@ extension HeadlessLibraryCommands on HeadlessCommands {
     }
     return CliResult(data, message: 'Imported ${imported.length} comic(s).');
   }
+
+  CliResult _importFailed(Map<String, List<Map<String, dynamic>>> data) =>
+      CliResult(
+        data,
+        status: 'error',
+        code: data['imported']!.isEmpty ? 'import_failed' : 'partial_failure',
+        message: data['failed']!.first['message'] as String,
+        exitCode: 1,
+      );
 
   /// `--type`, or what the path can only be. A folder of folders may be one
   /// comic with chapters or many comics, so it is never guessed.
@@ -419,19 +420,29 @@ extension HeadlessLibraryCommands on HeadlessCommands {
     local.requireCatalog();
     final importer = const ImportComic(copyToLocal: false);
     final found = <LocalComic>[];
+    final failed = <Map<String, dynamic>>[];
+    void onFailed(String path, Object error) =>
+        failed.add({'path': path, 'message': error.toString()});
     await importer.scanUnregistered(
       found,
+      onFailed: onFailed,
       isCancelled: () => control.cancelled || control.timedOut,
     );
     control.check();
     final added = await importer.register(
       {null: found},
       false,
-      onCopyError: (_) {},
+      onFailed: onFailed,
     );
-    return CliResult({
+    final data = {
       'imported': added.map(_importedComic).toList(),
-    }, message: 'Added ${added.length} comic(s) found in ${local.path}.');
+      'failed': failed,
+    };
+    if (failed.isNotEmpty) return _importFailed(data);
+    return CliResult(
+      data,
+      message: 'Added ${added.length} comic(s) found in ${local.path}.',
+    );
   }
 
   // -- export ----------------------------------------------------------------
