@@ -146,6 +146,7 @@ Windows 将 `python3` 换成 `python`，路径改用 `C:\\...` 写法。加 `--r
 |---|---|
 | `sources login <sourceKey>` | `{"username":"…","password":"…"}` 或 `{"cookies":["…"]}`（顺序见 `sources list` 的 `cookieFields`） |
 | `libraries add <opds\|komga\|kavita> <名称> <地址>` | `{"apiKey":"…"}` 和/或 `{"username":"…","password":"…"}`；无需认证的目录不传 |
+| `notify set` | `{"webhook":"https://…"}`；只改事件或暂停时不传 |
 
 MCP 调用 `venera_command`：
 

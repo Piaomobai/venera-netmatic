@@ -193,15 +193,22 @@ class WebhookNotifier {
       await sender(target, body, headers);
       return;
     }
-    final res = await AppDio(
-      BaseOptions(
-        connectTimeout: const Duration(seconds: 10),
-        sendTimeout: const Duration(seconds: 10),
-        receiveTimeout: const Duration(seconds: 10),
-        headers: headers,
-        validateStatus: (_) => true,
-      ),
-    ).post<dynamic>(target, data: body);
+    final Response<dynamic> res;
+    try {
+      res = await AppDio(
+        BaseOptions(
+          connectTimeout: const Duration(seconds: 10),
+          sendTimeout: const Duration(seconds: 10),
+          receiveTimeout: const Duration(seconds: 10),
+          headers: headers,
+          validateStatus: (_) => true,
+        ),
+      ).post<dynamic>(target, data: body);
+    } catch (e) {
+      // The address holds a token; errors reach the log and API clients.
+      final host = Uri.parse(target).host;
+      throw Exception('$e'.replaceAll(target, host).replaceAll(url, host));
+    }
     final status = res.statusCode ?? 0;
     if (status < 200 || status >= 300) {
       throw Exception('Webhook returned HTTP $status');

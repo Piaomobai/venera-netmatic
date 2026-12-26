@@ -304,7 +304,11 @@ const optionHelp = <String, (String, String)>{
   'create-folder': ('flag', 'Create the folder when it does not exist.'),
   'to': ('string', 'Target favorite folder.'),
   'only-new': ('flag', 'Only comics with a new update.'),
-  'webhook': ('string', 'Webhook address (http or https).'),
+  'webhook': (
+    'string',
+    'Webhook address (http or https). One-shot CLI only; the service takes it '
+        'as a secret.',
+  ),
   'format': ('string', 'generic, ntfy, telegram or bark.'),
   'chat-id': ('string', 'Telegram chat ID.'),
   'events': (
