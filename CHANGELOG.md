@@ -6,6 +6,7 @@
 
 ### 修复
 
+- **较大的漫画页面**　经常驻服务（HTTP API、MCP）读取约 780 KB 到 1.2 MB 的页面时返回 `result_too_large`；现在正常返回。
 - **AVIF 图片**　部分 AVIF 图片（例如 hitomi.la 的）认不出格式：Headless 的 `comic image` 报“不是可识别的图片”，下载的页面没有扩展名。现在按 AVIF 处理；MCP 客户端显示不了的图片格式返回文字说明。
 - **页数异常的漫画源**　漫画源算出的总页数不是数字时，Headless 的搜索整个失败；现在当作页数未知。
 - **没有设置系统语言的 Linux**　Docker 等没有 `LANG` 的环境里，MangaDex 的标题全部是空的；现在按英文处理。

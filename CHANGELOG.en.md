@@ -6,6 +6,7 @@
 
 ### Fixes
 
+- **Large pages**: through the resident service (HTTP API, MCP), reading a page of roughly 780 KB to 1.2 MB answered `result_too_large`; it is now returned.
 - **AVIF images**: some AVIF files, such as those from hitomi.la, were not recognized: Headless `comic image` answered "not a recognizable image" and downloaded pages had no extension. They are now handled as AVIF, and MCP returns a text note for image types a client cannot display.
 - **Sources with a broken page count**: a search failed altogether in Headless when the source computed a total page count that is not a number; it now counts as unknown.
 - **Linux without a system language**: in Docker and other environments with no `LANG`, every MangaDex title was empty; such a system is now treated as English.

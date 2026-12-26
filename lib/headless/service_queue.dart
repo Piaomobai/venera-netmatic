@@ -931,7 +931,12 @@ class ServiceQueue {
       )) {
         r.control.check();
       }
-      if (utf8.encode(jsonEncode(outcome.toJson())).length > 1024 * 1024) {
+      // A page image carries up to 1200 KiB as base64. The gateway still
+      // reads at most 2 MiB for one response, and these are never journaled.
+      final limit = r.request.command == 'comic image'
+          ? 1792 * 1024
+          : 1024 * 1024;
+      if (utf8.encode(jsonEncode(outcome.toJson())).length > limit) {
         throw const CliException(
           'result_too_large',
           'Use a smaller query page.',

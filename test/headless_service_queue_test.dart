@@ -467,6 +467,26 @@ void main() {
     },
   );
 
+  test('a page image of the largest allowed size is returned', () async {
+    // comic image passes pages of up to 1200 KiB through, as base64.
+    final base64 = List.filled(1200 * 1024 ~/ 3 * 4, 'A').join();
+    final queue = ServiceQueue(
+      directory: directory.path,
+      execute: (_, _, _) async => CliResult({
+        'image': {'mimeType': 'image/jpeg', 'base64': base64},
+      }),
+    );
+    final request = await queue.submit(['comic', 'image', 'source', '1']);
+    await waitDone(request);
+    expect(request.result!.code, isNull, reason: request.result!.message);
+    // The gateway reads at most 2 MiB for one response.
+    expect(
+      utf8.encode(jsonEncode(request.publicJson())).length,
+      lessThan(2 * 1024 * 1024),
+    );
+    await queue.shutdown();
+  });
+
   test('queries bypass pending writes while a transfer is running', () async {
     final release = Completer<void>();
     final started = Completer<void>();
