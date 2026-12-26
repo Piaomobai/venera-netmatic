@@ -8,6 +8,7 @@ import datetime
 import hashlib
 import http.server
 import json
+import os
 import pathlib
 import signal
 import sqlite3
@@ -38,7 +39,7 @@ class Fixture extends ComicSource {
     loadInfo: async (id) => {
       if (!this.ready) throw "not initialized";
       if (id === "missing") throw "not found";
-      return {title: "Fixture book", subTitle: "Fixture author", cover: "http://127.0.0.1:PORT/image.png",
+      return {title: id === "locale" ? APP.locale : "Fixture book", subTitle: "Fixture author", cover: "http://127.0.0.1:PORT/image.png",
         description: "local fixture", tags: {author: ["Fixture author"]}, chapters: {one: "One"}};
     },
     loadEp: async (id, ep) => ({images: ["http://127.0.0.1:PORT/image.png?1", "http://127.0.0.1:PORT/image.png?2"]})
@@ -301,8 +302,8 @@ def main():
             assert values, 'No CLI result'
             return values
 
-        def run(path, *args, code=0, timeout=45):
-            result = subprocess.run(argv(path, *args), capture_output=True, text=True, timeout=timeout)
+        def run(path, *args, code=0, timeout=45, env=None):
+            result = subprocess.run(argv(path, *args), capture_output=True, text=True, timeout=timeout, env=env)
             values = decode(result.stdout)
             assert result.returncode == code, (args, result.returncode, values[-1], result.stderr[-1500:])
             return values[-1]
@@ -324,6 +325,13 @@ def main():
             assert run(first, 'comic', 'get', 'fixture', 'book',
                        '--with-description')['data']['description'] == 'local fixture'
             passed.append('JSON protocol, source initialization, search, details and errors')
+            # Containers and servers often set no language; sources pick titles by it.
+            plain = {k: v for k, v in os.environ.items() if k not in ('LANG', 'LANGUAGE') and not k.startswith('LC_')}
+            for language, expected in (({}, 'en_US'), ({'LANG': 'C.UTF-8'}, 'en_US'), ({'LC_ALL': 'POSIX'}, 'en_US'),
+                                       ({'LANG': 'zh_TW.UTF-8'}, 'zh_TW')):
+                shown = run(first, 'comic', 'get', 'fixture', 'locale', env=plain | language)['data']['title']
+                assert shown == expected, (language, shown)
+            passed.append('System language passed to sources, English when none is set')
             listing = run(first, 'nas', 'list')
             assert 'fixture-password' not in json.dumps(listing)
             passed.append('NAS connection redaction')
