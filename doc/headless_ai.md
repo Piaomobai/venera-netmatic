@@ -128,6 +128,11 @@ Windows 将 `python3` 换成 `python`，路径改用 `C:\\...` 写法。加 `--r
 | `venera_favorite_folder` | `favorites create-folder/delete-folder/rename-folder` | 收藏夹管理（写入） |
 | `venera_download` | `downloads add --enqueue-only` | 加入下载队列（写入） |
 | `venera_downloads` | `downloads list/status/start/stop/resume` | 下载队列与托管下载会话；`list`、`status` 可带 `offset`、`limit` 翻页（写入工具；只读 token 看不到它，可改用 `venera_command` 提交 `["downloads","list"]` 或 `["downloads","status"]`） |
+| `venera_network_favorites` | `network-favorites folders/list` | 漫画源网站上的收藏夹和收藏（见[账号互动](headless_account.md)） |
+| `venera_network_favorite` | `network-favorites add/remove/create-folder/delete-folder` | 修改网络收藏（写入） |
+| `venera_comments` | `comments list` | 漫画或章节评论 |
+| `venera_comment` | `comments send/like/unlike/vote` | 发表、点赞评论和投票（写入） |
+| `venera_comic_reaction` | `comic like/unlike/rate` | 点赞与评分（写入） |
 | `venera_request` | 请求查询 / 取消 | 查询或取消之前未完成的请求 |
 | `venera_command` | 任意命令 | 以 `args` 数组提交 CLI 命令，适合未单独封装的功能 |
 
@@ -189,6 +194,8 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 | `data_unavailable` | 数据库被占用或存储已满，处理后重新运行，见[数据损坏与恢复](data_recovery.md) |
 | `persistence_failed` | 数据目录写不进去（例如存储已满），处理后重新提交 |
 | `confirmation_required` | 确认后加 `--yes` 重新提交 |
+| `outcome_unknown` | 网络收藏、评论、点赞或评分的请求已发出但结果不明；先读取当前状态再决定是否重发，见[账号互动](headless_account.md#错误与重试) |
+| `unsupported`、`conflict` | 见[账号互动](headless_account.md#错误与重试) |
 | `result_too_large` | 用 `--limit` 减少单次返回的数量 |
 | `nas_unlock_required`、`nas_partial` | 见 [NAS 命令说明](headless_doc.md) |
 

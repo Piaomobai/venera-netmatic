@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+### Headless account features
+
+- Scripts, the HTTP API and MCP can read and change account content on comic source websites: network favorites and their folders (`network-favorites`), comic and chapter comments (`comments`), comic likes and ratings (`comic like` / `unlike` / `rate`). `sources list` shows what each source supports. See [Headless account features](doc/headless_account.en.md).
+- Write commands are never retried automatically; an unclear result returns `outcome_unknown`, so a comment is not posted twice.
+
 ### Fixes
 
 - **Damaged databases**: with a damaged reading history, favorites, or local library list, the home page showed only a database error, and an emptied one was opened as brand-new data. The original is now renamed and kept, the app stays usable, and the home page offers to restore from WebDAV, restore local downloads, import a backup, or save the original.

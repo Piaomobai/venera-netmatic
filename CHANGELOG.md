@@ -4,6 +4,11 @@
 
 ## 未发布
 
+### Headless 账号互动
+
+- 脚本、HTTP API 和 MCP 可以读写漫画源网站上的账号内容：网络收藏与收藏夹（`network-favorites`）、漫画和章节评论（`comments`）、漫画点赞与评分（`comic like` / `unlike` / `rate`）。`sources list` 列出每个源支持哪些功能。用法见 [Headless 账号互动](doc/headless_account.md)。
+- 写入命令不自动重试；结果不明时返回 `outcome_unknown`，避免重复发表评论。
+
 ### 修复
 
 - **数据库损坏**　阅读历史、收藏或本地书库记录损坏时，主页只显示数据库错误；这些数据库变成空文件时，App 当作全新数据打开。现在原文件改名保留，App 照常使用，主页可以从 WebDAV 恢复、恢复本地下载、导入备份或另存原文件。

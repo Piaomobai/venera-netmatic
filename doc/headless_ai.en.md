@@ -128,6 +128,11 @@ For remote access, put a TLS reverse proxy in front. Do not expose the gateway d
 | `venera_favorite_folder` | `favorites create-folder/delete-folder/rename-folder` | Manages favorite folders (write) |
 | `venera_download` | `downloads add --enqueue-only` | Adds to the download queue (write) |
 | `venera_downloads` | `downloads list/status/start/stop/resume` | Download queue and managed download session. `list` and `status` accept `offset` and `limit` for paging. (A write tool; a read-only token cannot see it, but can submit `["downloads","list"]` or `["downloads","status"]` through `venera_command`) |
+| `venera_network_favorites` | `network-favorites folders/list` | Favorite folders and favorites on a source website (see [account features](headless_account.en.md)) |
+| `venera_network_favorite` | `network-favorites add/remove/create-folder/delete-folder` | Change network favorites (write) |
+| `venera_comments` | `comments list` | Comments of a comic or chapter |
+| `venera_comment` | `comments send/like/unlike/vote` | Post, like and vote on comments (write) |
+| `venera_comic_reaction` | `comic like/unlike/rate` | Like and rate a comic (write) |
 | `venera_request` | Query / cancel a request | Queries or cancels an earlier unfinished request |
 | `venera_command` | Any command | Submits a CLI command as an `args` array, for features without a dedicated tool |
 
@@ -191,6 +196,8 @@ When `retryable` is false, handle the common error codes as follows:
 | `data_unavailable` | A database is locked or storage is full. Resolve it and run again; see [Damaged data and recovery](data_recovery.en.md) |
 | `persistence_failed` | The data folder cannot be written, for example because storage is full. Resolve it and submit again |
 | `confirmation_required` | Confirm, then submit again with `--yes` |
+| `outcome_unknown` | A network favorite, comment, like or rating was sent but its result is unknown; read the current state before sending it again, see [account features](headless_account.en.md#errors-and-retries) |
+| `unsupported`, `conflict` | See [account features](headless_account.en.md#errors-and-retries) |
 | `result_too_large` | Return fewer items at a time with `--limit` |
 | `nas_unlock_required`, `nas_partial` | See [the NAS commands](headless_doc.en.md) |
 
