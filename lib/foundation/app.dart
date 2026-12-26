@@ -16,6 +16,17 @@ export "context.dart";
 /// Translations exist for zh_CN and zh_TW only. Systems also report plain
 /// `zh`, `zh_Hans`, `zh_SG` or `zh_HK`, which would leave the app in English.
 Locale normalizeLocale(Locale device) {
+  // No locale configured (a server or container without LANG).
+  if (const {
+    'C',
+    'c',
+    'POSIX',
+    'posix',
+    'und',
+    '',
+  }.contains(device.languageCode)) {
+    return const Locale('en', 'US');
+  }
   if (device.languageCode != 'zh') return device;
   final traditional =
       device.scriptCode == 'Hant' ||

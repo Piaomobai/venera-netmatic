@@ -23,4 +23,12 @@ void main() {
     expect(normalizeLocale(script('Hant', 'HK')), tw);
     expect(normalizeLocale(const Locale('ja', 'JP')), const Locale('ja', 'JP'));
   });
+
+  // A server or container without LANG reports the "C" locale; comic sources
+  // pick titles by locale and MangaDex returned empty ones for it.
+  test('a system without a locale is treated as English', () {
+    for (final code in ['C', 'POSIX', 'und']) {
+      expect(normalizeLocale(Locale(code)), const Locale('en', 'US'));
+    }
+  });
 }

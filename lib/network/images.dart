@@ -4,8 +4,8 @@ import 'dart:typed_data';
 import 'package:flutter_qjs/flutter_qjs.dart';
 import 'package:venera_netmatic/foundation/cache_manager.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
-import 'package:venera_netmatic/foundation/consts.dart';
 import 'package:venera_netmatic/utils/image.dart';
+import 'package:venera_netmatic/network/user_agent.dart';
 
 import 'app_dio.dart';
 
@@ -37,7 +37,9 @@ abstract class ImageDownloader {
     configs['headers'] ??= {};
     if (configs['headers']['user-agent'] == null &&
         configs['headers']['User-Agent'] == null) {
-      configs['headers']['user-agent'] = webUA;
+      configs['headers']['user-agent'] = defaultUserAgent(
+        (configs['url'] as String?) ?? url,
+      );
     }
 
     if (((configs['url'] as String?) ?? url).startsWith('cover.') &&
@@ -266,7 +268,11 @@ abstract class ImageDownloader {
     var retryLimit = 5;
     while (true) {
       try {
-        configs['headers'] ??= {'user-agent': webUA};
+        configs['headers'] ??= {
+          'user-agent': defaultUserAgent(
+            (configs['url'] as String?) ?? imageKey,
+          ),
+        };
 
         if (configs['onLoadFailed'] is JSInvokable) {
           onLoadFailed = () async {
