@@ -31,6 +31,7 @@ import 'package:venera_netmatic/utils/data_sync.dart';
 import 'package:venera_netmatic/utils/filtered_pager.dart';
 import 'package:venera_netmatic/utils/multi_tag_search.dart';
 import 'package:venera_netmatic/utils/request_throttle.dart';
+import 'account_commands.dart';
 import 'cli.dart';
 import 'download_queue.dart';
 import 'download_session.dart';
@@ -317,6 +318,7 @@ class HeadlessCommands {
                     'categories': s.categoryData != null,
                     'categoryComics': s.categoryComicsData != null,
                     'tagTargets': s.handleClickTagEvent != null,
+                    ...accountCapabilities(s),
                   },
                   'searchOptions':
                       s.searchPageData?.searchOptions
@@ -878,6 +880,7 @@ class HeadlessCommands {
       case 'updatesubscribe':
         return updateSubscriptions();
       default:
+        if (accountCommands.contains(request.command)) return account();
         if (request.command.startsWith('scheduler ')) return scheduler();
         if (HeadlessManageCommands.commands.contains(request.command)) {
           return manage();

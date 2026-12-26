@@ -944,6 +944,13 @@ extension HeadlessManageCommands on HeadlessCommands {
   Future<CliResult> favoritesDeleteFolder() async {
     final manager = LocalFavoritesManager();
     final name = existingFolder(args[0]);
+    if (!request.options.containsKey('yes')) {
+      throw const CliException(
+        'confirmation_required',
+        'Deleting a folder removes the favorites in it. Add --yes to confirm.',
+        exitCode: 2,
+      );
+    }
     final count = manager.folderComics(name);
     manager.deleteFolder(name);
     var settingsChanged = false;

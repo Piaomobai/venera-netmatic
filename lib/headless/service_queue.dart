@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:uuid/uuid.dart';
+import 'account_commands.dart'
+    show accountWriteCommands, keepsAnswerWhenStopped;
 import 'cli.dart';
 import 'jobs.dart';
 import 'policy.dart';
@@ -191,6 +193,9 @@ class ServiceQueue {
     'library list',
     'favorites list',
     'history list',
+    'network-favorites folders',
+    'network-favorites list',
+    'comments list',
     'data status',
     'jobs list',
     'jobs get',
@@ -470,6 +475,17 @@ class ServiceQueue {
         code: 'interrupted',
         message:
             'Account operation interrupted. Check source status and explicitly resubmit; credentials are never journaled.',
+        exitCode: 1,
+      );
+    }
+    if (map['state'] == 'running' &&
+        accountWriteCommands.contains(r.request.command)) {
+      r.result = const CliResult(
+        null,
+        status: 'error',
+        code: 'outcome_unknown',
+        message:
+            'The worker stopped while this change was being sent. Read the current state before sending it again.',
         exitCode: 1,
       );
     }
@@ -881,7 +897,13 @@ class ServiceQueue {
         r.progress = progress;
         r.updatedAt = DateTime.now().toUtc().toIso8601String();
       });
-      r.control.check();
+      if (!keepsAnswerWhenStopped(
+        r.request.command,
+        outcome.code,
+        outcome.exitCode,
+      )) {
+        r.control.check();
+      }
       if (utf8.encode(jsonEncode(outcome.toJson())).length > 1024 * 1024) {
         throw const CliException(
           'result_too_large',
@@ -896,6 +918,13 @@ class ServiceQueue {
     final completed = result;
     result = await cliGuard(() async {
       if (completed.code == 'persistence_failed') return completed;
+      if (keepsAnswerWhenStopped(
+        r.request.command,
+        completed.code,
+        completed.exitCode,
+      )) {
+        return completed;
+      }
       r.control.check();
       return completed;
     });

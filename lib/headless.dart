@@ -15,6 +15,7 @@ import 'package:venera_netmatic/init.dart';
 import 'package:venera_netmatic/utils/io.dart' show overrideIO;
 import 'headless/cli.dart';
 import 'headless/help.dart';
+import 'headless/account_commands.dart';
 import 'headless/commands.dart';
 import 'headless/jobs.dart';
 import 'headless/service.dart';
@@ -215,6 +216,7 @@ Future<void> runHeadlessMode(List<String> args) async {
   Timer? timeout;
   final signals = <StreamSubscription<ProcessSignal>>[];
   var ready = false;
+  var command = '';
   void emit(Map<String, dynamic> data) {
     final encoded = jsonEncode(data);
     final line = json ? encoded : '[CLI PRINT] $encoded';
@@ -232,6 +234,7 @@ Future<void> runHeadlessMode(List<String> args) async {
         linuxOutput = _LinuxProtocolOutput.create();
       }
       final request = CliRequest.parse(args);
+      command = request.command;
       if (request.command == 'help') {
         final executable = switch (Platform.operatingSystem) {
           'linux' => './venera_netmatic',
@@ -373,6 +376,9 @@ Future<void> runHeadlessMode(List<String> args) async {
         }
       }
       if (result.code == 'persistence_failed') return result;
+      if (keepsAnswerWhenStopped(command, result.code, result.exitCode)) {
+        return result;
+      }
       control.check();
       return result;
     });
