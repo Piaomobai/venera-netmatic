@@ -646,6 +646,9 @@ class McpArgsTest(unittest.TestCase):
         self.assertEqual(build('venera_favorite_folder', {'action': 'rename', 'name': 'A',
                                                           'newName': '-B'}),
                          ['favorites', 'rename-folder', '--', 'A', '-B'])
+        self.assertEqual(build('venera_favorite_folder', {'action': 'delete', 'name': 'A',
+                                                          'confirm': True}),
+                         ['favorites', 'delete-folder', '--yes', '--', 'A'])
         for name, args in (
             ('venera_favorite', {'action': 'move', 'sourceKey': 's', 'comicId': '1',
                                  'folder': 'A'}),
@@ -655,6 +658,43 @@ class McpArgsTest(unittest.TestCase):
         ):
             with self.assertRaises(mcp_tools.ToolError):
                 build(name, args)
+
+    def test_account_tools(self):
+        build = mcp_tools.build_args
+        base = {'sourceKey': 's', 'comicId': 'c'}
+        cases = [
+            ('venera_network_favorites', {'sourceKey': 's'},
+             ['network-favorites', 'folders', '--', 's']),
+            ('venera_network_favorites', {'sourceKey': 's', 'folder': 'f', 'page': 2},
+             ['network-favorites', 'list', '--folder', 'f', '--page', '2', '--', 's']),
+            ('venera_network_favorite', {**base, 'action': 'remove', 'favoriteId': 'v'},
+             ['network-favorites', 'remove', '--favorite-id', 'v', '--', 's', 'c']),
+            ('venera_network_favorite',
+             {'action': 'deleteFolder', 'sourceKey': 's', 'folder': 'f'},
+             ['network-favorites', 'delete-folder', '--', 's', 'f']),
+            ('venera_comments', {**base, 'chapter': 'e'},
+             ['comments', 'list', '--chapter', 'e', '--', 's', 'c']),
+            ('venera_comment', {**base, 'action': 'send', 'text': '--yes'},
+             ['comments', 'send', '--', 's', 'c', '--yes']),
+            ('venera_comment', {**base, 'action': 'vote', 'commentId': 'm', 'vote': 'up'},
+             ['comments', 'vote', '--', 's', 'c', 'm', 'up']),
+            ('venera_comic_reaction', {**base, 'action': 'rate', 'rating': 0},
+             ['comic', 'rate', '--', 's', 'c', '0']),
+        ]
+        for name, args, expected in cases:
+            self.assertEqual(build(name, args), expected, (name, args))
+        for name, args in (
+            ('venera_comment', {**base, 'action': 'send'}),
+            ('venera_comment', {**base, 'action': 'like', 'text': 'x', 'commentId': 'm'}),
+            ('venera_comic_reaction', {**base, 'action': 'like', 'rating': 3}),
+            ('venera_network_favorite', {'action': 'add', 'sourceKey': 's'}),
+        ):
+            with self.assertRaises(mcp_tools.ToolError, msg=(name, args)):
+                build(name, args)
+        readable = {t['name'] for t in mcp_tools.visible_tools(read_only=True)}
+        self.assertTrue({'venera_network_favorites', 'venera_comments'} <= readable)
+        self.assertFalse({'venera_network_favorite', 'venera_comment',
+                          'venera_comic_reaction'} & readable)
 
     def test_command_tables_match_the_worker(self):
         # Read-only tokens are checked with these tables. A flag missing here

@@ -16,6 +16,7 @@ READ_COMMANDS = frozenset({
     'ranking options', 'ranking get', 'categories list', 'categories options',
     'categories get', 'tags resolve', 'tags search', 'comic get', 'comic chapters',
     'library list', 'favorites list', 'history list', 'jobs list', 'jobs get',
+    'network-favorites folders', 'network-favorites list', 'comments list',
     'data status',
     'downloads list', 'downloads status', 'nas list', 'nas library', 'nas lock',
     'nas get', 'webdav get', 'settings list', 'settings get',
@@ -43,6 +44,10 @@ WRITE_COMMANDS = frozenset({
     'favorites create-folder', 'favorites delete-folder',
     'favorites rename-folder', 'history remove', 'updates mark-read',
     'notify set', 'notify test', 'notify clear',
+    'network-favorites add', 'network-favorites remove',
+    'network-favorites create-folder', 'network-favorites delete-folder',
+    'comments send', 'comments like', 'comments unlike', 'comments vote',
+    'comic like', 'comic unlike', 'comic rate',
     'nas add', 'nas update', 'nas remove', 'nas default', 'webdav set',
     'webdav test', 'webdav clear', 'settings set', 'settings reset',
 })
@@ -70,6 +75,7 @@ _ID_KEYS = frozenset({
     'executionDeadlineAt', 'stopReason', 'strategy', 'reason', 'language',
     'uploadTime', 'updateTime', 'lastErrorAt', 'base64', 'mimeType',
     'imageKey', 'listUrl', 'lastCheckTime',
+    'commentId', 'replyTo', 'chapter', 'favorited', 'avatar',
 })
 
 # Fields kept on every comic when a field whitelist is active.

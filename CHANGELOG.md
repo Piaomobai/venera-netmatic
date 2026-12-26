@@ -4,13 +4,6 @@
 
 ## 未发布
 
-### 新增
-
-- **用 AI 管理 NAS 和设置**　Headless 可以添加、修改、删除 NAS，设置 WebDAV 同步，读写 App 设置和漫画源设置，见 [Headless 设置命令](doc/headless_settings.md)。
-- **AI 和 API 可以登录**　漫画源登录、添加需要密码的 Komga、Kavita、OPDS 书库，可以通过 MCP 的 `venera_command` 或 `/v1/commands` 完成，密码放在 `secrets` 里。
-- **只读 token**　MCP 工具列表包含下载队列查询和查询类命令，`help` 只列出可用的命令。
-- **help**　常驻服务的 `help` 不再列出只有一次性 CLI 能用的凭据选项，并说明哪些命令需要 `secrets`。
-
 ### 修复
 
 - **数据库损坏**　阅读历史、收藏或本地书库记录损坏时，主页只显示数据库错误；这些数据库变成空文件时，App 当作全新数据打开。现在原文件改名保留，App 照常使用，主页可以从 WebDAV 恢复、恢复本地下载、导入备份或另存原文件。
@@ -43,6 +36,11 @@
   - 漫画页面：`comic pages` 列出章节图片，`comic image` 返回一页图片，过大时自动缩小；已下载的章节读取本地文件。MCP 工具 `venera_comic_image` 直接返回图片，支持看图的 AI 可以查看。
   - 追更：`updates status` 汇总有新章节、从未检查、待检查与漫画源缺失的作品；`updates mark-read` 清除更新标记；`updatesubscribe` 的结果新增检查失败明细 `failures`。
 - **任务结果推送**　定时任务失败或完成、追更发现新章节时推送到 ntfy、Telegram、Bark 或通用 Webhook。各平台在定时任务页右上角设置，Headless 与 Docker 使用 `notify get/set/test/clear`；设置不随 WebDAV 同步。见[任务结果推送](doc/task_notify.md)。
+- **AI 和 API 可以登录**　漫画源登录、添加需要密码的 Komga、Kavita、OPDS 书库，可以通过 MCP 的 `venera_command` 或 `/v1/commands` 完成，密码放在 `secrets` 里。
+- **只读 token**　MCP 工具列表包含下载队列查询和查询类命令，`help` 只列出可用的命令。
+- **help**　常驻服务的 `help` 不再列出只有一次性 CLI 能用的凭据选项，并说明哪些命令需要 `secrets`。
+- **Headless 账号互动**　脚本、HTTP API 和 MCP 可以读写漫画源网站上的账号内容：网络收藏与收藏夹（`network-favorites`）、漫画和章节评论（`comments`）、漫画点赞与评分（`comic like` / `unlike` / `rate`）。`sources list` 列出每个源支持哪些功能。用法见 [Headless 账号互动](doc/headless_account.md)。写入命令不自动重试；结果不明时返回 `outcome_unknown`，避免重复发表评论。
+- **用 AI 管理 NAS 和设置**　Headless 可以添加、修改、删除 NAS，设置 WebDAV 同步，读写 App 设置和漫画源设置，见 [Headless 设置命令](doc/headless_settings.md)。
 
 ## 2.8.10+37 — 2026-12-25
 

@@ -611,6 +611,50 @@ def webdav_flow(app, _):
     expect_settings(app, settings)
 
 
+@scenario('流程：设置结果推送，测试、保存，重开后仍在')
+def webhook_flow(app, _):
+    received = []
+
+    class Hook(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            received.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Hook)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f'http://127.0.0.1:{server.server_port}/hook'
+    unpack(app)
+    before = user_settings(app)
+    opened(app)
+    app.tap('定时任务')
+    app.wait_for('空闲')
+    time.sleep(1)  # 换页动画还没结束时会按不到
+    app.click_at(802, 62)  # 铃铛；Linux 读不到这类图标的提示文字
+    app.wait_for('任务失败')
+    app.click_at(450, 197)  # 地址栏
+    app.type(url)
+    app.tap('任务成功')
+    app.tap('测试')
+    app.wait_until(lambda: received, '收到测试通知')
+    check(received[0]['event'] == 'test', f'收到的内容：{received[0]}')
+    app.tap('保存')
+
+    def saved():
+        value = json.loads((app.data / 'appdata.json').read_text())['settings'].get('taskNotifyWebhook')
+        return value and value['url'] == url and set(value['events']) == {
+            'taskFailed', 'taskSucceeded', 'updatesFound'}
+    app.wait_until(saved, '设置写入文件')
+    check('taskNotifyWebhook' not in json.loads((app.data / 'syncdata.json').read_text())['settings'],
+          '地址里有密钥，不能进入同步的设置')
+    restart(app)
+    check(saved(), '重开后推送设置不见了')
+    expect_settings(app, before)
+
+
 @scenario('流程：导出应用数据，再导入到新装的 App')
 def export_flow(app, _):
     unpack(app)

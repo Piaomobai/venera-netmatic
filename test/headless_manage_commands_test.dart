@@ -235,7 +235,17 @@ void main() {
       expect((await run(['favorites', 'remove', _key, '1'])).code, 'not_found');
 
       appdata.settings['quickFavorite'] = 'Done';
-      final deleted = await run(['favorites', 'delete-folder', 'Done']);
+      expect(
+        (await run(['favorites', 'delete-folder', 'Done'])).code,
+        'confirmation_required',
+      );
+      expect(LocalFavoritesManager().existsFolder('Done'), isTrue);
+      final deleted = await run([
+        'favorites',
+        'delete-folder',
+        'Done',
+        '--yes',
+      ]);
       expect(deleted.exitCode, 0, reason: deleted.message);
       expect(LocalFavoritesManager().existsFolder('Done'), isFalse);
       expect(appdata.settings['quickFavorite'], isNull);

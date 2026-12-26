@@ -17,7 +17,7 @@
 | `favorites move <sourceKey> <comicId>` | 写 | 从 `--folder` 移到 `--to` |
 | `favorites find <sourceKey> <comicId>` | 读 | 这本漫画在哪些收藏夹中 |
 | `favorites create-folder <name>` | 写 | 新建收藏夹 |
-| `favorites delete-folder <name>` | 写 | 删除收藏夹及其中的收藏记录（不删除已下载文件） |
+| `favorites delete-folder <name>` | 写 | 删除收藏夹及其中的收藏记录（不删除已下载文件）；需要 `--yes`，否则返回 `confirmation_required` |
 | `favorites rename-folder <name> <newName>` | 写 | 重命名收藏夹 |
 | `history remove <sourceKey> <comicId>` | 写 | 删除一条阅读历史 |
 | `sources available` | 读 | 读取设置中的漫画源列表，标出已安装、已安装版本和可更新；支持 `--query/--offset/--limit` |
@@ -49,14 +49,14 @@ favorites remove picacg 5f1a2b            # 从所有收藏夹移除
 # 收藏夹管理
 favorites create-folder 稍后阅读
 favorites rename-folder 稍后阅读 待看
-favorites delete-folder 待看
+favorites delete-folder 待看 --yes
 ```
 
 - `favorites add` 会先读取一次漫画详情，用详情中的标题、作者、封面和标签写入收藏，与在 App 详情页点“收藏”相同。加入的是 App 设置中的追更收藏夹时，会同时记录漫画的更新时间，之后 `updatesubscribe` 和 App 的追更检查可以据此判断新章节。
 - 已在该收藏夹中时返回 `status: skipped`，不重复写入。结果中的 `folders` 为操作后包含这本漫画的全部收藏夹。
 - 收藏夹名称为 1–100 个字符，不能包含英文双引号 `"`，不能使用数据库保留的名称（`folder_order`、`folder_sync`、以 `sqlite_` 开头）。名称不区分英文大小写，已有 `ABC` 时新建 `abc` 返回 `already_exists`。
 - 删除或重命名的收藏夹若被设为“快速收藏”或“追更收藏夹”，设置会一起清空或改名。
-- 这里管理的是本地收藏。漫画源网站上的账号收藏（网络收藏）暂不提供 Headless 命令，请在 App 中操作。
+- 这里管理的是本地收藏。漫画源网站上的账号收藏（网络收藏）见 [Headless 账号互动](headless_account.md)。
 
 ## 阅读历史
 
