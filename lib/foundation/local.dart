@@ -265,8 +265,7 @@ class LocalManager with ChangeNotifier {
 
   // return error message if failed
   Future<String?> setNewPath(String newPath) async {
-    if (_catalogIsStandIn)
-      return const LibraryUnavailableException().toString();
+    if (_catalogIsStandIn) return const LibraryUnavailableException().toString();
     var newDir = Directory(newPath);
     if (!await newDir.exists()) {
       return "Directory does not exist";
