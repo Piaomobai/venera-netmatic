@@ -9,11 +9,13 @@ then pausing and reordering downloads, image favorites and the MCP tools
 through the worker and the HTTP gateway. Everything is made up and local.
 """
 import argparse
+import contextlib
 import http.server
 import json
 from pathlib import Path
 import secrets
 import signal
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -67,7 +69,7 @@ class Cli:
         return result.get('data')
 
 
-def run_cli(binary, temp):
+def run_cli(binary, temp, server):
     cli = Cli(binary, temp / 'profile')
     incoming = temp / 'incoming'
     pages(incoming / 'One', 3)
@@ -136,6 +138,34 @@ def run_cli(binary, temp):
     moved = other('library', 'import', str(exported[two['id'], 'cbz']))
     check(moved['imported'][0]['title'] == '中文 Two'
           and moved['imported'][0]['chapters'] == 2, moved)
+
+    # -- only one comic goes to the NAS
+    nas = cli('nas', 'add', 'webdav', 'Dav',
+              f'http://127.0.0.1:{server.server_port}', '--test')
+    sent = cli('nas', 'upload', nas['id'], 'local', one['id'])['result']
+    check(sent['uploadedFiles'] >= 3, sent)
+    pages_sent = [name for name in Dav.files if name.endswith('.png')]
+    check(pages_sent and all('/One/' in name for name in pages_sent), pages_sent)
+    again = cli('nas', 'upload', nas['id'], 'local', one['id'])['result']
+    check(again['uploadedFiles'] == 0 and again['skippedFiles'] >= 3, again)
+    cli('nas', 'upload', nas['id'], 'local', 'missing', code='not_found')
+
+    # -- an EhViewer download folder with its database
+    pages(temp / 'eh' / 'download' / '1-gallery', 2)
+    database = temp / 'eh' / 'export.db'
+    with contextlib.closing(sqlite3.connect(database)) as db, db:
+        db.execute('CREATE TABLE DOWNLOAD_LABELS (LABEL TEXT, TIME INTEGER)')
+        db.execute('CREATE TABLE DOWNLOAD_DIRNAME (GID INTEGER, DIRNAME TEXT)')
+        db.execute('CREATE TABLE DOWNLOADS (GID INTEGER, TITLE TEXT, TITLE_JPN TEXT,'
+                   ' TIME INTEGER, CATEGORY INTEGER, LABEL TEXT, STATE INTEGER)')
+        db.execute("INSERT INTO DOWNLOAD_LABELS VALUES ('read later', 1)")
+        db.execute("INSERT INTO DOWNLOAD_DIRNAME VALUES (1, '1-gallery')")
+        db.execute("INSERT INTO DOWNLOADS VALUES"
+                   " (1, 'Eh Gallery', '', 0, 4, 'read later', 3)")
+    eh = cli('library', 'import', str(temp / 'eh' / 'download'),
+             '--ehviewer-db', str(database))
+    check([c['title'] for c in eh['imported']] == ['Eh Gallery'], eh)
+    cli('library', 'delete', 'local', eh['imported'][0]['id'], '--yes')
 
     directory = Path(two['directory'])
     cli('library', 'delete', 'local', two['id'], code='confirmation_required')
@@ -355,7 +385,7 @@ def main():
                                          dir=options.profile_root,
                                          ignore_cleanup_errors=True) as directory:
             temp = Path(directory).resolve()
-            run_cli(binary, temp)
+            run_cli(binary, temp, server)
             print('library CLI: ok')
             run_service(binary, temp, server)
             print('library HTTP gateway and MCP: ok')
