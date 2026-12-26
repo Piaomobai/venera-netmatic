@@ -151,7 +151,7 @@ For endpoints, authentication, error codes, and deployment examples, see [Docker
 | `favorites find <sourceKey> <comicId>` | The favorite folders that contain this comic |
 | `history list` | Reading history and progress |
 | `updates status` | Follow-update overview: new chapters, never checked, due, source missing. See [Follow-update overview](headless_manage.en.md#follow-update-overview) |
-| `nas list` | NAS IDs, names, protocols, and the default connection flag, without user names or passwords |
+| `nas list` | ID, name, protocol, address, and default mark of NAS connections, without user names or passwords; see [settings commands](headless_settings.en.md) to add or change them |
 | `nas library <connectionId>` | NAS library index |
 | `nas lock <connectionId>` | NAS write lock state and the device holding it |
 | `libraries list` | IDs, types, addresses, and `sourceKey` of remote libraries (OPDS, Komga, Kavita), without passwords or API keys |

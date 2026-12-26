@@ -151,7 +151,7 @@ HTTP 命令异步返回 request ID，使用该 ID 查询结果或取消。已接
 | `favorites find <sourceKey> <comicId>` | 这本漫画所在的收藏夹 |
 | `history list` | 阅读历史和进度 |
 | `updates status` | 追更总览：新章节、从未检查、待检查、漫画源缺失，见 [追更总览](headless_manage.md#追更总览) |
-| `nas list` | NAS ID、名称、协议及默认连接标记，不返回用户名和密码 |
+| `nas list` | NAS 连接的 ID、名称、协议、地址及默认标记，不返回用户名和密码；添加和修改见[设置命令](headless_settings.md) |
 | `nas library <connectionId>` | NAS 书库索引 |
 | `nas lock <connectionId>` | NAS 写锁状态与持锁设备 |
 | `libraries list` | 远程书库（OPDS、Komga、Kavita）的 ID、类型、地址和 `sourceKey`，不返回密码和 API 密钥 |

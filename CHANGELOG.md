@@ -41,6 +41,7 @@
 - **只读 token**　MCP 工具列表包含下载队列查询和查询类命令，`help` 只列出可用的命令。
 - **help**　常驻服务的 `help` 不再列出只有一次性 CLI 能用的凭据选项，并说明哪些命令需要 `secrets`。
 - **Headless 账号互动**　脚本、HTTP API 和 MCP 可以读写漫画源网站上的账号内容：网络收藏与收藏夹（`network-favorites`）、漫画和章节评论（`comments`）、漫画点赞与评分（`comic like` / `unlike` / `rate`）。`sources list` 列出每个源支持哪些功能。用法见 [Headless 账号互动](doc/headless_account.md)。写入命令不自动重试；结果不明时返回 `outcome_unknown`，避免重复发表评论。
+- **用 AI 管理 NAS 和设置**　Headless 可以添加、修改、删除 NAS，设置 WebDAV 同步，读写 App 设置和漫画源设置，见 [Headless 设置命令](doc/headless_settings.md)。
 - **Headless 本地书库与下载**　脚本、HTTP API 和 MCP 可以查看占用空间，删除、导入、导出（CBZ、PDF、EPUB）本地漫画，暂停单本下载、调整下载顺序，清空阅读历史，管理图片收藏，以及只同步一本漫画到 NAS（`nas upload <连接ID> <源> <漫画ID>`）。删除类命令需要 `--yes`。用法见 [Headless 本地书库与下载](doc/headless_library.md)。
 
 ## 2.8.10+37 — 2026-12-25

@@ -78,7 +78,7 @@ if [ "$target" != ios ]; then
     "$staging/macos/headless/"
   cp doc/headless_doc.md doc/docker_headless.md doc/headless_auth.md doc/headless_ai.md doc/headless_manage.md doc/task_notify.md \
     doc/headless_doc.en.md doc/docker_headless.en.md doc/headless_auth.en.md doc/headless_ai.en.md doc/headless_manage.en.md doc/task_notify.en.md \
-    doc/headless_account.md doc/headless_account.en.md \
+    doc/headless_account.md doc/headless_account.en.md doc/headless_settings.md doc/headless_settings.en.md \
     "$staging/macos/headless/"
   (cd "$staging/macos" && ditto -c -k --sequesterRsrc . "$out/$base-macos-arm64-unsigned.zip")
 fi

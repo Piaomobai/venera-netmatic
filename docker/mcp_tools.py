@@ -339,7 +339,8 @@ def command_name(args):
 # Mirrors CliRequest: these flags take no value, these commands are one word.
 _FLAGS = {'json', 'yes', 'ignore-disheadless-log', 'disabled', 'run-on-start', 'enqueue-only',
           'credentials-stdin', 'replace', 'no-fuzzy', 'partial', 'with-description',
-          'create-folder', 'only-new', 'keep-files', 'keep-records', 'no-copy', 'unfavorited'}
+          'create-folder', 'only-new', 'test', 'default',
+          'keep-files', 'keep-records', 'no-copy', 'unfavorited'}
 _SINGLE_COMMANDS = {'help', 'search', 'multi-search', 'updatesubscribe'}
 
 
