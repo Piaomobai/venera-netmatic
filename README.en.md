@@ -55,6 +55,7 @@ See the [changelog](CHANGELOG.en.md) for changes in each version.
 - AI assistants can connect over MCP or HTTP. See [Connecting AI to Headless](doc/headless_ai.en.md). They can also manage favorites and comic sources and look at comic pages; see [Headless management commands](doc/headless_manage.en.md).
 - Scripts and AI can manage network favorites, read and post comments, like and rate. See [Headless account features](doc/headless_account.en.md).
 - Scripts and AI can view and change NAS, WebDAV, and app settings; see [Headless settings commands](doc/headless_settings.en.md).
+- Scripts and AI can also delete, import and export local comics and pause and reorder downloads. See [Headless local library and downloads](doc/headless_library.en.md).
 
 ## Download and install
 
@@ -111,6 +112,7 @@ Every document has a Simplified Chinese and an English version; use the link at 
 - [Headless settings commands: NAS, WebDAV, and app settings](doc/headless_settings.en.md)
 - [Result notifications](doc/task_notify.en.md)
 - [Headless network favorites, comments, likes and ratings](doc/headless_account.en.md)
+- [Headless local library, download queue, history and image favorites](doc/headless_library.en.md)
 - [Download queue](doc/downloads.en.md)
 - [Local library, download location, and NAS pages](doc/library_ui.en.md)
 - [Startup and troubleshooting](doc/startup.en.md)

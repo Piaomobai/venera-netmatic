@@ -42,6 +42,7 @@
 - **help**: over the resident service, `help` no longer lists the credential options that only a one-shot CLI accepts, and says which commands take `secrets`.
 - **Headless account features**: scripts, the HTTP API and MCP can read and change account content on comic source websites: network favorites and their folders (`network-favorites`), comic and chapter comments (`comments`), comic likes and ratings (`comic like` / `unlike` / `rate`). `sources list` shows what each source supports. See [Headless account features](doc/headless_account.en.md). Write commands are never retried automatically; an unclear result returns `outcome_unknown`, so a comment is not posted twice.
 - **Manage NAS and settings with AI**: Headless can add, change, and remove NAS connections, configure WebDAV sync, and read and write app and comic source settings. See [Headless settings commands](doc/headless_settings.en.md).
+- **Headless local library and downloads**: scripts, the HTTP API and MCP can check disk space, delete, import and export (CBZ, PDF, EPUB) local comics, pause a single download and reorder the queue, clear reading history, manage image favorites, and sync one comic to NAS (`nas upload <connectionId> <source> <comicId>`). Commands that delete need `--yes`. See [Headless local library and downloads](doc/headless_library.en.md).
 
 ## 2.8.10+37 — 2026-12-25
 

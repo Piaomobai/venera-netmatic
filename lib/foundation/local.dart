@@ -1070,6 +1070,18 @@ class LocalManager with ChangeNotifier {
     }
   }
 
+  /// Puts [task] at [index] of the queue without starting or stopping it.
+  /// For Headless, which runs the queue itself.
+  Future<void> moveTask(DownloadTask task, int index) {
+    final from = downloadingTasks.indexOf(task);
+    if (from < 0 || from == index) return Future.value();
+    downloadingTasks
+      ..removeAt(from)
+      ..insert(index.clamp(0, downloadingTasks.length), task);
+    notifyListeners();
+    return saveCurrentDownloadingTasks();
+  }
+
   // Serialize plan changes and checkpoints. Build snapshots inside the queue so
   // a failed insertion cannot leak into a later, already scheduled write.
   Future<void> _serializeWrite(Future<void> Function() action) {
@@ -1285,9 +1297,10 @@ class LocalManager with ChangeNotifier {
     notifyListeners();
   }
 
-  void deleteComicChapters(LocalComic c, List<String> chapters) {
+  /// The future completes when the files are deleted.
+  Future<void> deleteComicChapters(LocalComic c, List<String> chapters) {
     if (chapters.isEmpty) {
-      return;
+      return Future.value();
     }
     var newDownloadedChapters = c.downloadedChapters
         .where((e) => !chapters.contains(e))
@@ -1310,17 +1323,22 @@ class LocalManager with ChangeNotifier {
         shouldRemovedDirs.add(dir);
       }
     }
-    _deleteDirectories(_unsharedDirectories(shouldRemovedDirs, excluding: c));
+    final deletion = _deleteDirectories(
+      _unsharedDirectories(shouldRemovedDirs, excluding: c),
+    );
     notifyListeners();
+    return deletion;
   }
 
-  void batchDeleteComics(
+  /// The future completes when the files are deleted. It completes with
+  /// false when the library could not be changed and nothing was deleted.
+  Future<bool> batchDeleteComics(
     List<LocalComic> comics, [
     bool removeFileOnDisk = true,
     bool removeFavoriteAndHistory = true,
   ]) {
     if (comics.isEmpty) {
-      return;
+      return Future.value(true);
     }
 
     var shouldRemovedDirs = <Directory>[];
@@ -1341,7 +1359,7 @@ class LocalManager with ChangeNotifier {
     } catch (e, s) {
       Log.error("LocalManager", "Failed to batch delete comics: $e", s);
       _db.execute('ROLLBACK;');
-      return;
+      return Future.value(false);
     }
     _db.execute('COMMIT;');
 
@@ -1354,9 +1372,10 @@ class LocalManager with ChangeNotifier {
 
     notifyListeners();
 
-    if (removeFileOnDisk) {
-      _deleteDirectories(_unsharedDirectories(shouldRemovedDirs));
-    }
+    if (!removeFileOnDisk) return Future.value(true);
+    return _deleteDirectories(
+      _unsharedDirectories(shouldRemovedDirs),
+    ).then((_) => true);
   }
 
   /// Deletes the directories in a separate isolate to avoid blocking the UI thread.

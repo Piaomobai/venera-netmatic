@@ -171,7 +171,7 @@ def main():
             with concurrent.futures.ThreadPoolExecutor(1) as pool:
                 smokes = [pool.submit(smoke, name)
                           for name in ('smoke_test', 'service_smoke', 'auth_smoke', 'data_smoke',
-                                       'account_smoke')]
+                                      'account_smoke', 'library_smoke')]
                 runner.command('界面情境', gui)
                 for item in smokes:
                     item.result()

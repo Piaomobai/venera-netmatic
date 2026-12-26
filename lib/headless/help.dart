@@ -52,6 +52,26 @@ const commandSummaries = <String, String>{
   'favorites rename-folder': 'Rename a favorite folder.',
   'history list': 'Reading history and progress.',
   'history remove': 'Remove one comic from the reading history.',
+  'history clear':
+      'Delete all reading history, or with --unfavorited only that of comics not in favorites. Requires --yes.',
+  'library size':
+      'Disk space used by the library, largest comics first; with a source key and comic ID, by chapter.',
+  'library delete':
+      'Delete a comic or some of its chapters from this device. Requires --yes.',
+  'library import':
+      'Import a CBZ, ZIP, 7Z or CB7 file, or comic folders, from this machine.',
+  'library restore':
+      'Add comics that are in the storage folder but missing from the library.',
+  'library export':
+      'Write one comic as CBZ, PDF or EPUB into exports/ in the data directory (--output: local CLI only).',
+  'image-favorites list': 'Favorited images, by comic.',
+  'image-favorites add':
+      'Favorite one page of an online comic; --chapter picks the chapter.',
+  'image-favorites remove':
+      'Remove favorited images; without --page it requires --yes.',
+  'downloads pause': 'Pause one queued comic; the others go on.',
+  'downloads unpause': 'Let a paused comic download again.',
+  'downloads move': 'Change the order of the download queue.',
   'network-favorites folders':
       'Favorite folders on the source website; --comic shows which hold it.',
   'network-favorites list': 'Comics favorited on the source website.',
@@ -93,13 +113,16 @@ const commandSummaries = <String, String>{
   'nas lock': 'Show who holds the NAS write lock, if anyone.',
   'nas unlock':
       'Remove a NAS write lock left by an interrupted device. Requires --yes.',
-  'nas upload': 'Upload the local library to a NAS.',
+  'nas upload':
+      'Upload the local library, or one comic (source key and comic ID), to a NAS.',
   'nas download': 'Download one comic from a NAS.',
   'libraries list':
       'Remote libraries (OPDS, Komga, Kavita) and their source keys, without secrets.',
-  'libraries test': 'Check a remote library and list its libraries or sections.',
+  'libraries test':
+      'Check a remote library and list its libraries or sections.',
   'libraries add': 'Add an OPDS, Komga or Kavita server as a source.',
-  'libraries refresh': 'Reload the library list (categories) of a remote library.',
+  'libraries refresh':
+      'Reload the library list (categories) of a remote library.',
   'libraries remove': 'Remove a remote library, keeping downloaded comics.',
   'webdav get': 'WebDAV sync configuration without the password.',
   'webdav set':
@@ -205,7 +228,16 @@ const commandArguments = <String, List<String>>{
   'nas library': ['connectionId'],
   'nas lock': ['connectionId'],
   'nas unlock': ['connectionId'],
-  'nas upload': ['connectionId'],
+  'nas upload': ['connectionId', 'sourceKey', 'comicId'],
+  'library size': ['sourceKey', 'comicId'],
+  'library delete': ['sourceKey', 'comicId'],
+  'library import': ['path'],
+  'library export': ['sourceKey', 'comicId'],
+  'image-favorites add': ['sourceKey', 'comicId', 'page'],
+  'image-favorites remove': ['sourceKey', 'comicId'],
+  'downloads pause': ['sourceKey', 'comicId'],
+  'downloads unpause': ['sourceKey', 'comicId'],
+  'downloads move': ['sourceKey', 'comicId', 'position'],
   'nas download': ['connectionId', 'sourceKey', 'comicId'],
   'libraries test': ['libraryId'],
   'libraries add': ['type', 'name', 'url'],
@@ -289,7 +321,22 @@ const optionHelp = <String, (String, String)>{
     'subId from comic get; skips loading the details again.',
   ),
   'reply-to': ('string', 'Comment ID to read or write replies of.'),
-  'chapters': ('json-array', 'Chapter IDs to download.'),
+  'chapters': ('json-array', 'Chapter IDs to download or delete.'),
+  'keep-files': ('flag', 'Remove from the library but keep the files.'),
+  'keep-records': ('flag', 'Keep favorites and reading history of the comic.'),
+  'type': (
+    'string',
+    'auto, archive, archives (folder of archive files), folder (one comic) or folders (one comic per subfolder).',
+  ),
+  'no-copy': (
+    'flag',
+    'Read imported folders where they are instead of copying them into the library.',
+  ),
+  'ehviewer-db': (
+    'string',
+    'Exported EhViewer database; the path is then its download folder.',
+  ),
+  'unfavorited': ('flag', 'Keep the history of favorited comics.'),
   'nas': ('string', 'NAS connection ID to upload to after downloading.'),
   'enqueue-only': ('flag', 'Only save the queue item; run it later.'),
   'max-attempts': ('integer', 'Attempts per comic (1-20).'),
@@ -325,7 +372,7 @@ const optionHelp = <String, (String, String)>{
   'run-on-start': ('flag', 'Run when the scheduler starts.'),
   'credentials-file': ('string', 'Path to a JSON credentials file.'),
   'credentials-stdin': ('flag', 'Read JSON credentials from stdin.'),
-  'replace': ('flag', 'Replace the logged-in account.'),
+  'replace': ('flag', 'Replace the logged-in account or an existing file.'),
   'socket': ('string', 'Absolute Unix socket path, or tcp://127.0.0.1:PORT.'),
   'ipc-token-file': (
     'string',
@@ -344,10 +391,13 @@ const optionHelp = <String, (String, String)>{
   'url': ('string', 'Source script URL (local CLI only).'),
   'chapter': (
     'string',
-    'Chapter ID from comic chapters. Pages and images default to the first; comments use chapter comments.',
+    'Chapter ID from comic chapters. Pages and images default to the first; comments use chapter comments; image-favorites remove takes all chapters.',
   ),
   'max-width': ('integer', 'Resize the image to at most this width (64-8192).'),
-  'output': ('string', 'Write the image to this file (local CLI only).'),
+  'output': (
+    'string',
+    'Local CLI only: file to write (library export also takes a folder; without it, exports/ in the data directory).',
+  ),
   'create-folder': ('flag', 'Create the folder when it does not exist.'),
   'to': ('string', 'Target favorite folder.'),
   'only-new': ('flag', 'Only comics with a new update.'),
@@ -356,7 +406,10 @@ const optionHelp = <String, (String, String)>{
     'Webhook address (http or https). One-shot CLI only; the service takes it '
         'as a secret.',
   ),
-  'format': ('string', 'generic, ntfy, telegram or bark.'),
+  'format': (
+    'string',
+    'notify: generic, ntfy, telegram or bark. library export: cbz (default), pdf or epub.',
+  ),
   'chat-id': ('string', 'Telegram chat ID.'),
   'events': (
     'json-array',

@@ -395,6 +395,8 @@ Write commands for favorites, history, comic source installation, and update mar
 
 For details, see [Headless management commands](headless_manage.en.md).
 
+To delete, import and export local comics, check disk space, pause and reorder downloads, clear history, manage image favorites or sync one comic to NAS, see [Headless local library and downloads](headless_library.en.md).
+
 ## Update commands
 
 ```bash

@@ -199,6 +199,39 @@ TOOLS = [
            'rating': {'type': 'integer', 'minimum': 0, 'maximum': 10,
                       'description': 'For rate: 10 is five stars.'}},
           ['action', 'sourceKey', 'comicId'], read_only=False),
+    _tool('venera_library_manage', 'Manage comics on this device: disk usage, '
+          'delete, import from a path on the machine running Venera, re-add '
+          'files missing from the library, export to its exports folder, or '
+          'clear reading history. delete and clearHistory cannot be undone and '
+          'need confirm=true.',
+          {'action': {'type': 'string',
+                      'enum': ['size', 'delete', 'import', 'restore', 'export',
+                               'clearHistory']},
+           'sourceKey': _STR, 'comicId': _STR, 'chapters': _ARR,
+           'keepFiles': _BOOL, 'keepRecords': _BOOL, 'confirm': _BOOL,
+           'path': {**_STR, 'description': 'With import: file or folder.'},
+           'type': {'type': 'string',
+                    'enum': ['auto', 'archive', 'archives', 'folder', 'folders']},
+           'folder': {**_STR, 'description': 'With import: favorite folder.'},
+           'noCopy': _BOOL,
+           'format': {'type': 'string', 'enum': ['cbz', 'pdf', 'epub']},
+           'replace': _BOOL, 'unfavorited': _BOOL, 'query': _STR,
+           'offset': {'type': 'integer', 'minimum': 0}, 'limit': _INT},
+          ['action'], read_only=False),
+    _tool('venera_queue_item', 'Pause or unpause one queued download, or move '
+          'it to top, bottom, up, down or a position from 1.',
+          {'action': {'type': 'string', 'enum': ['pause', 'unpause', 'move']},
+           'sourceKey': _STR, 'comicId': _STR, 'position': _STR},
+          ['action', 'sourceKey', 'comicId'], read_only=False),
+    _tool('venera_image_favorites', 'List, add or remove favorite images '
+          '(single pages of online comics). Removing without page needs '
+          'confirm=true.',
+          {'action': {'type': 'string', 'enum': ['list', 'add', 'remove']},
+           'sourceKey': _STR, 'comicId': _STR, 'page': _INT,
+           'chapter': {**_STR, 'description': 'Chapter ID.'}, 'confirm': _BOOL,
+           'query': _STR, 'offset': {'type': 'integer', 'minimum': 0},
+           'limit': _INT},
+          ['action'], read_only=False),
     _tool('venera_request', 'Read a submitted request by requestId, or cancel it.',
           {'requestId': _STR, 'cancel': _BOOL}, ['requestId']),
     _tool('venera_command', 'Run any Headless command as an argument array, '
@@ -218,6 +251,16 @@ _READ_VARIANTS = {
     'venera_downloads': _read_variant(
         _BY_NAME['venera_downloads'], 'Download queue and session state.',
         action={'type': 'string', 'enum': ['list', 'status']}),
+    'venera_library_manage': _read_variant(
+        _BY_NAME['venera_library_manage'],
+        'Disk space used by the library; with sourceKey and comicId, by chapter.',
+        action={'type': 'string', 'enum': ['size']}, chapters=None,
+        keepFiles=None, keepRecords=None, confirm=None, path=None, type=None,
+        folder=None, noCopy=None, format=None, replace=None, unfavorited=None),
+    'venera_image_favorites': _read_variant(
+        _BY_NAME['venera_image_favorites'], 'Favorite images, by comic.',
+        action={'type': 'string', 'enum': ['list']}, sourceKey=None,
+        comicId=None, page=None, chapter=None, confirm=None),
     'venera_command': _read_variant(
         _BY_NAME['venera_command'],
         'Run a read-only Headless command as an argument array, for example '
@@ -296,7 +339,8 @@ def command_name(args):
 # Mirrors CliRequest: these flags take no value, these commands are one word.
 _FLAGS = {'json', 'yes', 'ignore-disheadless-log', 'disabled', 'run-on-start', 'enqueue-only',
           'credentials-stdin', 'replace', 'no-fuzzy', 'partial', 'with-description',
-          'create-folder', 'only-new', 'test', 'default'}
+          'create-folder', 'only-new', 'test', 'default',
+          'keep-files', 'keep-records', 'no-copy', 'unfavorited'}
 _SINGLE_COMMANDS = {'help', 'search', 'multi-search', 'updatesubscribe'}
 
 
@@ -423,6 +467,66 @@ def _account_args(name, p):
     raise ToolError('action must be send, like, unlike or vote')
 
 
+# action -> (command, required, optional) of the local library tools. Options
+# map to command line flags; positionals follow ``--``.
+_LOCAL_ACTIONS = {
+    'venera_library_manage': {
+        'size': ('library size', (), ('sourceKey', 'comicId', 'query', 'offset', 'limit')),
+        'delete': ('library delete', ('sourceKey', 'comicId'),
+                   ('chapters', 'keepFiles', 'keepRecords', 'confirm')),
+        'import': ('library import', ('path',), ('type', 'folder', 'noCopy')),
+        'restore': ('library restore', (), ()),
+        'export': ('library export', ('sourceKey', 'comicId'), ('format', 'replace')),
+        'clearHistory': ('history clear', (), ('unfavorited', 'confirm')),
+    },
+    'venera_queue_item': {
+        'pause': ('downloads pause', ('sourceKey', 'comicId'), ()),
+        'unpause': ('downloads unpause', ('sourceKey', 'comicId'), ()),
+        'move': ('downloads move', ('sourceKey', 'comicId', 'position'), ()),
+    },
+    'venera_image_favorites': {
+        'list': ('image-favorites list', (), ('query', 'offset', 'limit')),
+        'add': ('image-favorites add', ('sourceKey', 'comicId', 'page'), ('chapter',)),
+        'remove': ('image-favorites remove', ('sourceKey', 'comicId'),
+                   ('page', 'chapter', 'confirm')),
+    },
+}
+_LOCAL_FLAGS = {'keepFiles': 'keep-files', 'keepRecords': 'keep-records',
+                'noCopy': 'no-copy', 'confirm': 'yes'}
+_POSITIONAL = ('path', 'sourceKey', 'comicId', 'position')
+
+
+def _local_args(name, p):
+    actions = _LOCAL_ACTIONS[name]
+    action = p['action']
+    if action not in actions:
+        raise ToolError('action must be one of: ' + ', '.join(actions))
+    command, required, optional = actions[action]
+    _need(p, action, *required)
+    extra = [k for k, v in p.items()
+             if k != 'action' and k not in (*required, *optional)
+             and v not in (None, False)]
+    if extra:
+        raise ToolError(f'{action} does not take ' + ', '.join(sorted(extra)))
+    if name == 'venera_library_manage' and action == 'size' \
+            and bool(p.get('sourceKey')) != bool(p.get('comicId')):
+        raise ToolError('size takes sourceKey and comicId together')
+    args = command.split()
+    # ``page`` is a positional argument of add and an option of remove.
+    ordered = [k for k in _POSITIONAL if k in (*required, *optional)]
+    if command == 'image-favorites add':
+        ordered.append('page')
+    for key in (*required, *optional):
+        if key in ordered:
+            continue
+        value = p.get(key)
+        if key in ('offset', 'limit', 'page') and value is not None:
+            value = str(value)
+        _opt(args, _LOCAL_FLAGS.get(key, key), value)
+    positional = [str(p[k]) for k in ordered if p.get(k) not in (None, '')]
+    return args + (['--', *positional] if positional else [])
+
+
 def build_args(name, p):
     """Translate a tool call into Headless command arguments."""
     if not isinstance(p, dict):
@@ -437,6 +541,8 @@ def build_args(name, p):
         raise ToolError('Missing: ' + ', '.join(missing) if missing
                         else 'Unknown arguments: ' + ', '.join(sorted(extra)))
     p = {k: _typed(k, v, schema['properties'][k]) for k, v in p.items()}
+    if name in _LOCAL_ACTIONS:
+        return _local_args(name, p)
     if name == 'venera_sources':
         if p.get('available'):
             args = ['sources', 'available']

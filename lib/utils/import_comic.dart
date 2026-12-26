@@ -96,94 +96,11 @@ class ImportComic {
     );
 
     try {
-      var db = sql.sqlite3.open(dbFile.path);
-
-      Future<List<LocalComic>> validateComics(List<sql.Row> comics) async {
-        List<LocalComic> imported = [];
-        for (var comic in comics) {
-          if (cancelled) {
-            return imported;
-          }
-          var comicDir = Directory(
-            FilePath.join(comicSrc.path, comic['DIRNAME'] as String),
-          );
-          String titleJP = comic['TITLE_JPN'] == null
-              ? ""
-              : comic['TITLE_JPN'] as String;
-          String title = titleJP == "" ? comic['TITLE'] as String : titleJP;
-          int timeStamp = comic['TIME'] as int;
-          DateTime downloadTime = timeStamp != 0
-              ? DateTime.fromMillisecondsSinceEpoch(timeStamp)
-              : DateTime.now();
-          var comicObj = await _checkSingleComic(
-            comicDir,
-            title: title,
-            tags: [
-              //1 >> x
-              [
-                "MISC",
-                "DOUJINSHI",
-                "MANGA",
-                "ARTISTCG",
-                "GAMECG",
-                "IMAGE SET",
-                "COSPLAY",
-                "ASIAN PORN",
-                "NON-H",
-                "WESTERN",
-              ][(log(max(comic['CATEGORY'] as int, 1)) / ln2).floor().clamp(
-                0,
-                9,
-              )],
-            ],
-            createTime: downloadTime,
-          );
-          if (comicObj == null) {
-            continue;
-          }
-          imported.add(comicObj);
-        }
-        return imported;
-      }
-
-      var tags = <String>[""];
-      tags.addAll(
-        db
-            .select("""
-            SELECT * FROM DOWNLOAD_LABELS LB
-            ORDER BY  LB.TIME DESC;
-          """)
-            .map((r) => r['LABEL'] as String)
-            .toList(),
+      imported = await readEhViewer(
+        File(dbFile.path),
+        comicSrc,
+        isCancelled: () => cancelled,
       );
-
-      for (var tag in tags) {
-        if (cancelled) {
-          break;
-        }
-        var folderName = tag == '' ? '(EhViewer)Default'.tl : '(EhViewer)$tag';
-        var comicList = db
-            .select(
-              """
-              SELECT * 
-              FROM DOWNLOAD_DIRNAME DN
-              LEFT JOIN DOWNLOADS DL
-              ON DL.GID = DN.GID
-              WHERE DL.LABEL ${tag == '' ? 'IS NULL' : '= ?'} AND DL.STATE = 3
-              ORDER BY DL.TIME DESC
-            """,
-              [if (tag != '') tag],
-            )
-            .toList();
-
-        var validComics = await validateComics(comicList);
-        imported[folderName] = validComics;
-        if (validComics.isNotEmpty &&
-            !LocalFavoritesManager().existsFolder(folderName)) {
-          LocalFavoritesManager().createFolder(folderName);
-        }
-      }
-      db.dispose();
 
       //Android specific
       var cache = FilePath.join(App.cachePath, dbFile.name);
@@ -197,6 +114,105 @@ class ImportComic {
     return registerComics(imported, copyToLocal, problem: problem);
   }
 
+  /// The finished downloads of an EhViewer export, by favorites folder.
+  Future<Map<String?, List<LocalComic>>> readEhViewer(
+    File dbFile,
+    Directory comicSrc, {
+    bool Function()? isCancelled,
+  }) async {
+    bool cancelled() => isCancelled?.call() ?? false;
+    final imported = <String?, List<LocalComic>>{};
+    var db = sql.sqlite3.open(dbFile.path);
+
+    Future<List<LocalComic>> validateComics(List<sql.Row> comics) async {
+      List<LocalComic> imported = [];
+      for (var comic in comics) {
+        if (cancelled()) {
+          return imported;
+        }
+        var comicDir = Directory(
+          FilePath.join(comicSrc.path, comic['DIRNAME'] as String),
+        );
+        String titleJP = comic['TITLE_JPN'] == null
+            ? ""
+            : comic['TITLE_JPN'] as String;
+        String title = titleJP == "" ? comic['TITLE'] as String : titleJP;
+        int timeStamp = comic['TIME'] as int;
+        DateTime downloadTime = timeStamp != 0
+            ? DateTime.fromMillisecondsSinceEpoch(timeStamp)
+            : DateTime.now();
+        var comicObj = await _checkSingleComic(
+          comicDir,
+          title: title,
+          tags: [
+            //1 >> x
+            [
+              "MISC",
+              "DOUJINSHI",
+              "MANGA",
+              "ARTISTCG",
+              "GAMECG",
+              "IMAGE SET",
+              "COSPLAY",
+              "ASIAN PORN",
+              "NON-H",
+              "WESTERN",
+            ][(log(max(comic['CATEGORY'] as int, 1)) / ln2).floor().clamp(
+              0,
+              9,
+            )],
+          ],
+          createTime: downloadTime,
+        );
+        if (comicObj == null) {
+          continue;
+        }
+        imported.add(comicObj);
+      }
+      return imported;
+    }
+
+    var tags = <String>[""];
+    tags.addAll(
+      db
+          .select("""
+            SELECT * FROM DOWNLOAD_LABELS LB
+            ORDER BY  LB.TIME DESC;
+          """)
+          .map((r) => r['LABEL'] as String)
+          .toList(),
+    );
+
+    for (var tag in tags) {
+      if (cancelled()) {
+        break;
+      }
+      var folderName = tag == '' ? '(EhViewer)Default'.tl : '(EhViewer)$tag';
+      var comicList = db
+          .select(
+            """
+              SELECT * 
+              FROM DOWNLOAD_DIRNAME DN
+              LEFT JOIN DOWNLOADS DL
+              ON DL.GID = DN.GID
+              WHERE DL.LABEL ${tag == '' ? 'IS NULL' : '= ?'} AND DL.STATE = 3
+              ORDER BY DL.TIME DESC
+            """,
+            [if (tag != '') tag],
+          )
+          .toList();
+
+      var validComics = await validateComics(comicList);
+      imported[folderName] = validComics;
+      if (validComics.isNotEmpty &&
+          !LocalFavoritesManager().existsFolder(folderName)) {
+        LocalFavoritesManager().createFolder(folderName);
+      }
+    }
+    db.dispose();
+    return imported;
+  }
+
   Future<bool> directory(bool single) async {
     final picker = DirectoryPicker();
     final path = await picker.pickDirectory();
@@ -206,24 +222,12 @@ class ImportComic {
     Map<String?, List<LocalComic>> imported = {selectedFolder: []};
     String? problem;
     try {
-      if (single) {
-        var result = await _checkSingleComic(path);
-        if (result != null) {
-          imported[selectedFolder]!.add(result);
-        } else {
-          App.rootContext.showMessage(message: "Invalid Comic".tl);
-          return false;
-        }
-      } else {
-        await for (var entry in path.list()) {
-          if (entry is Directory) {
-            var result = await _checkSingleComic(entry);
-            if (result != null) {
-              imported[selectedFolder]!.add(result);
-            }
-          }
-        }
+      final found = await scanDirectory(path, single: single);
+      if (single && found.isEmpty) {
+        App.rootContext.showMessage(message: "Invalid Comic".tl);
+        return false;
       }
+      imported[selectedFolder]!.addAll(found);
     } catch (e, s) {
       Log.error("Import Comic", e.toString(), s);
       problem = e.toString();
@@ -248,31 +252,7 @@ class ImportComic {
         controller.close();
         return false;
       }
-      // Downloads are stored as `<source>/<author>/<title>`; older libraries
-      // keep titles at the top level. A folder with images at its root is a
-      // comic (downloads always write the cover there); any other folder is
-      // searched one level deeper.
-      final registered = LocalManager().registeredDirectoryLookup();
-      Future<void> scan(Directory dir, int depth) async {
-        await for (var entry in dir.list(followLinks: false)) {
-          if (cancelled) return;
-          if (entry is! Directory || registered(entry.path)) continue;
-          var stat = await entry.stat();
-          var result = await _checkSingleComic(
-            entry,
-            createTime: stat.modified,
-            useRelativePath: true,
-            requireRootImage: true,
-          );
-          if (result != null) {
-            imported[null]!.add(result);
-          } else if (depth < 2 && !await _hasRootImage(entry)) {
-            await scan(entry, depth + 1);
-          }
-        }
-      }
-
-      await scan(localDir, 0);
+      await scanUnregistered(imported[null]!, isCancelled: () => cancelled);
       if (!cancelled && imported[null]!.isEmpty) {
         problem = "No valid comics found".tl;
       }
@@ -283,6 +263,61 @@ class ImportComic {
     controller.close();
     if (cancelled) return false;
     return registerComics(imported, false, problem: problem);
+  }
+
+  /// Adds to [found] the comics in the storage folder that the library does
+  /// not list.
+  Future<void> scanUnregistered(
+    List<LocalComic> found, {
+    bool Function()? isCancelled,
+  }) async {
+    // Downloads are stored as `<source>/<author>/<title>`; older libraries
+    // keep titles at the top level. A folder with images at its root is a
+    // comic (downloads always write the cover there); any other folder is
+    // searched one level deeper.
+    final registered = LocalManager().registeredDirectoryLookup();
+    Future<void> scan(Directory dir, int depth) async {
+      await for (var entry in dir.list(followLinks: false)) {
+        if (isCancelled?.call() ?? false) return;
+        if (entry is! Directory || registered(entry.path)) continue;
+        var stat = await entry.stat();
+        var result = await _checkSingleComic(
+          entry,
+          createTime: stat.modified,
+          useRelativePath: true,
+          requireRootImage: true,
+        );
+        if (result != null) {
+          found.add(result);
+        } else if (depth < 2 && !await _hasRootImage(entry)) {
+          await scan(entry, depth + 1);
+        }
+      }
+    }
+
+    await scan(LocalManager().directory, 0);
+  }
+
+  /// The comic in [directory], or every comic in its subfolders when [single]
+  /// is false. Comics the library already has are left out.
+  Future<List<LocalComic>> scanDirectory(
+    Directory directory, {
+    required bool single,
+    bool Function()? isCancelled,
+  }) async {
+    if (single) {
+      final result = await _checkSingleComic(directory);
+      return [?result];
+    }
+    final found = <LocalComic>[];
+    await for (var entry in directory.list()) {
+      if (isCancelled?.call() ?? false) break;
+      if (entry is Directory) {
+        final result = await _checkSingleComic(entry);
+        if (result != null) found.add(result);
+      }
+    }
+    return found;
   }
 
   static Future<bool> _hasRootImage(Directory directory) async {
@@ -433,6 +468,7 @@ class ImportComic {
 
   Future<Map<String?, List<LocalComic>>> _copyComicsToLocalDir(
     Map<String?, List<LocalComic>> comics,
+    void Function(Object error) onCopyError,
   ) async {
     var destPath = LocalManager().path;
     Map<String?, List<LocalComic>> result = {};
@@ -481,12 +517,49 @@ class ImportComic {
           );
         }
       } catch (e, s) {
-        App.rootContext.showMessage(message: "Failed to copy comics".tl);
+        onCopyError(e);
         Log.error("Import Comic", e.toString(), s);
         return result;
       }
     }
     return result;
+  }
+
+  /// Adds [importedComics] to the library and to their favorites folders,
+  /// first copying them into the storage folder when [copy] is true. Returns
+  /// the added comics with their new ids.
+  Future<List<LocalComic>> register(
+    Map<String?, List<LocalComic>> importedComics,
+    bool copy, {
+    required void Function(Object error) onCopyError,
+  }) async {
+    LocalManager().requireCatalog();
+    if (copy) {
+      importedComics = await _copyComicsToLocalDir(importedComics, onCopyError);
+    }
+    final added = <LocalComic>[];
+    for (var folder in importedComics.keys) {
+      for (var comic in importedComics[folder]!) {
+        var id = LocalManager().findValidId(ComicType.local);
+        LocalManager().add(comic, id);
+        added.add(LocalManager().find(id, comic.comicType)!);
+        if (folder != null) {
+          LocalFavoritesManager().addComic(
+            folder,
+            FavoriteItem(
+              id: id,
+              name: comic.title,
+              coverPath: comic.cover,
+              author: comic.subtitle,
+              type: comic.comicType,
+              tags: comic.tags,
+              favoriteTime: comic.createdAt,
+            ),
+          );
+        }
+      }
+    }
+    return added;
   }
 
   /// [problem] says why something was not imported. It is shown in the same
@@ -497,32 +570,13 @@ class ImportComic {
     String? problem,
   }) async {
     try {
-      LocalManager().requireCatalog();
-      if (copy) {
-        importedComics = await _copyComicsToLocalDir(importedComics);
-      }
-      int importedCount = 0;
-      for (var folder in importedComics.keys) {
-        for (var comic in importedComics[folder]!) {
-          var id = LocalManager().findValidId(ComicType.local);
-          LocalManager().add(comic, id);
-          importedCount++;
-          if (folder != null) {
-            LocalFavoritesManager().addComic(
-              folder,
-              FavoriteItem(
-                id: id,
-                name: comic.title,
-                coverPath: comic.cover,
-                author: comic.subtitle,
-                type: comic.comicType,
-                tags: comic.tags,
-                favoriteTime: comic.createdAt,
-              ),
-            );
-          }
-        }
-      }
+      final added = await register(
+        importedComics,
+        copy,
+        onCopyError: (_) =>
+            App.rootContext.showMessage(message: "Failed to copy comics".tl),
+      );
+      final importedCount = added.length;
       final nothing = importedCount == 0 && problem != null;
       App.rootContext.showMessage(
         message: [

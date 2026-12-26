@@ -16,6 +16,7 @@ READ_COMMANDS = frozenset({
     'ranking options', 'ranking get', 'categories list', 'categories options',
     'categories get', 'tags resolve', 'tags search', 'comic get', 'comic chapters',
     'library list', 'favorites list', 'history list', 'jobs list', 'jobs get',
+    'library size', 'image-favorites list',
     'network-favorites folders', 'network-favorites list', 'comments list',
     'data status',
     'downloads list', 'downloads status', 'nas list', 'nas library', 'nas lock',
@@ -50,6 +51,9 @@ WRITE_COMMANDS = frozenset({
     'comic like', 'comic unlike', 'comic rate',
     'nas add', 'nas update', 'nas remove', 'nas default', 'webdav set',
     'webdav test', 'webdav clear', 'settings set', 'settings reset',
+    'history clear', 'library delete', 'library import', 'library restore',
+    'library export', 'image-favorites add', 'image-favorites remove',
+    'downloads pause', 'downloads unpause', 'downloads move',
 })
 
 

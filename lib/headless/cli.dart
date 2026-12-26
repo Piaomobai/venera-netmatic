@@ -141,6 +141,10 @@ class CliRequest {
     'only-new',
     'test',
     'default',
+    'keep-files',
+    'keep-records',
+    'no-copy',
+    'unfavorited',
   };
   // Options that collect several source pages through the local tag filter.
   static const _scanOptions = {'filter', ...filterScanOptions};
@@ -223,6 +227,15 @@ class CliRequest {
     'favorites rename-folder': (2, 2, {}),
     'history list': (0, 0, {'query', 'offset', 'limit'}),
     'history remove': (2, 2, {}),
+    'history clear': (0, 0, {'unfavorited', 'yes'}),
+    'library size': (0, 2, {'query', 'offset', 'limit'}),
+    'library delete': (2, 2, {'chapters', 'keep-files', 'keep-records', 'yes'}),
+    'library import': (1, 1, {'type', 'folder', 'no-copy', 'ehviewer-db'}),
+    'library restore': (0, 0, {}),
+    'library export': (2, 2, {'format', 'output', 'replace'}),
+    'image-favorites list': (0, 0, {'query', 'offset', 'limit'}),
+    'image-favorites add': (3, 3, {'chapter'}),
+    'image-favorites remove': (2, 2, {'chapter', 'page', 'yes'}),
     'network-favorites folders': (1, 1, {'comic'}),
     'network-favorites list': (
       1,
@@ -260,6 +273,9 @@ class CliRequest {
     'downloads add': (2, 2, {'chapters', 'nas', 'enqueue-only'}),
     'downloads run': (0, 0, {}),
     'downloads remove': (2, 2, {}),
+    'downloads pause': (2, 2, {}),
+    'downloads unpause': (2, 2, {}),
+    'downloads move': (3, 3, {}),
     'nas list': (0, 0, {}),
     'nas get': (1, 1, {}),
     'nas add': (
@@ -301,7 +317,7 @@ class CliRequest {
     'nas library': (1, 1, {'query', 'offset', 'limit'}),
     'nas lock': (1, 1, {}),
     'nas unlock': (1, 1, {'yes'}),
-    'nas upload': (1, 1, {}),
+    'nas upload': (1, 3, {}),
     'nas download': (3, 3, {}),
     'libraries list': (0, 0, {}),
     'libraries test': (1, 1, {}),
@@ -483,7 +499,9 @@ class CliRequest {
     if (positional.length < spec.$1 ||
         positional.length > spec.$2 ||
         (['updatesubscribe', 'updates mark-read'].contains(command) &&
-            positional.length == 1)) {
+            positional.length == 1) ||
+        (command == 'library size' && positional.length == 1) ||
+        (command == 'nas upload' && positional.length == 2)) {
       throw CliException(
         'invalid_arguments',
         'Invalid arguments for $command. Use --headless help.',
@@ -547,6 +565,24 @@ class CliRequest {
     }
     for (final key in ['config', 'schedule']) {
       if (options.containsKey(key)) result.object(key);
+    }
+    for (final (name, key, allowed) in const [
+      ('library export', 'format', ['cbz', 'pdf', 'epub']),
+      (
+        'library import',
+        'type',
+        ['auto', 'archive', 'archives', 'folder', 'folders'],
+      ),
+    ]) {
+      if (command == name &&
+          options.containsKey(key) &&
+          !allowed.contains(options[key])) {
+        throw CliException(
+          'invalid_arguments',
+          '--$key must be ${allowed.join(', ')}.',
+          exitCode: 2,
+        );
+      }
     }
     // Checked here: --filter is otherwise read after the source was queried.
     for (final key in [

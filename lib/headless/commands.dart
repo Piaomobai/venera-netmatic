@@ -39,6 +39,7 @@ import 'help.dart';
 import 'jobs.dart';
 import 'policy.dart';
 import 'scan_cursor.dart';
+import 'library_commands.dart';
 import 'manage_commands.dart';
 import 'credentials.dart';
 import 'remote_library_commands.dart';
@@ -236,8 +237,12 @@ class HeadlessCommands {
     'sourceKey': t.comicType.sourceKey,
     'comicId': t.id,
     'title': t.title,
+    'position': local.downloadingTasks.indexOf(t) + 1,
+    if (t.held) 'pausedByUser': true,
     'state': t.isError
         ? 'failed'
+        : t.held
+        ? 'paused'
         : t.isPaused
         ? 'queued'
         : 'running',
@@ -781,48 +786,68 @@ class HeadlessCommands {
         );
       case 'nas upload':
         connection(args[0]);
-        return transferJob('nasUpload', {'connectionId': args[0]}, () async {
-          final manager = NasManager.instance;
-          void onProgress() {
-            final p = manager.progress;
-            if (p != null) {
-              report({
-                'progress': p.fraction,
-                'completedBytes': p.completedBytes,
-                'totalBytes': p.totalBytes,
-                'uploadedFiles': p.uploadedFiles,
-              });
+        final single = args.length == 3 ? localComic(args[1], args[2]) : null;
+        return transferJob(
+          'nasUpload',
+          {
+            'connectionId': args[0],
+            if (single != null) ...{'sourceKey': args[1], 'comicId': args[2]},
+          },
+          () async {
+            final manager = NasManager.instance;
+            void onProgress() {
+              final p = manager.progress;
+              if (p != null) {
+                report({
+                  'progress': p.fraction,
+                  'completedBytes': p.completedBytes,
+                  'totalBytes': p.totalBytes,
+                  'uploadedFiles': p.uploadedFiles,
+                });
+              }
             }
-          }
 
-          manager.addListener(onProgress);
-          try {
-            final r = await manager.syncAll(
-              args[0],
-              checkCancelled: control.check,
-            );
-            return {
-              'uploadedFiles': r.uploadedFiles,
-              'skippedFiles': r.skippedFiles,
-              'uploadedBytes': r.totalBytes,
-            };
-          } on NasPartialSyncError catch (error) {
-            throw CliException('nas_partial', error.message);
-          } on NasLockBusyError catch (error) {
-            // Another device is writing: wait for it, or for its lock to
-            // expire. Locks from older clients never expire on their own.
-            if (error.autoExpires) {
-              throw CliException(
-                'nas_locked',
-                error.message,
-                retryAfter: nasLockHeartbeat,
+            manager.addListener(onProgress);
+            try {
+              if (single != null) {
+                await manager.uploadComicDirectory(
+                  args[0],
+                  single,
+                  checkCancelled: control.check,
+                );
+                return {
+                  'uploadedFiles': manager.progress?.uploadedFiles,
+                  'skippedFiles': manager.progress?.skippedFiles,
+                  'uploadedBytes': manager.progress?.uploadedBytes,
+                };
+              }
+              final r = await manager.syncAll(
+                args[0],
+                checkCancelled: control.check,
               );
+              return {
+                'uploadedFiles': r.uploadedFiles,
+                'skippedFiles': r.skippedFiles,
+                'uploadedBytes': r.totalBytes,
+              };
+            } on NasPartialSyncError catch (error) {
+              throw CliException('nas_partial', error.message);
+            } on NasLockBusyError catch (error) {
+              // Another device is writing: wait for it, or for its lock to
+              // expire. Locks from older clients never expire on their own.
+              if (error.autoExpires) {
+                throw CliException(
+                  'nas_locked',
+                  error.message,
+                  retryAfter: nasLockHeartbeat,
+                );
+              }
+              throw CliException('nas_unlock_required', error.message);
+            } finally {
+              manager.removeListener(onProgress);
             }
-            throw CliException('nas_unlock_required', error.message);
-          } finally {
-            manager.removeListener(onProgress);
-          }
-        });
+          },
+        );
       case 'nas download':
         final service = NasLibraryService(connection(args[0]));
         final comics = await network(service.loadComics());
@@ -878,6 +903,9 @@ class HeadlessCommands {
       default:
         if (accountCommands.contains(request.command)) return account();
         if (request.command.startsWith('scheduler ')) return scheduler();
+        if (HeadlessLibraryCommands.commands.contains(request.command)) {
+          return manageLibrary();
+        }
         if (HeadlessManageCommands.commands.contains(request.command)) {
           return manage();
         }
