@@ -28,6 +28,14 @@
 ### 新增
 
 - Headless 命令 `data status` 和 `data dismiss`，见[数据损坏与恢复](doc/data_recovery.md)。
+- **Headless 管理命令**　CLI、HTTP API、MCP 与 Docker 均可使用，见 [Headless 管理命令](doc/headless_manage.md)：
+  - 收藏：`favorites add/remove/move/find` 与 `favorites create-folder/delete-folder/rename-folder`，写入与 App 相同的本地收藏。
+  - 阅读历史：`history remove`。
+  - 漫画源：`sources available` 列出漫画源列表及安装、更新状态；`sources install/update/remove` 按 key 安装、更新、删除。HTTP API 和 MCP 只接受列表中的 key，`--url` 仅限单次 CLI。
+  - 探索页：`explore list/get`。
+  - 漫画页面：`comic pages` 列出章节图片，`comic image` 返回一页图片，过大时自动缩小；已下载的章节读取本地文件。MCP 工具 `venera_comic_image` 直接返回图片，支持看图的 AI 可以查看。
+  - 追更：`updates status` 汇总有新章节、从未检查、待检查与漫画源缺失的作品；`updates mark-read` 清除更新标记；`updatesubscribe` 的结果新增检查失败明细 `failures`。
+- **任务结果推送**　定时任务失败或完成、追更发现新章节时推送到 ntfy、Telegram、Bark 或通用 Webhook。各平台在定时任务页右上角设置，Headless 与 Docker 使用 `notify get/set/test/clear`；设置不随 WebDAV 同步。见[任务结果推送](doc/task_notify.md)。
 
 ## 2.8.10+37 — 2026-12-25
 

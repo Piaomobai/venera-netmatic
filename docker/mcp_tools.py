@@ -18,7 +18,8 @@ INSTRUCTIONS = (
     'requestId: call venera_request with it later instead of submitting again. '
     'Do not call several tools against the same source at once; the server '
     'already spaces requests per source. When a result has retryable=true, '
-    'wait retryAfterMs before retrying.'
+    'wait retryAfterMs before retrying. To look at a comic page, call '
+    'venera_comic_image; it returns the picture itself.'
 )
 
 _STR = {'type': 'string'}
@@ -52,7 +53,20 @@ def _tool(name, description, properties, required=(), read_only=True):
 
 TOOLS = [
     _tool('venera_sources', 'List installed comic sources, their search options '
-          'and login state.', {}),
+          'and login state. Set available to list the configured source list '
+          'with installed and update state instead.',
+          {'available': {**_BOOL, 'description': 'List installable sources.'},
+           'query': _STR}),
+    _tool('venera_source_manage', 'Install a source from the configured '
+          'source list, update one installed source, or remove one.',
+          {'action': {'type': 'string', 'enum': ['install', 'update', 'remove']},
+           'sourceKey': _STR},
+          ['action', 'sourceKey'], read_only=False),
+    _tool('venera_explore', 'Explore (home) pages of a source. Without title, '
+          'list the pages.',
+          {'sourceKey': _STR, 'title': _STR, 'page': _INT, 'cursor': _STR,
+           'withDescription': _BOOL},
+          ['sourceKey']),
     _tool('venera_search', 'Search one comic source. Use page or cursor from the '
           'previous result to continue.',
           {'sourceKey': _STR, 'query': _STR, 'page': _INT, 'cursor': _STR,
@@ -92,12 +106,39 @@ TOOLS = [
           {'sourceKey': _STR, 'comicId': _STR, 'chapters': _BOOL,
            'withDescription': _BOOL},
           ['sourceKey', 'comicId']),
+    _tool('venera_comic_pages', 'Page list of one chapter. Downloaded chapters '
+          'are read locally. Omit chapter for the first chapter.',
+          {'sourceKey': _STR, 'comicId': _STR,
+           'chapter': {**_STR, 'description': 'Chapter ID from venera_comic chapters.'}},
+          ['sourceKey', 'comicId']),
+    _tool('venera_comic_image', 'Return one comic page as an image so you can '
+          'look at it. Large pages are resized; set maxWidth for smaller images.',
+          {'sourceKey': _STR, 'comicId': _STR, 'chapter': _STR,
+           'page': {**_INT, 'description': 'Page number from 1.'},
+           'maxWidth': {**_INT, 'minimum': 64, 'maximum': 8192}},
+          ['sourceKey', 'comicId']),
     _tool('venera_library', 'Local library, favorites or reading history.',
           {'kind': {'type': 'string', 'enum': ['library', 'favorites', 'history']},
            'folder': {**_STR, 'description': 'Favorite folder.'},
            'query': _STR, 'offset': {'type': 'integer', 'minimum': 0},
            'limit': _INT},
           ['kind']),
+    _tool('venera_updates', 'Follow-update overview of the subscription '
+          'folder: comics with new chapters, never checked, due, or whose source '
+          'is missing.',
+          {'folder': _STR, 'onlyNew': _BOOL, 'query': _STR,
+           'offset': {'type': 'integer', 'minimum': 0}, 'limit': _INT}),
+    _tool('venera_favorite', 'Add a comic to a local favorite folder, remove '
+          'it (from folder, or from every folder), or move it from folder to to.',
+          {'action': {'type': 'string', 'enum': ['add', 'remove', 'move']},
+           'sourceKey': _STR, 'comicId': _STR, 'folder': _STR, 'to': _STR,
+           'createFolder': {**_BOOL, 'description': 'With add: create the folder.'}},
+          ['action', 'sourceKey', 'comicId'], read_only=False),
+    _tool('venera_favorite_folder', 'Create, delete or rename a local '
+          'favorite folder. Deleting removes the entries in it.',
+          {'action': {'type': 'string', 'enum': ['create', 'delete', 'rename']},
+           'name': _STR, 'newName': _STR},
+          ['action', 'name'], read_only=False),
     _tool('venera_download', 'Add a comic to the download queue. Start the '
           'queue with venera_downloads action=start.',
           {'sourceKey': _STR, 'comicId': _STR, 'chapters': _ARR},
@@ -184,7 +225,8 @@ def command_name(args):
 
 # Mirrors CliRequest: these flags take no value, these commands are one word.
 _FLAGS = {'json', 'yes', 'ignore-disheadless-log', 'disabled', 'run-on-start', 'enqueue-only',
-          'credentials-stdin', 'replace', 'no-fuzzy', 'partial', 'with-description'}
+          'credentials-stdin', 'replace', 'no-fuzzy', 'partial', 'with-description',
+          'create-folder', 'only-new'}
 _SINGLE_COMMANDS = {'help', 'search', 'multi-search', 'updatesubscribe'}
 
 
@@ -225,7 +267,79 @@ def build_args(name, p):
                         else 'Unknown arguments: ' + ', '.join(sorted(extra)))
     p = {k: _typed(k, v, schema['properties'][k]) for k, v in p.items()}
     if name == 'venera_sources':
+        if p.get('available'):
+            args = ['sources', 'available']
+            _opt(args, 'query', p.get('query'))
+            return args
+        if p.get('query'):
+            raise ToolError('query applies with available')
         return ['sources', 'list']
+    if name == 'venera_source_manage':
+        if p['action'] not in ('install', 'update', 'remove'):
+            raise ToolError('action must be install, update or remove')
+        return ['sources', p['action'], '--', p['sourceKey']]
+    if name == 'venera_explore':
+        if not p.get('title'):
+            if any(p.get(k) for k in ('page', 'cursor', 'withDescription')):
+                raise ToolError('page, cursor and withDescription need title')
+            return ['explore', 'list', p['sourceKey']]
+        args = ['explore', 'get']
+        _opt(args, 'page', p.get('page'))
+        _opt(args, 'cursor', p.get('cursor'))
+        _opt(args, 'with-description', p.get('withDescription'))
+        return args + [p['sourceKey'], '--', p['title']]
+    if name == 'venera_comic_pages':
+        args = ['comic', 'pages']
+        _opt(args, 'chapter', p.get('chapter'))
+        return args + [p['sourceKey'], '--', p['comicId']]
+    if name == 'venera_comic_image':
+        args = ['comic', 'image']
+        _opt(args, 'chapter', p.get('chapter'))
+        _opt(args, 'page', p.get('page'))
+        _opt(args, 'max-width', p.get('maxWidth'))
+        return args + [p['sourceKey'], '--', p['comicId']]
+    if name == 'venera_updates':
+        args = ['updates', 'status']
+        for key, flag in (('folder', 'folder'), ('onlyNew', 'only-new'),
+                          ('query', 'query'), ('offset', 'offset'),
+                          ('limit', 'limit')):
+            _opt(args, flag, p.get(key))
+        return args
+    if name == 'venera_favorite':
+        action = p['action']
+        if action == 'add':
+            if p.get('to'):
+                raise ToolError('to applies with move')
+            args = ['favorites', 'add']
+            _opt(args, 'folder', p.get('folder'))
+            _opt(args, 'create-folder', p.get('createFolder'))
+        elif action == 'remove':
+            if p.get('to') or p.get('createFolder'):
+                raise ToolError('remove takes only folder')
+            args = ['favorites', 'remove']
+            _opt(args, 'folder', p.get('folder'))
+        elif action == 'move':
+            if not p.get('folder') or not p.get('to'):
+                raise ToolError('move needs folder and to')
+            if p.get('createFolder'):
+                raise ToolError('createFolder applies with add')
+            args = ['favorites', 'move', '--folder', p['folder'], '--to', p['to']]
+        else:
+            raise ToolError('action must be add, remove or move')
+        return args + [p['sourceKey'], '--', p['comicId']]
+    if name == 'venera_favorite_folder':
+        action = p['action']
+        if action == 'rename':
+            if not p.get('newName'):
+                raise ToolError('rename needs newName')
+            return ['favorites', 'rename-folder', '--', p['name'], p['newName']]
+        if p.get('newName'):
+            raise ToolError('newName applies with rename')
+        if action == 'create':
+            return ['favorites', 'create-folder', '--', p['name']]
+        if action == 'delete':
+            return ['favorites', 'delete-folder', '--', p['name']]
+        raise ToolError('action must be create, delete or rename')
     if name == 'venera_search':
         args = ['search']
         _opt(args, 'page', p.get('page'))
@@ -330,7 +444,17 @@ def tool_result(item):
         payload['state'] = state
         payload['requestId'] = item.get('id')
         return {'content': [{'type': 'text', 'text': _text(payload)}], 'isError': True}
-    return {'content': [{'type': 'text', 'text': _text(result.get('data'))}],
+    data = result.get('data')
+    image = data.get('image') if isinstance(data, dict) else None
+    if (isinstance(image, dict) and isinstance(image.get('base64'), str)
+            and isinstance(image.get('mimeType'), str)):
+        # Return the page as MCP image content so the model can see it.
+        info = {k: v for k, v in data.items() if k != 'image'}
+        return {'content': [
+            {'type': 'image', 'data': image['base64'], 'mimeType': image['mimeType']},
+            {'type': 'text', 'text': _text(info)},
+        ], 'isError': False}
+    return {'content': [{'type': 'text', 'text': _text(data)}],
             'isError': False}
 
 

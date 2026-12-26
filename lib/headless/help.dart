@@ -13,6 +13,15 @@ const commandSummaries = <String, String>{
   'sources logout': 'Clear the session of a source.',
   'sources verify': 'Check the current session remotely.',
   'sources reauth': 'Log in again with the saved password.',
+  'sources available':
+      'Sources in the configured source list, with installed and update state.',
+  'sources install':
+      'Install a source from the source list by key (--url only in the local CLI).',
+  'sources update': 'Update one installed source script.',
+  'sources remove':
+      'Remove a source script; favorites, history and downloads are kept.',
+  'explore list': 'Explore (home) pages of a source.',
+  'explore get': 'Comics on one explore page.',
   'search': 'Search one source. Add --filter to filter results by tags.',
   'multi-search':
       'Fuzzy multi-tag search across sources with synonyms and local checks.',
@@ -26,9 +35,23 @@ const commandSummaries = <String, String>{
   'tags search': 'Comics for a tag, following the source click rule.',
   'comic get': 'Comic details. Descriptions only with --with-description.',
   'comic chapters': 'Chapter list of a comic.',
+  'comic pages':
+      'Page list of a chapter; downloaded chapters are read from local files.',
+  'comic image':
+      'One page image as base64 (or --output FILE in the local CLI), resized when large.',
   'library list': 'Local library.',
   'favorites list': 'Favorite folders, or comics in --folder.',
+  'favorites add':
+      'Add a comic to a local favorite folder (--folder, or the quick favorite folder).',
+  'favorites remove':
+      'Remove a comic from --folder, or from every folder without --folder.',
+  'favorites move': 'Move a comic from --folder to --to.',
+  'favorites find': 'Folders that contain a comic.',
+  'favorites create-folder': 'Create a local favorite folder.',
+  'favorites delete-folder': 'Delete a favorite folder and the entries in it.',
+  'favorites rename-folder': 'Rename a favorite folder.',
   'history list': 'Reading history and progress.',
+  'history remove': 'Remove one comic from the reading history.',
   'jobs list': 'CLI job records.',
   'jobs get': 'One job record.',
   'downloads list': 'Saved download queue.',
@@ -60,6 +83,15 @@ const commandSummaries = <String, String>{
   'data dismiss': 'Go on without a damaged file, for example history.db.',
   'updatescript all': 'Update all source scripts.',
   'updatesubscribe': 'Check followed comics for updates.',
+  'updates status':
+      'Follow-update overview: new updates, never checked, due and missing sources.',
+  'updates mark-read':
+      'Clear the new-update mark of one comic, or of every comic in the folder.',
+  'notify get': 'Task result webhook settings (the address is not shown).',
+  'notify set':
+      'Send task results to a webhook: generic JSON, ntfy, Telegram or Bark.',
+  'notify test': 'Send a test notification to the webhook.',
+  'notify clear': 'Remove the webhook.',
   'scheduler list': 'Scheduled tasks.',
   'scheduler types': 'Task types and default configuration.',
   'scheduler run': 'Run one task now.',
@@ -80,6 +112,11 @@ const commandArguments = <String, List<String>>{
   'sources logout': ['sourceKey'],
   'sources verify': ['sourceKey'],
   'sources reauth': ['sourceKey'],
+  'sources install': ['sourceKey'],
+  'sources update': ['sourceKey'],
+  'sources remove': ['sourceKey'],
+  'explore list': ['sourceKey'],
+  'explore get': ['sourceKey', 'title'],
   'search': ['sourceKey', 'query'],
   'multi-search': ['tag'],
   'ranking options': ['sourceKey'],
@@ -91,6 +128,17 @@ const commandArguments = <String, List<String>>{
   'tags search': ['sourceKey', 'namespace', 'tag'],
   'comic get': ['sourceKey', 'comicId'],
   'comic chapters': ['sourceKey', 'comicId'],
+  'comic pages': ['sourceKey', 'comicId'],
+  'comic image': ['sourceKey', 'comicId'],
+  'favorites add': ['sourceKey', 'comicId'],
+  'favorites remove': ['sourceKey', 'comicId'],
+  'favorites move': ['sourceKey', 'comicId'],
+  'favorites find': ['sourceKey', 'comicId'],
+  'favorites create-folder': ['name'],
+  'favorites delete-folder': ['name'],
+  'favorites rename-folder': ['name', 'newName'],
+  'history remove': ['sourceKey', 'comicId'],
+  'updates mark-read': ['sourceKey', 'comicId'],
   'jobs get': ['jobId'],
   'downloads add': ['sourceKey', 'comicId'],
   'downloads remove': ['sourceKey', 'comicId'],
@@ -183,7 +231,7 @@ const optionHelp = <String, (String, String)>{
   'name': ('string', 'Task name.'),
   'config': ('json-object', 'Task configuration.'),
   'schedule': ('json-object', 'Schedule: interval, daily or cron.'),
-  'disabled': ('flag', 'Create the task disabled.'),
+  'disabled': ('flag', 'Create the task (or save the webhook) disabled.'),
   'run-on-start': ('flag', 'Run when the scheduler starts.'),
   'credentials-file': ('string', 'Path to a JSON credentials file.'),
   'credentials-stdin': ('flag', 'Read JSON credentials from stdin.'),
@@ -203,6 +251,23 @@ const optionHelp = <String, (String, String)>{
   ),
   'timeout': ('integer', 'Execution limit in seconds.'),
   'queue-timeout': ('integer', 'Queue limit in seconds (service only).'),
+  'url': ('string', 'Source script URL (local CLI only).'),
+  'chapter': (
+    'string',
+    'Chapter ID from comic chapters; default first chapter.',
+  ),
+  'max-width': ('integer', 'Resize the image to at most this width (64-8192).'),
+  'output': ('string', 'Write the image to this file (local CLI only).'),
+  'create-folder': ('flag', 'Create the folder when it does not exist.'),
+  'to': ('string', 'Target favorite folder.'),
+  'only-new': ('flag', 'Only comics with a new update.'),
+  'webhook': ('string', 'Webhook address (http or https).'),
+  'format': ('string', 'generic, ntfy, telegram or bark.'),
+  'chat-id': ('string', 'Telegram chat ID.'),
+  'events': (
+    'json-array',
+    'taskFailed, taskSucceeded and/or updatesFound (default taskFailed, updatesFound).',
+  ),
 };
 
 const _hidden = {'downloads step'};

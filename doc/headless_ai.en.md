@@ -110,7 +110,9 @@ For remote access, put a TLS reverse proxy in front. Do not expose the gateway d
 
 | Tool | Command | Notes |
 |---|---|---|
-| `venera_sources` | `sources list` | Installed comic sources, search options, and login state |
+| `venera_sources` | `sources list` / `sources available` | Installed comic sources, search options, and login state; `available: true` lists the sources that can be installed from the source list |
+| `venera_source_manage` | `sources install/update/remove` | Installs, updates, or removes a source from the source list (write) |
+| `venera_explore` | `explore list/get` | Explore pages of a source; lists the pages when `title` is omitted |
 | `venera_search` | `search` | Single-source search; supports `filter` scanning |
 | `venera_multi_search` | `multi-search` | Multi-tag fuzzy search; `searchId` pages through results and `resume` continues a search |
 | `venera_ranking` | `ranking options/get` | Lists the ranking periods when `option` is omitted |
@@ -118,11 +120,18 @@ For remote access, put a TLS reverse proxy in front. Do not expose the gateway d
 | `venera_category_comics` | `categories get` | Comics in a category; supports `filter` scanning |
 | `venera_tag_search` | `tags search` | Queries by the source's rule for detail tags; supports `filter` scanning |
 | `venera_comic` | `comic get/chapters` | Comic details; `chapters: true` returns the chapter list |
+| `venera_comic_pages` | `comic pages` | Number of pages and the image list of a chapter |
+| `venera_comic_image` | `comic image` | Returns one comic page as MCP image content, so models with vision can look at it; `maxWidth` makes it smaller |
 | `venera_library` | `library/favorites/history list` | Local library, favorites, and reading history |
+| `venera_updates` | `updates status` | Follow-update overview |
+| `venera_favorite` | `favorites add/remove/move` | Adds, removes, or moves a local favorite (write) |
+| `venera_favorite_folder` | `favorites create-folder/delete-folder/rename-folder` | Manages favorite folders (write) |
 | `venera_download` | `downloads add --enqueue-only` | Adds to the download queue (write) |
 | `venera_downloads` | `downloads list/status/start/stop/resume` | Download queue and managed download session. `list` and `status` accept `offset` and `limit` for paging. (A write tool; a read-only token cannot see it, but can submit `["downloads","list"]` or `["downloads","status"]` through `venera_command`) |
 | `venera_request` | Query / cancel a request | Queries or cancels an earlier unfinished request |
 | `venera_command` | Any command | Submits a CLI command as an `args` array, for features without a dedicated tool |
+
+For details of the management tools, see [Headless management commands](headless_manage.en.md).
 
 Each tool waits up to about 25 seconds. If it has not finished by then, it returns `state: running` and a `requestId`. Continue with `venera_request`; there is no need to submit again. Errors in results use the format in "Errors and retries" below, with `isError` set to true.
 
@@ -304,7 +313,10 @@ You can query comic sources and the local library through the venera tools.
   tell the user the reason.
 - When multi_search returns complete false, you can continue with resume. Use searchId
   and offset to page through results.
-- Confirm with the user before running downloads or other write operations.
+- Confirm with the user before write operations such as downloads, favorites, or installing
+  comic sources.
+- To look at a page, call venera_comic_image. Get the page count with venera_comic_pages
+  first, read only the pages you need, and use maxWidth to make them smaller if necessary.
 ```
 
 ## Platform support

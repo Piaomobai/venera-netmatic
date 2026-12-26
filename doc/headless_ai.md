@@ -110,7 +110,9 @@ Windows 将 `python3` 换成 `python`，路径改用 `C:\\...` 写法。加 `--r
 
 | 工具 | 对应命令 | 说明 |
 |---|---|---|
-| `venera_sources` | `sources list` | 已安装的漫画源、搜索选项和登录状态 |
+| `venera_sources` | `sources list` / `sources available` | 已安装的漫画源、搜索选项和登录状态；`available: true` 时列出漫画源列表中可安装的源 |
+| `venera_source_manage` | `sources install/update/remove` | 从漫画源列表安装、更新或删除漫画源（写入） |
+| `venera_explore` | `explore list/get` | 漫画源探索页；不传 `title` 时列出页面 |
 | `venera_search` | `search` | 单源搜索；支持 `filter` 扫描 |
 | `venera_multi_search` | `multi-search` | 多标签模糊搜索；`searchId` 翻页，`resume` 续跑 |
 | `venera_ranking` | `ranking options/get` | 不传 `option` 时列出排行周期 |
@@ -118,7 +120,12 @@ Windows 将 `python3` 换成 `python`，路径改用 `C:\\...` 写法。加 `--r
 | `venera_category_comics` | `categories get` | 分类漫画；支持 `filter` 扫描 |
 | `venera_tag_search` | `tags search` | 按详情标签的源规则查询；支持 `filter` 扫描 |
 | `venera_comic` | `comic get/chapters` | 漫画详情；`chapters: true` 返回章节目录 |
+| `venera_comic_pages` | `comic pages` | 一个章节的页数与图片列表 |
+| `venera_comic_image` | `comic image` | 以 MCP 图片内容返回一页漫画，支持看图的模型可直接查看；`maxWidth` 缩小图片 |
 | `venera_library` | `library/favorites/history list` | 本地书库、收藏、阅读历史 |
+| `venera_updates` | `updates status` | 追更总览 |
+| `venera_favorite` | `favorites add/remove/move` | 加入、移除、移动本地收藏（写入） |
+| `venera_favorite_folder` | `favorites create-folder/delete-folder/rename-folder` | 收藏夹管理（写入） |
 | `venera_download` | `downloads add --enqueue-only` | 加入下载队列（写入） |
 | `venera_downloads` | `downloads list/status/start/stop/resume` | 下载队列与托管下载会话；`list`、`status` 可带 `offset`、`limit` 翻页（写入工具；只读 token 看不到它，可改用 `venera_command` 提交 `["downloads","list"]` 或 `["downloads","status"]`） |
 | `venera_request` | 请求查询 / 取消 | 查询或取消之前未完成的请求 |
@@ -299,7 +306,9 @@ Docker 中使用配置文件的方法见 [Docker 与 Headless 服务](docker_hea
 - 工具返回 state 为 running 时，用 venera_request 和返回的 id 继续查询，不要重复提交。
 - 错误中 retryable 为 true 时，按 retryAfterMs 等待后重试；为 false 时把原因告诉用户。
 - multi_search 返回 complete 为 false 时，可用 resume 继续；翻页用 searchId 和 offset。
-- 下载等写入操作在执行前先向用户确认。
+- 下载、收藏、安装漫画源等写入操作在执行前先向用户确认。
+- 需要看某一页时调用 venera_comic_image；先用 venera_comic_pages 取得页数，
+  一次只读需要的几页，必要时用 maxWidth 缩小。
 ```
 
 ## 平台支持

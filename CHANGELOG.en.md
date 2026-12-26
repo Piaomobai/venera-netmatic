@@ -28,6 +28,14 @@
 ### New
 
 - Headless commands `data status` and `data dismiss`; see [Damaged data and recovery](doc/data_recovery.en.md).
+- **Headless management commands**, available in the CLI, HTTP API, MCP, and Docker; see [Headless management commands](doc/headless_manage.en.md):
+  - Favorites: `favorites add/remove/move/find` and `favorites create-folder/delete-folder/rename-folder` change the same local favorites as the app.
+  - Reading history: `history remove`.
+  - Comic sources: `sources available` shows the source list with installed and update state; `sources install/update/remove` work by key. The HTTP API and MCP accept only keys from the list; `--url` is limited to the one-shot CLI.
+  - Explore pages: `explore list/get`.
+  - Comic pages: `comic pages` lists a chapter's images, and `comic image` returns one page, resized when too large; downloaded chapters are read from local files. The MCP tool `venera_comic_image` returns the picture itself, so AI models with vision can look at it.
+  - Follow updates: `updates status` sums up comics with new chapters, never checked, due, or without their source; `updates mark-read` clears update marks; the `updatesubscribe` result now has `failures`, the comics that could not be checked.
+- **Result notifications**: when a scheduled task fails or finishes, or follow updates find new chapters, a message can go to ntfy, Telegram, Bark, or a generic webhook. Set it at the top right of the scheduled task page on every platform, or with `notify get/set/test/clear` in Headless and Docker; the setting is not synced over WebDAV. See [Result notifications](doc/task_notify.en.md).
 
 ## 2.8.10+37 — 2026-12-25
 

@@ -14,6 +14,7 @@ import 'package:venera_netmatic/foundation/nas/nas_connection.dart';
 import 'package:venera_netmatic/foundation/nas/nas_library.dart';
 import 'package:venera_netmatic/foundation/nas/nas_manager.dart';
 import 'package:venera_netmatic/foundation/nas/nas_remote_client.dart';
+import 'package:venera_netmatic/foundation/notify/webhook_notifier.dart';
 import 'package:venera_netmatic/foundation/res.dart';
 import 'package:venera_netmatic/foundation/scheduler/source_failure_guard.dart';
 import 'package:venera_netmatic/foundation/scheduler/engine.dart';
@@ -37,6 +38,7 @@ import 'help.dart';
 import 'jobs.dart';
 import 'policy.dart';
 import 'scan_cursor.dart';
+import 'manage_commands.dart';
 import 'credentials.dart';
 import 'remote_library_commands.dart';
 import 'source_auth.dart';
@@ -877,6 +879,9 @@ class HeadlessCommands {
         return updateSubscriptions();
       default:
         if (request.command.startsWith('scheduler ')) return scheduler();
+        if (HeadlessManageCommands.commands.contains(request.command)) {
+          return manage();
+        }
         throw const CliException(
           'invalid_arguments',
           'Unknown command.',
@@ -1059,11 +1064,24 @@ class HeadlessCommands {
     var errors = 0;
     var updated = 0;
     final guard = SourceFailureGuard();
+    final failures = <Map<String, dynamic>>[];
+    final updatedTitles = <String>[];
+    // Listed so the caller can retry them or switch to another source.
+    void fail(FavoriteItemWithUpdateInfo comic, String error) {
+      errors++;
+      failures.add({
+        'id': comic.id,
+        'sourceKey': comic.sourceKey,
+        'title': comic.name,
+        'error': error,
+      });
+    }
+
     for (var i = 0; i < comics.length; i++) {
       control.check();
       final sourceKey = '${comics[i].type.value}';
       if (guard.isBlocked(sourceKey)) {
-        errors++;
+        fail(comics[i], 'Skipped after repeated failures from this source');
       } else {
         final result = await network(
           updateComic(
@@ -1076,9 +1094,12 @@ class HeadlessCommands {
           guard.succeeded(sourceKey);
         } else {
           guard.failed(sourceKey, result.errorMessage);
-          errors++;
+          fail(comics[i], result.errorMessage!);
         }
-        if (result.updated) updated++;
+        if (result.updated) {
+          updated++;
+          updatedTitles.add(comics[i].name);
+        }
       }
       report({
         'current': i + 1,
@@ -1087,11 +1108,15 @@ class HeadlessCommands {
         'errors': errors,
       });
     }
+    if (updatedTitles.isNotEmpty) {
+      unawaited(WebhookNotifier.updatesFound(folder, updatedTitles));
+    }
     return CliResult(
       {
         'total': comics.length,
         'updated': updated,
         'errors': errors,
+        'failures': failures,
         'comics': jsonDecode(await getUpdatedComicsAsJson(folder)),
       },
       status: errors > 0 ? 'error' : 'success',

@@ -1324,8 +1324,9 @@ class LocalFavoritesManager with ChangeNotifier, Init {
         .toList();
   }
 
-  void markAsRead(String id, ComicType type) {
-    var folder = appdata.settings['followUpdatesFolder'];
+  /// 清除追更标记。[folder] 为空时使用设置中的追更收藏夹。
+  void markAsRead(String id, ComicType type, [String? folder]) {
+    folder ??= appdata.settings['followUpdatesFolder'];
     // 未设置追更文件夹时为 null。
     if (folder is! String || !existsFolder(folder)) {
       return;

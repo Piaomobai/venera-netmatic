@@ -48,6 +48,14 @@ Duration? defaultExecutionTimeout(
   ].contains(command)) {
     return const Duration(minutes: 5);
   }
+  if ([
+    'sources install',
+    'sources update',
+    'sources available',
+    'comic image',
+  ].contains(command)) {
+    return const Duration(minutes: 2);
+  }
   // Scans stop on their own --scan-budget (default 240 s) and return what
   // they found; the hard limit leaves room for that partial result.
   if (isScanRequest(command, options)) {

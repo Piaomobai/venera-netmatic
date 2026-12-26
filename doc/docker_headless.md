@@ -44,7 +44,7 @@ worker 使用容器默认 UTC 时区。每日、每周及 cron 计划按 worker 
 
 ## 配置漫画源和 NAS
 
-空数据卷可以查询状态，但没有漫画源、账号或 NAS 连接。将可信源脚本放入配置目录并重启 worker 后，可以使用专用 `/v1/source-auth` 接口完成登录、退出、换号和校验，详见 [Headless 登录流程](headless_auth.md)。API 不接受安装任意源脚本或读取本机凭据文件。NAS 配置仍可从已有 GUI 配置导入。
+空数据卷可以查询状态，但没有漫画源、账号或 NAS 连接。将可信源脚本放入配置目录并重启 worker 后，可以使用专用 `/v1/source-auth` 接口完成登录、退出、换号和校验，详见 [Headless 登录流程](headless_auth.md)。API 不接受安装任意地址的源脚本或读取本机凭据文件，但可以按 key 从 App 设置的漫画源列表安装、更新或删除漫画源（`sources available`、`sources install <key>`），见 [Headless 管理命令](headless_manage.md#从漫画源列表安装或更新)。定时任务结果可推送到 ntfy、Telegram、Bark 或任意 Webhook，见 [任务结果推送](task_notify.md)。NAS 配置仍可从已有 GUI 配置导入。
 
 1. 在 GUI 中配置漫画源、登录及 NAS，然后关闭 GUI，备份数据目录。
 2. 对新的容器部署，在第一次正式运行前将所需配置副本放入 worker `/data`。可在 `docker compose create worker` 后用 `docker compose cp /absolute/profile/. worker:/data/` 复制，再用 `docker compose run --rm --no-deps --user 0 --entrypoint chown worker -R 10001:10001 /data` 修正命名卷权限。

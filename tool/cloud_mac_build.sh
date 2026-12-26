@@ -76,8 +76,8 @@ if [ "$target" != ios ]; then
   cp docker/api_server.py docker/ipc_client.py docker/headless_client.py docker/ai_filter.py \
     docker/mcp_tools.py docker/mcp_server.py docker/ai-tags.env.example docker/ai-profiles.example.json \
     "$staging/macos/headless/"
-  cp doc/headless_doc.md doc/docker_headless.md doc/headless_auth.md doc/headless_ai.md \
-    doc/headless_doc.en.md doc/docker_headless.en.md doc/headless_auth.en.md doc/headless_ai.en.md \
+  cp doc/headless_doc.md doc/docker_headless.md doc/headless_auth.md doc/headless_ai.md doc/headless_manage.md doc/task_notify.md \
+    doc/headless_doc.en.md doc/docker_headless.en.md doc/headless_auth.en.md doc/headless_ai.en.md doc/headless_manage.en.md doc/task_notify.en.md \
     "$staging/macos/headless/"
   (cd "$staging/macos" && ditto -c -k --sequesterRsrc . "$out/$base-macos-arm64-unsigned.zip")
 fi

@@ -328,6 +328,45 @@ def main():
             run(first, 'scheduler', 'enable', ids[0])
             run(first, 'scheduler', 'update', ids[0], '--name', 'renamed')
             passed.append('Scheduler CRUD, due batch and persisted history')
+            # Installing, updating and removing a source from the configured list.
+            managed = profile('managed')
+            state = appdata(managed)
+            state['settings']['comicSourceListUrl'] = f'http://127.0.0.1:{port}/index.json'
+            (managed / 'appdata.json').write_text(json.dumps(state))
+            script = SOURCE.replace('PORT', str(port)).replace('"fixture"', '"listed"', 1) \
+                .replace('source.js', 'listed.js').replace('class Fixture', 'class Listed')
+            def offer(version, content):
+                Dav.files['/index.json'] = json.dumps([
+                    {'name': 'Listed', 'fileName': 'listed.js', 'key': 'listed', 'version': version}]).encode()
+                Dav.files['/listed.js'] = content.encode()
+            offer('1.0.0', script)
+            assert run(managed, 'sources', 'available')['data']['items'][0]['installed'] is False
+            assert run(managed, 'sources', 'install', 'listed')['data']['version'] == '1.0.0'
+            assert run(managed, 'sources', 'install', 'listed')['status'] == 'skipped'
+            assert run(managed, 'sources', 'install', 'absent', code=1)['code'] == 'not_found'
+            # A broken download must leave the installed version in place.
+            offer('1.1.0', 'not a source')
+            assert run(managed, 'sources', 'available')['data']['updateCount'] == 1
+            run(managed, 'sources', 'update', 'listed', code=1)
+            assert run(managed, 'search', 'listed', 'x')['data']['items']
+            offer('1.1.0', script.replace('version = "1.0.0"', 'version = "1.1.0"'))
+            assert run(managed, 'sources', 'update', 'listed')['data']['version'] == '1.1.0'
+            assert run(managed, 'sources', 'available')['data']['updateCount'] == 0
+            pages = run(managed, 'comic', 'pages', 'listed', 'book')['data']
+            assert pages['totalPages'] == 2 and not pages['local'], pages
+            image = run(managed, 'comic', 'image', 'listed', 'book', '--page', '2')['data']
+            assert base64.b64decode(image['image']['base64']) == PNG, image
+            assert run(first, 'comic', 'pages', 'fixture', 'book')['data']['local']
+            run(managed, 'favorites', 'add', 'listed', 'book', '--folder', 'A', '--create-folder')
+            assert run(managed, 'favorites', 'create-folder', 'a', code=1)['code'] == 'already_exists'
+            run(managed, 'favorites', 'create-folder', 'B')
+            run(managed, 'favorites', 'move', 'listed', 'book', '--folder', 'A', '--to', 'B')
+            assert run(managed, 'favorites', 'find', 'listed', 'book')['data']['folders'] == ['B']
+            assert run(managed, 'updates', 'status', '--folder', 'B')['data']['summary']['neverChecked'] == 1
+            run(managed, 'sources', 'remove', 'listed')
+            assert [s['key'] for s in run(managed, 'sources', 'list')['data']['sources']] == ['fixture']
+            assert run(managed, 'favorites', 'find', 'listed', 'book')['data']['favorited']
+            passed.append('Source install, failed and good update, removal, page images and favorites')
             # Keep stdout unbuffered when mixing readline() and communicate().
             # TextIOWrapper may prefetch subsequent JSON lines, which
             # communicate() then bypasses while reading the pipe directly.
