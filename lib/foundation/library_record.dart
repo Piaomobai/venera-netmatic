@@ -62,6 +62,14 @@ class LibraryRecord {
       try {
         db.execute('ATTACH DATABASE ? AS record;', [path]);
         try {
+          final found = {
+            for (final row in db.select('PRAGMA record.table_info(comics);'))
+              (row['name'] as String).toLowerCase(),
+          };
+          if (found.isNotEmpty &&
+              _columns.any((name) => !found.contains(name.toLowerCase()))) {
+            throw const _OtherStructure();
+          }
           // No sync to disk for every comic; closing the app loses nothing.
           db.execute('PRAGMA record.journal_mode = WAL;');
           db.execute('PRAGMA record.synchronous = NORMAL;');
@@ -104,8 +112,9 @@ class LibraryRecord {
         Log.error('Library record', 'Could not open $path: $e', s);
         // 11: SQLITE_CORRUPT, 26: SQLITE_NOTADB.
         final damaged =
+            e is _OtherStructure ||
             e is SqliteException &&
-            (e.resultCode == 11 || e.resultCode == 26);
+                (e.resultCode == 11 || e.resultCode == 26);
         if (again || !damaged || !_delete(path)) return null;
       }
     }
@@ -189,4 +198,12 @@ class LibraryRecord {
       Log.error('Library record', e, s);
     }
   }
+}
+
+/// The record's table lacks columns, so it is as unusable as a damaged one.
+class _OtherStructure implements Exception {
+  const _OtherStructure();
+
+  @override
+  String toString() => 'unexpected columns in comics';
 }
