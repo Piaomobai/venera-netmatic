@@ -285,12 +285,13 @@ def run_service(binary, temp, server):
                     break
                 time.sleep(0.05)
             check(queue()[0]['state'] == 'running', queue())
+            # c goes before b while the queue is running. Before the pause: b starts as
+            # soon as a stops, and a running download is not overtaken.
+            run('downloads', 'move', 'fixture', 'c', 'up')
             started = time.monotonic()
             paused = run('downloads', 'pause', 'fixture', 'a')
             check(time.monotonic() - started < 3, 'pause waited for the download')
             check(paused['task']['pausedByUser'], paused)
-            # c goes before b while the queue is running.
-            run('downloads', 'move', 'fixture', 'c', 'up')
             Dav.image_delay = 0
             done = wait(running)
             states = [(j['comicId'], j['state']) for j in done['jobs']]

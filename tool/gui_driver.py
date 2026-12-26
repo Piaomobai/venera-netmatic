@@ -135,6 +135,17 @@ class App:
     def screenshot(self, path):
         subprocess.run(['import', '-window', 'root', str(path)], check=False)
 
+    def settle(self):
+        """等到画面不再变动。换页动画期间按座标点击会没有反应或按到别的按钮，机器忙时动画更慢，只等固定时间不够。"""
+        time.sleep(0.4)  # 动画可能还没开始
+        last = None
+        for _ in range(20):  # 一直在动的画面（例如转圈）不再等
+            shot = subprocess.run(['import', '-window', 'root', '-depth', '8', 'rgb:-'], capture_output=True).stdout
+            if shot == last:
+                return
+            last = shot
+            time.sleep(0.3)
+
     # --- 操作 -------------------------------------------------------------
 
     def tap(self, *wanted, timeout=10):
@@ -153,6 +164,12 @@ class App:
                 raise GuiError(f'按不到 {" / ".join(wanted)}')
         time.sleep(0.8)
 
+    def long_press(self, text):
+        _, node = self.wait_for(text)
+        actions = [node.get_action_name(index) for index in range(node.get_n_actions())]
+        node.do_action(actions.index('LongPress'))
+        time.sleep(0.8)
+
     def window(self):
         """主窗口的编号。App 显示窗口后才把它移到定位，移完之前座标不能用。"""
         deadline = time.monotonic() + 20
@@ -168,17 +185,24 @@ class App:
             time.sleep(0.1)
         raise GuiError(f'主窗口没有移到缺省位置：{fields}')
 
+    def dialogs(self):
+        """系统的文件窗口。按标题找，因为提示文字和菜单也是窗口。"""
+        return subprocess.run(
+            ['xdotool', 'search', '--onlyvisible', '--all', '--pid', str(self.process.pid),
+             '--name', '^(Open File|Save File|Choose Directory)$'], capture_output=True, text=True).stdout.split()
+
     def click_at(self, x, y):
-        """按窗口内的座标。"""
+        """按窗口内的座标，先等画面停下来。"""
+        self.settle()
         window = self.window()  # 窗口不在前台时，第一下点击只会切到前台
         subprocess.run(['xdotool', 'windowactivate', '--sync', window,
                         'mousemove', '--window', window, str(x), str(y),
                         'sleep', '0.3', 'click', '1'], check=True, timeout=10)
         time.sleep(0.6)
 
-    @staticmethod
-    def click_screen(x, y):
-        """按整个屏幕的座标，给系统的文件窗口用。"""
+    def click_screen(self, x, y):
+        """按整个屏幕的座标，给系统的文件窗口用，先等画面停下来。"""
+        self.settle()
         subprocess.run(['xdotool', 'mousemove', str(x), str(y), 'sleep', '0.3', 'click', '1'], check=True, timeout=10)
         time.sleep(0.6)
 
