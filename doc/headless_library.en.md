@@ -64,7 +64,7 @@ library import /path/download --ehviewer-db /path/export.db
 |---|---|
 | `--type` | `auto` (default), `archive`, `archives`, `folder`, `folders`. A directory with only subfolders may be one comic with chapters or many comics, so `auto` does not guess and you have to say |
 | `--folder <name>` | Also add to this local favorites folder |
-| `--no-copy` | Register the folder where it is instead of copying it. The comic stops opening if the folder is moved or deleted |
+| `--no-copy` | Register the folder where it is instead of copying it. The comic stops opening if the folder is moved or deleted. `library delete` later deletes this original folder; add `--keep-files` to only take the comic out of the library |
 
 A comic whose name is already in the library is skipped. When nothing was imported the status is `skipped`; when some items failed the result is `partial_failure` and `failed` lists the reasons.
 

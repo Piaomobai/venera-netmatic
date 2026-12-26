@@ -64,7 +64,7 @@ library import /path/download --ehviewer-db /path/export.db
 |---|---|
 | `--type` | `auto`（默认）、`archive`、`archives`、`folder`、`folders`。只含子文件夹的目录可能是一本分章节的漫画，也可能是很多本漫画，`auto` 不会猜测，需要指定 |
 | `--folder <收藏夹>` | 同时加入这个本地收藏夹 |
-| `--no-copy` | 不复制文件夹，直接登记原位置。原文件夹移动或删除后漫画就打不开 |
+| `--no-copy` | 不复制文件夹，直接登记原位置。原文件夹移动或删除后漫画就打不开。之后用 `library delete` 会删除这个原文件夹，只想移出书库请加 `--keep-files` |
 
 书库中已有同名漫画时跳过。没有导入任何内容时状态为 `skipped`；部分失败时返回 `partial_failure`，`failed` 列出原因。
 
