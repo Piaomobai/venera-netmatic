@@ -466,6 +466,30 @@ def restore_library_keeps_links(app, _):
         check(found == expected, f'{database} 指到的漫画不对：{found}')
 
 
+@scenario('损坏：找回漫画时有两本同名，分不清就不能指到另一本')
+def restore_library_same_title(app, _):
+    unpack(app)
+    # 书名相同时，第二本的文件夹会加上编号；用作者分辨收藏里的哪一笔是哪一本。
+    books = {'作者一': ('2', '同名'), '作者二': ('3', '同名(1)')}
+    for database, table in (('local.db', 'comics'), ('history.db', 'history'), ('local_favorite.db', '預設')):
+        with contextlib.closing(sqlite3.connect(app.data / database)) as db, db:
+            db.execute(f'delete from "{table}"')
+    for order, (author, (number, folder)) in enumerate(books.items()):
+        put_images(app.data / 'local' / folder, 'cover.png', '1.png')
+        with contextlib.closing(sqlite3.connect(app.data / 'local_favorite.db')) as db, db:
+            db.execute('insert into 預設 (id, name, author, type, tags, cover_path, time, display_order,'
+                       " translated_tags) values (?, '同名', ?, 0, '', '', '2026-11-03 00:00:00', ?, '')",
+                       (number, author, order))
+    garbage(app.data / 'local.db')
+    opened(app)
+    app.tap('恢复本地下载')
+    app.wait_until(lambda: count(app, '本地', 'Local') == 4, '四部漫画回到书库')
+    folders = dict(query(app, 'local.db', 'select id, directory from comics where comic_type = 0'))
+    for author, number in query(app, 'local_favorite.db', 'select author, id from 預設'):
+        found = folders.get(number)
+        check(found in (None, books[author][1]), f'{author} 的收藏指到了 {found}，应是 {books[author][1]}')
+
+
 @scenario('损坏：设定坏了也没有备份时，没坏的 implicitData.json 不受影响')
 def damaged_settings_keep_other_file(app, _):
     unpack(app)
