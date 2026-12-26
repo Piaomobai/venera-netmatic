@@ -98,7 +98,7 @@ In a Docker deployment, Compose already starts the worker and gateway; see [Dock
 }
 ```
 
-On Windows, replace `python3` with `python` and write paths as `C:\\...`. With `--read-only`, only read-only tools are exposed, and submitting a write command through `venera_command` or canceling a write request with `venera_request` also returns `read_only` (see "Read-only tokens" below). The system proxy is not used when the gateway address is a loopback address. You can also use the environment variables `VENERA_API_URL` and `VENERA_API_TOKEN_FILE` instead of the arguments.
+On Windows, replace `python3` with `python` and write paths as `C:\\...`. With `--read-only`, only read-only tools are exposed, and submitting a write command through `venera_command` or `venera_downloads`, or canceling a write request with `venera_request` also returns `read_only` (see "Read-only tokens" below). The system proxy is not used when the gateway address is a loopback address. You can also use the environment variables `VENERA_API_URL` and `VENERA_API_TOKEN_FILE` instead of the arguments.
 
 ### Step 2 (MCP HTTP): Use `/mcp`
 
@@ -127,13 +127,30 @@ For remote access, put a TLS reverse proxy in front. Do not expose the gateway d
 | `venera_favorite` | `favorites add/remove/move` | Adds, removes, or moves a local favorite (write) |
 | `venera_favorite_folder` | `favorites create-folder/delete-folder/rename-folder` | Manages favorite folders (write) |
 | `venera_download` | `downloads add --enqueue-only` | Adds to the download queue (write) |
-| `venera_downloads` | `downloads list/status/start/stop/resume` | Download queue and managed download session. `list` and `status` accept `offset` and `limit` for paging. (A write tool; a read-only token cannot see it, but can submit `["downloads","list"]` or `["downloads","status"]` through `venera_command`) |
+| `venera_downloads` | `downloads list/status/start/stop/resume` | Download queue and managed download session. `list` and `status` accept `offset` and `limit` for paging (the only two actions a read-only token has) |
 | `venera_request` | Query / cancel a request | Queries or cancels an earlier unfinished request |
-| `venera_command` | Any command | Submits a CLI command as an `args` array, for features without a dedicated tool |
+| `venera_command` | Any command | Submits a CLI command as an `args` array, for features without a dedicated tool. Commands that need a password or key also take `secrets` (a read-only token may only submit query commands) |
 
 For details of the management tools, see [Headless management commands](headless_manage.en.md).
 
 Each tool waits up to about 25 seconds. If it has not finished by then, it returns `state: running` and a `requestId`. Continue with `venera_request`; there is no need to submit again. Errors in results use the format in "Errors and retries" below, with `isError` set to true.
+
+### Logging in and other commands that need a password
+
+A command that needs a password or key takes it in a `secrets` object next to `args`, never inside `args`. The `secrets` field of `help <command>` says what each one accepts.
+
+| Command | `secrets` |
+|---|---|
+| `sources login <sourceKey>` | `{"username":"…","password":"…"}` or `{"cookies":["…"]}` (order given by `cookieFields` in `sources list`) |
+| `libraries add <opds\|komga\|kavita> <name> <address>` | `{"apiKey":"…"}` and/or `{"username":"…","password":"…"}`; omit it for a catalog without authentication |
+
+Calling `venera_command` over MCP:
+
+```json
+{"args": ["sources", "login", "picacg"], "secrets": {"username": "account", "password": "password"}}
+```
+
+`POST /v1/commands` in the HTTP API takes the same body. `secrets` is passed to the worker in memory only, is never written to the request log, and is not part of any result. If the worker restarts before finishing, the request is marked `interrupted` and has to be resubmitted with its `secrets`. A request with `secrets` cannot also carry an `Idempotency-Key`. A password given to an AI client stays in that client's conversation history; to avoid this, use [`/v1/source-auth`](headless_auth.en.md#resident-service-and-api) or the CLI.
 
 ## Waiting for results
 
@@ -265,7 +282,7 @@ Matching ignores case, full-width/half-width differences, and leading and traili
 
 ### Read-only tokens
 
-A token with `readOnly` set to true can submit only query commands (search, details, library, queue status, jobs, and so on). Write commands return 403 `read_only`, and the token cannot cancel write requests either. MCP `tools/list` lists only read-only tools. This suits AI clients you do not fully trust.
+A token with `readOnly` set to true can submit only query commands (search, details, library, queue status, jobs, NAS and scheduled task lists, and so on). Write commands return 403 `read_only`, and the token cannot cancel write requests either. MCP `tools/list` lists the read-only tools, with `venera_downloads` limited to `list` and `status` and `venera_command` limited to query commands; `help` lists only those commands too. This suits AI clients you do not fully trust.
 
 ### Different rules for different clients
 

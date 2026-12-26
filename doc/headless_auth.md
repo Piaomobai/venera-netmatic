@@ -106,6 +106,6 @@ Content-Type: application/json
 
 返回 HTTP 202 和 request ID；通过 `GET /v1/requests/<id>` 等待结果，或 `POST /v1/requests/<id>/cancel` 取消。`action` 支持 `status`、`login`、`logout`、`verify`、`reauth`；只有 login 可携带 credentials/replace。其他动作只需 sourceKey/action，以及可选期限。
 
-普通 `/v1/commands` 可提交状态、退出、校验和重认证命令；登录必须使用专用接口，不能通过命令请求读取 worker 本机凭据文件。API 网关只在内存中转发凭据，worker 的请求日志只记录命令、源和期限。排队中的凭据在取消、过期、完成或关闭时释放；重启后未完成的账号操作标为 `interrupted`，必须显式重提。
+普通 `/v1/commands` 可提交状态、退出、校验和重认证命令。登录也可以走这里：`{"args":["sources","login","picacg"],"secrets":{"username":"账号","password":"密码"}}`，需要换号时在 `args` 加 `--replace`；MCP 用 `venera_command` 传同样的内容，见 [AI 接入 Headless](headless_ai.md#登录与需要密码的命令)。服务模式不读取 worker 本机的凭据文件。API 网关只在内存中转发凭据，worker 的请求日志只记录命令、源和期限。排队中的凭据在取消、过期、完成或关闭时释放；重启后未完成的账号操作标为 `interrupted`，必须显式重提。
 
 为兼容源的自动重登，账号密码/token 保存在 worker 的源数据文件中，Cookie 保存在配置目录的 SQLite 中，均为明文、权限 `0600`；源目录权限 `0700`，写入采用临时文件原子替换。整个配置目录和备份应仅对部署账号开放，不能放进 Git、镜像、普通任务日志或交给 AI。API 密钥只交给可信客户端；远程连接应使用 TLS。

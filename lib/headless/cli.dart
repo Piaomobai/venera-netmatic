@@ -71,6 +71,32 @@ class CliResult {
   };
 }
 
+/// Commands that take a password or key, and the JSON they accept. The CLI reads
+/// it from `--credentials-file` or `--credentials-stdin`; the service takes it
+/// as the request's `secrets` object, which is never journaled or returned. A
+/// new command that needs a secret belongs here and reads it with
+/// `readSecrets` (credentials.dart).
+const secretCommands = <String, String>{
+  'sources login': '{"username","password"} or {"cookies":[...]}',
+  'libraries add': '{"username","password"} and/or {"apiKey"}',
+};
+
+/// Options only a one-shot CLI command may use. The service refuses them and
+/// its `help` does not list them.
+const localOnlyOptions = {
+  'data-dir',
+  'cache-dir',
+  'socket',
+  'ipc-token-file',
+  'json',
+  'ignore-disheadless-log',
+  'credentials-file',
+  'credentials-stdin',
+  // Local file output and installing scripts from arbitrary URLs.
+  'output',
+  'url',
+};
+
 /// Validates syntax before touching the profile, network or databases.
 class CliRequest {
   CliRequest._(this.command, this.arguments, this.options);
@@ -78,6 +104,10 @@ class CliRequest {
   final List<String> arguments;
   final Map<String, String> options;
   SourceCredentials? credentials;
+
+  /// The service request's `secrets` object, for [secretCommands] other than
+  /// `sources login`, which uses [credentials].
+  Map<String, Object?>? secrets;
   bool get json => options.containsKey('json');
 
   static const _global = {

@@ -7,7 +7,7 @@ are the command's JSON ``data``.
 import json
 import re
 
-from ai_filter import READ_COMMANDS
+from ai_filter import READ_COMMANDS, restrict_help
 
 PROTOCOL_VERSIONS = ('2025-06-18', '2025-03-26', '2024-11-05')
 SERVER_INFO = {'name': 'venera-netmatic', 'version': '2.8.10'}
@@ -18,8 +18,10 @@ INSTRUCTIONS = (
     'requestId: call venera_request with it later instead of submitting again. '
     'Do not call several tools against the same source at once; the server '
     'already spaces requests per source. When a result has retryable=true, '
-    'wait retryAfterMs before retrying. To look at a comic page, call '
-    'venera_comic_image; it returns the picture itself.'
+    'wait retryAfterMs before retrying. venera_command reaches every feature; '
+    'call it with ["help"] to list commands and ["help", ...] for one of them. '
+    'To look at a comic page, call venera_comic_image; it returns the picture '
+    'itself.'
 )
 
 _STR = {'type': 'string'}
@@ -49,6 +51,17 @@ def _tool(name, description, properties, required=(), read_only=True):
                         'required': list(required), 'additionalProperties': False},
         'annotations': {'readOnlyHint': read_only, 'openWorldHint': True},
     }
+
+
+def _read_variant(tool, description, **properties):
+    """What a read-only client sees of a tool that can also write: the same
+    name, limited to what it may call. Unlisted properties stay; None drops one."""
+    schema = tool['inputSchema']
+    merged = {**schema['properties'], **properties}
+    return {**tool, 'description': description,
+            'inputSchema': {**schema, 'properties': {
+                k: v for k, v in merged.items() if v is not None}},
+            'annotations': {**tool['annotations'], 'readOnlyHint': True}}
 
 
 TOOLS = [
@@ -152,15 +165,35 @@ TOOLS = [
     _tool('venera_request', 'Read a submitted request by requestId, or cancel it.',
           {'requestId': _STR, 'cancel': _BOOL}, ['requestId']),
     _tool('venera_command', 'Run any Headless command as an argument array, '
-          'for example ["scheduler","list"]. Use help to list commands.',
-          {'args': _ARR}, ['args'], read_only=False),
+          'for example ["scheduler","list"]. Use ["help"] to list commands. '
+          'To log in to a source use ["sources","login",sourceKey]; to add a '
+          'server that needs a password use ["libraries","add",type,name,url]. '
+          'Passwords and keys go in secrets, never in args.',
+          {'args': _ARR,
+           'secrets': {'type': 'object', 'description':
+                       'Only for commands whose help shows secrets, e.g. '
+                       '{"username":"...","password":"..."}.'}},
+          ['args'], read_only=False),
 ]
 
-_WRITE_TOOLS = {t['name'] for t in TOOLS if not t['annotations']['readOnlyHint']}
+_BY_NAME = {t['name']: t for t in TOOLS}
+_READ_VARIANTS = {
+    'venera_downloads': _read_variant(
+        _BY_NAME['venera_downloads'], 'Download queue and session state.',
+        action={'type': 'string', 'enum': ['list', 'status']}),
+    'venera_command': _read_variant(
+        _BY_NAME['venera_command'],
+        'Run a read-only Headless command as an argument array, for example '
+        '["nas","list"]. Commands: ' + ', '.join(sorted(READ_COMMANDS)) + '.',
+        secrets=None),
+}
 
 
 def visible_tools(read_only):
-    return [t for t in TOOLS if not (read_only and t['name'] in _WRITE_TOOLS)]
+    if not read_only:
+        return TOOLS
+    return [_READ_VARIANTS.get(t['name'], t) for t in TOOLS
+            if t['annotations']['readOnlyHint'] or t['name'] in _READ_VARIANTS]
 
 
 class ToolError(Exception):
@@ -236,7 +269,15 @@ def _typed(name, value, schema):
     kind = schema['type']
     if value is None or kind == 'integer':  # the worker checks integer ranges
         return value
-    if kind == 'boolean':
+    if kind == 'object':
+        if isinstance(value, str):  # models sometimes send the JSON as text
+            try:
+                value = json.loads(value)
+            except ValueError:
+                pass
+        if isinstance(value, dict):
+            return value
+    elif kind == 'boolean':
         if isinstance(value, bool):
             return value
         if value in ('true', 'false'):
@@ -256,7 +297,7 @@ def build_args(name, p):
     """Translate a tool call into Headless command arguments."""
     if not isinstance(p, dict):
         raise ToolError('Arguments must be an object')
-    known = {t['name']: t for t in TOOLS}.get(name)
+    known = _BY_NAME.get(name)
     if known is None:
         raise ToolError(f'Unknown tool: {name}')
     schema = known['inputSchema']
@@ -424,6 +465,14 @@ def _text(value):
     return json.dumps(value, ensure_ascii=False, separators=(',', ':'))
 
 
+def secrets_of(name, p):
+    """The secrets argument of a tool call, which travels beside the args."""
+    schema = _BY_NAME[name]['inputSchema']['properties'].get('secrets')
+    if schema is None or p.get('secrets') in (None, '', {}):
+        return None
+    return _typed('secrets', p['secrets'], schema)
+
+
 def tool_result(item):
     """Convert a request record into an MCP tool result."""
     state = item.get('state')
@@ -460,7 +509,8 @@ def tool_result(item):
 
 def handle(message, run_tool, read_only=False):
     """Handle one JSON-RPC message. Returns a response dict, or None for
-    notifications. ``run_tool(name, args_list) -> request record``."""
+    notifications. ``run_tool(name, args_list) -> request record``; a call with
+    secrets passes them as a third argument."""
     if not isinstance(message, dict) or message.get('jsonrpc') != '2.0':
         return _error(None, -32600, 'Invalid request')
     method = message.get('method')
@@ -486,10 +536,6 @@ def handle(message, run_tool, read_only=False):
         arguments = params.get('arguments') or {}
         if not isinstance(name, str):
             return _error(msg_id, -32602, 'Tool name must be a string')
-        if read_only and name in _WRITE_TOOLS and name != 'venera_command':
-            return _ok(msg_id, {'content': [{'type': 'text', 'text': _text({
-                'code': 'read_only', 'message': 'This token is read-only.'})}],
-                'isError': True})
         try:
             if name == 'venera_request':
                 if not isinstance(arguments, dict) or not arguments.get('requestId'):
@@ -503,14 +549,20 @@ def handle(message, run_tool, read_only=False):
                 item = run_tool('__request__', [request_id, bool(cancel)])
             else:
                 args = build_args(name, arguments)
-                # venera_command stays callable for read commands, so check
-                # what it would run here too (--read-only with a full token).
-                if read_only and name == 'venera_command' \
-                        and command_name(args) not in READ_COMMANDS:
+                # Checked on the command the call would run, so a tool added
+                # later cannot write for a read-only client (also covers
+                # --read-only with a full token).
+                if read_only and command_name(args) not in READ_COMMANDS:
                     return _ok(msg_id, {'content': [{'type': 'text', 'text': _text({
                         'code': 'read_only', 'message': 'This token is read-only.'})}],
                         'isError': True})
-                item = run_tool(name, args)
+                secrets = secrets_of(name, arguments)
+                item = run_tool(name, args) if secrets is None \
+                    else run_tool(name, args, secrets)
+                if read_only and command_name(args) == 'help':
+                    result = item.get('result')
+                    if isinstance(result, dict):
+                        restrict_help(result.get('data'))
         except ToolError as error:
             return _error(msg_id, -32602, str(error))
         return _ok(msg_id, tool_result(item))

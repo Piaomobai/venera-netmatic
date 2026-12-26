@@ -188,16 +188,13 @@ echo '{"apiKey":"xxxxxxxx"}' | ./venera_netmatic --headless --json \
 ./venera_netmatic --headless --json downloads add komga_1a2b3c4d5e <seriesId> --chapters '["<bookId>"]'
 ```
 
-通过 HTTP API / MCP：`libraries list` 是只读命令（只读 token 可用）；`libraries test`（会用保存的凭据访问服务器）和 `libraries add/refresh/remove` 需要可写 token。服务模式不接受 `--credentials-file`/`--credentials-stdin`（与漫画源登录相同的安全限制），因此需要认证的服务器请用下列方式之一添加：
-
-1. 在 GUI 中添加后，把配置随数据目录导入 worker（见 [Docker 与 Headless 服务](docker_headless.md#配置漫画源和-nas)）；
-2. 暂停 worker 后用一次性 CLI 添加，例如 Docker：
+通过 HTTP API / MCP：`libraries list` 是只读命令（只读 token 可用）；`libraries test`（会用保存的凭据访问服务器）和 `libraries add/refresh/remove` 需要可写 token。服务模式不接受 `--credentials-file`/`--credentials-stdin`，凭据放在请求的 `secrets` 对象里，见 [AI 接入 Headless](headless_ai.md#登录与需要密码的命令)：
 
 ```bash
-docker compose stop worker
-docker compose run --rm -T --no-deps worker \
-  libraries add komga 家里Komga http://komga:25600 --credentials-stdin < komga.json
-docker compose start worker
+curl -s -H "Authorization: Bearer $(cat /private/api-token)" \
+  -H 'Content-Type: application/json' \
+  -d '{"args":["libraries","add","komga","家里Komga","http://komga:25600"],"secrets":{"apiKey":"xxxxxxxx"}}' \
+  'http://127.0.0.1:8080/v1/commands?wait=30'
 ```
 
 容器中的 `localhost` 指向容器本身，请使用 Komga/Kavita 的局域网地址或同一 Compose 网络中的服务名。

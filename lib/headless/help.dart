@@ -9,7 +9,7 @@ const commandSummaries = <String, String>{
   'sources list':
       'Installed sources, search options, capabilities and login state.',
   'sources status': 'Login capability and local session state of a source.',
-  'sources login': 'Log in to a source with a credentials file or stdin.',
+  'sources login': 'Log in to a source.',
   'sources logout': 'Clear the session of a source.',
   'sources verify': 'Check the current session remotely.',
   'sources reauth': 'Log in again with the saved password.',
@@ -73,8 +73,7 @@ const commandSummaries = <String, String>{
   'libraries list':
       'Remote libraries (OPDS, Komga, Kavita) and their source keys, without secrets.',
   'libraries test': 'Check a remote library and list its libraries or sections.',
-  'libraries add':
-      'Add an OPDS, Komga or Kavita server as a source (secrets as JSON on stdin or a file).',
+  'libraries add': 'Add an OPDS, Komga or Kavita server as a source.',
   'libraries refresh': 'Reload the library list (categories) of a remote library.',
   'libraries remove': 'Remove a remote library, keeping downloaded comics.',
   'webdav up': 'Upload the app configuration backup.',
@@ -272,6 +271,19 @@ const optionHelp = <String, (String, String)>{
 
 const _hidden = {'downloads step'};
 
+Iterable<String> _options(Set<String> options, bool service) =>
+    options.where((o) => !service || !localOnlyOptions.contains(o));
+
+/// Over the service a secret travels beside the arguments, not as an option.
+Map<String, dynamic> _secrets(String command, bool service) => {
+  if (service && secretCommands[command] != null)
+    'secrets': {
+      'json': secretCommands[command],
+      'how':
+          'Send as the `secrets` object next to `args` (MCP: the secrets argument of venera_command).',
+    },
+};
+
 /// `help` without arguments lists commands; `help <command>` describes one.
 Map<String, dynamic> helpData(
   CliRequest request, {
@@ -292,7 +304,7 @@ Map<String, dynamic> helpData(
         exitCode: 2,
       );
     }
-    final options = (spec.$3.toList()..sort());
+    final options = _options(spec.$3, service).toList()..sort();
     return {
       'command': name,
       'description': commandSummaries[name] ?? '',
@@ -309,6 +321,7 @@ Map<String, dynamic> helpData(
             'description': optionHelp[o]?.$2 ?? '',
           },
       ],
+      ..._secrets(name, service),
       'globalOptions': [
         for (final o in ['timeout', if (service) 'queue-timeout'])
           {
@@ -329,7 +342,8 @@ Map<String, dynamic> helpData(
             'description': commandSummaries[e.key] ?? '',
             'minArguments': e.value.$1,
             'maxArguments': e.value.$2,
-            'options': (e.value.$3.toList()..sort()),
+            'options': _options(e.value.$3, service).toList()..sort(),
+            ..._secrets(e.key, service),
           },
     ],
   };
