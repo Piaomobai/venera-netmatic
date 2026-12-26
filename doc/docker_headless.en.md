@@ -38,7 +38,7 @@ The first build downloads Flutter 3.47.3, Ubuntu dependencies, and native plugin
 
 The key generator only creates or keeps `.secrets/api-token`. It does not print the value and does not overwrite an existing key. The parent directory has mode `0700` and the file `0444`, so that Compose's file-based secret mount is readable by the non-root user. This directory and all common signing keys are excluded from Git and the Docker build context. Do not make the `.secrets` directory a public share.
 
-By default the API listens only on the host's `127.0.0.1:8080`. Set `VENERA_API_PORT` to change the host port, or `VENERA_API_TOKEN_FILE` to point to another key file. For remote access you must configure TLS and access control in front of it yourself. A client holding the token can run downloads, queue removal, and sync commands within the permissions of the configured accounts, so give it only to callers you trust.
+By default the API listens only on the host's `127.0.0.1:8080`. Set `VENERA_API_PORT` to change the host port and `VENERA_API_BIND` to change the listening address; `VENERA_LOGIN_URL` sets the address of the login page (see [the address in the link](headless_auth.en.md#the-address-in-the-link)). Set `VENERA_API_TOKEN_FILE` to point to another key file. For remote access you must configure TLS and access control in front of it yourself. A client holding the token can run downloads, queue removal, and sync commands within the permissions of the configured accounts, so give it only to callers you trust.
 
 The worker uses the container's default UTC time zone. Daily, weekly, and cron schedules are computed in the worker's local time zone. For Beijing time, add `environment: {TZ: Asia/Shanghai}` to the worker in Compose; the runtime image includes the time zone database.
 
@@ -74,6 +74,7 @@ Everything except `/healthz` requires `Authorization: Bearer <token>`. Only JSON
 |---|---|
 | `GET /healthz` | Connectivity of the gateway and worker. Returns 200 or 503 and no account data |
 | `POST /v1/source-auth` | Asynchronous source account operations. Credentials are forwarded in memory only and never enter the request log |
+| `POST /v1/login-links`, `GET /v1/login-links/<id>` | Create and check one-time links to the source login page (see [the login page](headless_auth.en.md#typing-the-password-on-a-web-page-when-an-ai-asks-to-log-in)) |
 | `GET /v1/status` | Worker PID, queue counts by priority, the running request, the query list, scheduling progress, queue limits, and the request throttling state of each comic source in `sources` |
 | `POST /v1/commands` | `{"args":["search","source-key","keyword","--page","1"]}`. On success returns 202 and a request ID. With `?wait=seconds` (0–60) it waits for completion, and returns 200 with the full result if the command finishes. An `Idempotency-Key` header makes retries safe |
 | `GET /v1/requests` | Summaries of current requests and retained finished records, without command arguments |

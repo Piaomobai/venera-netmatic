@@ -348,7 +348,9 @@ class ServiceQueue {
       throw const CliException(
         'credentials_required',
         'Send the account as the request\'s secrets object: '
-            '{"username","password"} or {"cookies":[...]}.',
+            '{"username","password"} or {"cookies":[...]}. To have the user '
+            'type it in a browser instead, ask the gateway for a login link '
+            '(venera_source_login or POST /v1/login-links).',
         exitCode: 2,
       );
     }

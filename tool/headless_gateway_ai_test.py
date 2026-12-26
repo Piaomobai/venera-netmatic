@@ -2,6 +2,7 @@
 """Gateway features for AI clients: profiles, waiting, idempotency, MCP and
 loopback TCP workers. Uses a fake worker; run with python3 -m unittest."""
 from contextlib import contextmanager
+import io
 import json
 import os
 import re
@@ -16,6 +17,7 @@ import threading
 import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -40,6 +42,32 @@ class State:
         self.submitted = []
         self.secrets = []
         self.token = None
+        self.logins = []
+        self.logged_in = set()
+
+    def source_auth(self, message):
+        """One account request record: (state, result). The password and
+        cookie value 'right' are the ones the fake source accepts."""
+        key = message['sourceKey']
+        methods = {'src': ['password'], 'cookie': ['cookies'], 'web': ['webview'],
+                   'none': []}.get(key)
+        if methods is None:
+            return 'failed', {'status': 'error', 'code': 'not_found',
+                              'message': 'Comic source not found.'}
+        if message['action'] == 'login':
+            credentials = message['credentials']
+            self.logins.append((key, credentials, message.get('replace', False)))
+            values = credentials.get('cookies') or [credentials.get('password')]
+            if set(values) != {'right'}:
+                self.logged_in.discard(key)
+                return 'failed', {'status': 'error', 'code': 'authentication_failed',
+                                  'message': 'Authentication failed.'}
+            self.logged_in.add(key)
+        return 'completed', {'status': 'success', 'data': {
+            'sourceKey': key, 'name': '<Source> ' + key, 'methods': methods,
+            'loggedIn': key in self.logged_in,
+            'state': 'authenticated' if key in self.logged_in else 'logged_out',
+            'cookieFields': ['ipb_member_id', 'igneous'] if key == 'cookie' else []}}
 
     def result_for(self, args):
         command = ' '.join(a for a in args[:2] if not a.startswith('--'))
@@ -94,6 +122,13 @@ class Worker(socketserver.StreamRequestHandler):
                 if key:
                     STATE.keys[key] = request_id
             response = {'ok': True, 'data': {'id': request_id, 'state': 'queued'}}
+        elif message['op'] == 'source_auth':
+            request_id = f'r{len(STATE.requests) + 1}'
+            state, result = STATE.source_auth(message)
+            STATE.requests[request_id] = {
+                'id': request_id, 'command': 'sources ' + message['action'],
+                'ready_at': time.monotonic() + 0.1, 'state': state, 'result': result}
+            response = {'ok': True, 'data': {'id': request_id, 'state': 'queued'}}
         elif message['op'] in ('get', 'cancel'):
             record = STATE.requests.get(message['id'])
             if record is None:
@@ -103,7 +138,8 @@ class Worker(socketserver.StreamRequestHandler):
                                                  'command': record['command']}}
             else:
                 response = {'ok': True, 'data': {
-                    'id': record['id'], 'state': 'completed', 'command': record['command'],
+                    'id': record['id'], 'state': record.get('state', 'completed'),
+                    'command': record['command'],
                     'result': json.loads(json.dumps(record['result'])), 'exitCode': 0}}
         else:
             response = {'ok': True, 'data': {}}
@@ -462,6 +498,276 @@ class GatewayAiTest(unittest.TestCase):
             self.assertEqual(body['data']['result']['data']['commands'], [{'command': 'nas list'}])
             _, data = self.mcp(base, 'venera_command', {'args': ['help']})
             self.assertEqual(len(data['commands']), 2)
+
+
+class LoginPageTest(unittest.TestCase):
+    """The web page where the user types a source password for an AI client."""
+    setUpClass = GatewayAiTest.__dict__['setUpClass']
+    tearDownClass = GatewayAiTest.__dict__['tearDownClass']
+    setUp = GatewayAiTest.setUp
+    gateway = GatewayAiTest.gateway
+    call = GatewayAiTest.call
+    mcp = GatewayAiTest.mcp
+    write_config = GatewayAiTest.write_config
+    read_only_config = GatewayAiTest.read_only_config
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    def browse(self, url, form=None, language='en'):
+        """What a browser does: no token, and an Origin header on a form post."""
+        headers = {'Accept-Language': language}
+        data = None
+        if form is not None:
+            data = urllib.parse.urlencode(form).encode()
+            headers['Content-Type'] = 'application/x-www-form-urlencoded'
+            headers['Origin'] = 'null'
+        opener = urllib.request.build_opener(self.NoRedirect)
+        try:
+            with opener.open(urllib.request.Request(url, data, headers), timeout=10) as reply:
+                return reply.status, reply.read().decode(), reply.headers
+        except urllib.error.HTTPError as error:
+            return error.code, error.read().decode(), error.headers
+
+    def post(self, url, password, **extra):
+        status, _, headers = self.browse(
+            url, {'method': 'password', 'username': 'me', 'password': password, **extra})
+        self.assertEqual(status, 303)
+        self.assertEqual(headers['Location'], url.rsplit('/', 1)[1])
+        deadline = time.monotonic() + 5
+        while True:
+            status, page, _ = self.browse(url)
+            if 'http-equiv="refresh"' not in page or time.monotonic() > deadline:
+                return page
+            time.sleep(0.05)
+
+    def start(self, base, source='src', **arguments):
+        return self.mcp(base, 'venera_source_login', {'sourceKey': source, **arguments})
+
+    def test_user_logs_in_on_the_page(self):
+        with self.gateway() as base:
+            error, link = self.start(base)
+            self.assertEqual((error, link['status']), (False, 'waiting'))
+            url = link['loginUrl']
+            self.assertTrue(url.startswith(base + '/login/'), url)
+            self.assertNotIn(link['loginId'], url)
+            status, page, headers = self.browse(url)
+            self.assertEqual(status, 200)
+            self.assertIn('&lt;Source&gt; src', page)
+            self.assertNotIn('<Source>', page)
+            self.assertIn('type="password" name="password"', page)
+            self.assertIn("default-src 'none'", headers['Content-Security-Policy'])
+            self.assertEqual(headers['Cache-Control'], 'no-store')
+            self.assertEqual(headers['Referrer-Policy'], 'no-referrer')
+            # A second call while the page is open returns the same link.
+            self.assertEqual(self.start(base)[1]['loginUrl'], url)
+
+            self.assertIn('Check the username', self.post(url, 'wrong'))
+            self.post(url, '')  # incomplete: nothing is sent to the source
+            self.assertEqual(len(STATE.logins), 1)
+            self.assertIn('Logged in.', self.post(url, 'right'))
+            self.assertEqual(STATE.logins[-1],
+                             ('src', {'username': 'me', 'password': 'right'}, False))
+            # The link worked once; posting to it again does nothing.
+            self.post(url, 'right')
+            self.assertEqual(len(STATE.logins), 2)
+            error, done = self.mcp(base, 'venera_source_login', {'loginId': link['loginId']})
+            self.assertEqual((error, done['status']), (False, 'logged_in'))
+            self.assertNotIn('loginUrl', done)
+            self.assertNotIn('right', json.dumps(done))
+            self.assertEqual(STATE.submitted, [])  # nothing carried it as an argument
+
+            error, again = self.start(base)
+            self.assertEqual((error, again.get('alreadyLoggedIn')), (False, True))
+            error, switch = self.start(base, replace=True)
+            self.assertEqual(switch['status'], 'waiting')
+            self.assertNotEqual(switch['loginUrl'], url)
+            self.assertIn('logs out that account', self.browse(switch['loginUrl'])[1])
+            self.post(switch['loginUrl'], 'right')
+            self.assertTrue(STATE.logins[-1][2])
+
+    def test_page_language_cookies_and_unusable_sources(self):
+        with self.gateway() as base:
+            url = self.start(base)[1]['loginUrl']
+            self.assertIn('漫画源登录', self.browse(url, language='zh-CN,en;q=0.8')[1])
+            self.assertIn('漫畫源登入', self.browse(url, language='zh-TW')[1])
+            url = self.start(base, 'cookie')[1]['loginUrl']
+            page = self.browse(url)[1]
+            self.assertIn('ipb_member_id', page)
+            self.assertNotIn('name="username"', page)
+            status, _, _ = self.browse(url, {'method': 'cookies', 'cookie0': 'right',
+                                             'cookie1': 'right'})
+            self.assertEqual(status, 303)
+            self.assertEqual(STATE.logins[-1][1], {'cookies': ['right', 'right']})
+            for source, code in (('web', 'interaction_required'), ('none', 'unsupported'),
+                                 ('missing', 'not_found')):
+                error, data = self.start(base, source)
+                self.assertEqual((error, data['code']), (True, code), source)
+
+    def test_link_stops_after_five_failures(self):
+        with self.gateway() as base:
+            link = self.start(base)[1]
+            for _ in range(5):
+                self.post(link['loginUrl'], 'wrong')
+            self.post(link['loginUrl'], 'right')
+            self.assertEqual(len(STATE.logins), 5)
+            error, data = self.mcp(base, 'venera_source_login', {'loginId': link['loginId']})
+            self.assertEqual((error, data['status']), (True, 'failed'))
+
+    def test_link_expires(self):
+        with self.gateway('--login-ttl', '1') as base:
+            link = self.start(base)[1]
+            time.sleep(1.1)
+            self.assertEqual(self.browse(link['loginUrl'])[0], 404)
+            status, _, _ = self.browse(link['loginUrl'], {
+                'method': 'password', 'username': 'me', 'password': 'right'})
+            self.assertEqual(STATE.logins, [])
+            error, data = self.mcp(base, 'venera_source_login', {'loginId': link['loginId']})
+            self.assertEqual((error, data['status']), (True, 'expired'))
+
+    def test_read_only_and_revoked_tokens(self):
+        other = 'other-token-' + 'z' * 32
+        (self.root / 'other').write_text(other)
+        config = self.write_config({
+            'profiles': {'ro': {'readOnly': True}, 'rw': {}},
+            'tokens': [{'tokenFile': str(self.root / 'strict'), 'profile': 'ro'},
+                       {'tokenFile': str(self.root / 'other'), 'profile': 'rw'}]})
+        with self.gateway('--config-file', str(config)) as base:
+            _, body, _ = self.call(base, '/mcp', {'jsonrpc': '2.0', 'id': 1,
+                                                  'method': 'tools/list'}, self.strict)
+            self.assertNotIn('venera_source_login',
+                             [t['name'] for t in body['result']['tools']])
+            error, data = self.mcp(base, 'venera_source_login', {'sourceKey': 'src'},
+                                   self.strict)
+            self.assertEqual((error, data['code']), (True, 'read_only'))
+            status, body, _ = self.call(base, '/v1/login-links', {'sourceKey': 'src'},
+                                        self.strict)
+            self.assertEqual((status, body['code']), (403, 'read_only'))
+
+            status, body, _ = self.call(base, '/v1/login-links', {'sourceKey': 'src'}, other)
+            self.assertEqual(status, 200, body)
+            link = body['data']
+            # Another token cannot follow it, and needs a link of its own.
+            status, body, _ = self.call(base, f'/v1/login-links/{link["loginId"]}')
+            self.assertEqual((status, body['code']), (404, 'not_found'))
+            status, body, _ = self.call(base, f'/v1/login-links/{link["loginId"]}',
+                                        token=other)
+            self.assertEqual((status, body['data']['status']), (200, 'waiting'))
+            self.assertEqual(self.browse(link['loginUrl'])[0], 200)
+            (self.root / 'other').unlink()
+            time.sleep(1.1)  # token files are re-checked once a second
+            self.assertEqual(self.browse(link['loginUrl'])[0], 404)
+
+    def test_plain_http_on_a_network_needs_consent(self):
+        address = 'http://nas.local:8080'
+        with self.gateway(VENERA_LOGIN_URL=address) as base:
+            error, data = self.start(base)
+            self.assertEqual((error, data['code']), (True, 'insecure_login_url'))
+        with self.gateway(VENERA_LOGIN_URL=address, VENERA_LOGIN_ALLOW_HTTP='true') as base:
+            url = self.start(base)[1]['loginUrl']
+            self.assertTrue(url.startswith(address + '/login/'))
+            self.assertIn('unencrypted', self.browse(base + url[len(address):])[1])
+        with self.gateway('--login-url', 'https://nas.example/venera/') as base:
+            url = self.start(base)[1]['loginUrl']
+            self.assertTrue(url.startswith('https://nas.example/venera/login/'), url)
+            page = self.browse(base + '/login/' + url.rsplit('/', 1)[1])[1]
+            self.assertNotIn('unencrypted', page)
+
+    def test_requests_without_a_link_get_nothing(self):
+        with self.gateway() as base:
+            url = self.start(base)[1]['loginUrl']
+            self.assertEqual(self.browse(base + '/login/' + 'x' * 43)[0], 404)
+            status, _, _ = self.browse(base + '/login/x', {'method': 'password'})
+            self.assertEqual(status, 404)
+            self.assertEqual(self.browse(url, {'password': 'p' * 50000})[0], 400)
+            status, _, _ = self.browse(url, {f'f{i}': 1 for i in range(200)})
+            self.assertEqual(status, 400)
+            self.assertEqual(self.browse(base + '/v1/login-links/x')[0], 401)
+            self.assertEqual(STATE.logins, [])
+
+    def initialize(self, base, version, capabilities):
+        status, body, headers = self.call(base, '/mcp', {
+            'jsonrpc': '2.0', 'id': 1, 'method': 'initialize',
+            'params': {'protocolVersion': version, 'capabilities': capabilities}})
+        return headers.get('Mcp-Session-Id')
+
+    def test_client_that_opens_urls_is_asked_to(self):
+        with self.gateway() as base:
+            self.assertIsNone(self.initialize(base, '2025-11-25', {'elicitation': {}}))
+            self.assertIsNone(self.initialize(base, '2025-06-18',
+                                              {'elicitation': {'url': {}}}))
+            session = self.initialize(base, '2025-11-25',
+                                      {'elicitation': {'form': {}, 'url': {}}})
+            self.assertTrue(session)
+
+            def call(arguments):
+                _, body, _ = self.call(base, '/mcp', {
+                    'jsonrpc': '2.0', 'id': 7, 'method': 'tools/call',
+                    'params': {'name': 'venera_source_login', 'arguments': arguments}},
+                    headers={'Mcp-Session-Id': session})
+                return body
+
+            error = call({'sourceKey': 'src'})['error']
+            self.assertEqual(error['code'], -32042)
+            elicitation, = error['data']['elicitations']
+            self.assertEqual(elicitation['mode'], 'url')
+            self.assertTrue(elicitation['url'].startswith(base + '/login/'))
+            login_id = elicitation['elicitationId']
+            # Checking, or asking for the address, never reopens the page.
+            text = call({'sourceKey': 'src', 'link': True})['result']['content'][0]['text']
+            self.assertEqual(json.loads(text)['loginUrl'], elicitation['url'])
+            # The client retries the refused call, here before the user is
+            # done: it waits for them instead of asking a second time.
+            user = threading.Timer(0.5, self.post, (elicitation['url'], 'right'))
+            user.start()
+            result = call({'sourceKey': 'src'})['result']
+            user.join()
+            self.assertEqual(json.loads(result['content'][0]['text'])['status'], 'logged_in')
+            result = call({'loginId': login_id})['result']
+            self.assertFalse(result['isError'])
+
+    def test_each_link_is_offered_to_the_client_once(self):
+        import login_page
+
+        def worker(message, timeout):
+            if message['op'] == 'source_auth':
+                return {'ok': True, 'data': {'id': 'r1'}}
+            return {'ok': True, 'data': {'state': 'completed', 'result': {
+                'status': 'success', 'data': {'loggedIn': False, 'methods': ['password']}}}}
+
+        links = login_page.LoginLinks(worker, 'http://127.0.0.1:1')
+        links.offer_wait = 0
+        first = links.start('me', 'src', offer=True)
+        second = links.start('me', 'src', offer=True)
+        self.assertNotIn('offered', first)
+        self.assertEqual((second['status'], second['offered']), ('waiting', True))
+        self.assertEqual(second['loginUrl'], first['loginUrl'])
+        for address in ('ftp://host', 'http://user:pw@host', 'http://host/?q=1', 'host:80'):
+            with self.assertRaises(ValueError, msg=address):
+                login_page.check_base_url(address)
+
+    def test_stdio_server_offers_the_same_login(self):
+        import mcp_server
+        with self.gateway() as base:
+            lines = [
+                {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize',
+                 'params': {'protocolVersion': '2025-11-25',
+                            'capabilities': {'elicitation': {'url': {}}}}},
+                {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call',
+                 'params': {'name': 'venera_source_login',
+                            'arguments': {'sourceKey': 'src'}}},
+                {'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call',
+                 'params': {'name': 'venera_source_login',
+                            'arguments': {'loginId': 'no-such-login'}}},
+            ]
+            output = io.StringIO()
+            mcp_server.serve(mcp_server.Gateway(base, self.token),
+                             io.StringIO(''.join(json.dumps(x) + '\n' for x in lines)),
+                             output)
+            replies = [json.loads(x) for x in output.getvalue().splitlines()]
+            self.assertEqual(replies[1]['error']['code'], -32042)
+            self.assertIn('not_found', replies[2]['result']['content'][0]['text'])
 
 
 class CommandListTest(unittest.TestCase):

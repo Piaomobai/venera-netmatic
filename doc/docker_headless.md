@@ -38,7 +38,7 @@ docker compose ps
 
 密钥生成器只创建或保留 `.secrets/api-token`，不打印值，也不会覆盖已有密钥。父目录权限为 `0700`，文件为 `0444`，使 Compose 的非 root 文件密钥挂载可读。该目录和所有常见签名密钥已排除在 Git 和 Docker 构建上下文之外。不要把 `.secrets` 目录设为公共共享目录。
 
-默认 API 仅监听宿主机 `127.0.0.1:8080`。可设置 `VENERA_API_PORT` 更换宿主机端口，或设置 `VENERA_API_TOKEN_FILE` 指向其他密钥文件。远程接入需要自行在前端配置 TLS/访问控制；持有 token 的客户端可执行账号已有权限范围内的下载、删除队列及同步命令，请只交给可信调用方。
+默认 API 仅监听宿主机 `127.0.0.1:8080`。可设置 `VENERA_API_PORT` 更换宿主机端口、`VENERA_API_BIND` 更换监听地址，登录网页的地址用 `VENERA_LOGIN_URL` 设置（见[链接地址](headless_auth.md#链接地址)）。`VENERA_API_TOKEN_FILE` 可指向其他密钥文件。远程接入需要自行在前端配置 TLS/访问控制；持有 token 的客户端可执行账号已有权限范围内的下载、删除队列及同步命令，请只交给可信调用方。
 
 worker 使用容器默认 UTC 时区。每日、每周及 cron 计划按 worker 本地时区计算。需要北京时间时，在 Compose worker 中增加 `environment: {TZ: Asia/Shanghai}`；运行时镜像提供时区数据库。
 
@@ -74,6 +74,7 @@ docker compose -f compose.yaml -f compose.opds.yaml up -d --wait
 |---|---|
 | `GET /healthz` | 网关和 worker 连通性，返回 200 或 503，不返回账号数据 |
 | `POST /v1/source-auth` | 异步源账号操作；凭据只在内存转发，不进入请求日志 |
+| `POST /v1/login-links`、`GET /v1/login-links/<id>` | 生成、查询漫画源登录网页的一次性链接（见[登录网页](headless_auth.md#在网页上输入密码ai-请求登录)） |
 | `GET /v1/status` | worker PID、按优先级统计的排队数、运行请求、查询列表、调度进度、队列限制，以及各漫画源的请求节流状态 `sources` |
 | `POST /v1/commands` | `{"args":["search","source-key","关键词","--page","1"]}`，成功返回 202 和 request ID；加 `?wait=秒数`（0–60）时等待结束，结束则返回 200 及完整结果；可带 `Idempotency-Key` 请求头安全重试 |
 | `GET /v1/requests` | 当前请求和保留中的终态记录摘要，不返回命令参数 |
