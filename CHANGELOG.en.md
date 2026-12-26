@@ -2,7 +2,7 @@
 
 [简体中文](CHANGELOG.md) | **English**
 
-## Unreleased
+## 2.8.11
 
 ### Fixes
 
