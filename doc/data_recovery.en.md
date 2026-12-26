@@ -34,7 +34,7 @@ When the download queue file holds nothing readable, it is renamed and kept too 
 
 ## Restoring local downloads
 
-The app also records the id, source, title, and chapters of every comic in the library in `local_index.json` in the app data folder. Restoring lists the comics from this record: favorites, history, and image favorites still open the same comic, downloads still belong to their comic source, and comics that were imported in place outside the storage folder are listed again too.
+The app also records the id, source, title, and chapters of every comic in the library in `local_index.db` in the app data folder. Restoring lists the comics from this record: favorites, history, and image favorites still open the same comic, downloads still belong to their comic source, and comics that were imported in place outside the storage folder are listed again too.
 
 Without this record (for example when the file is lost), comics are matched by title: a comic gets its old id back when favorites and history know only one comic by that name and the library folder holds only one. For a download, the comic source must also be installed, and the source folder and author must agree. A comic with a shared name or no match is listed as a local comic with an id that favorites and history have never used.
 

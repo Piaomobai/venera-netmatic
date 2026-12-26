@@ -108,9 +108,14 @@ void main() {
   }
 
   /// local.db is found empty at the next start.
-  Future<void> damageCatalog() async {
-    await Future<void>.delayed(Duration.zero);
+  Future<void> damageCatalog({bool withRecord = false}) async {
     File(p.join(tmp.path, 'local.db')).writeAsBytesSync([]);
+    if (withRecord) {
+      for (final suffix in ['', '-wal', '-shm']) {
+        final file = File(p.join(tmp.path, 'local_index.db$suffix'));
+        if (file.existsSync()) file.deleteSync();
+      }
+    }
     await local.openLibrary();
     expect(local.count, 0);
   }
@@ -183,13 +188,13 @@ void main() {
     await restoreTest(tester, () async {
       await store(comic('4', 'Kept', 'Kept'));
       await store(comic('8', 'Removed', 'Removed'));
-      await Future<void>.delayed(Duration.zero);
       // Removed from the library; its files stay.
       await local.batchDeleteComics(
         [local.find('8', ComicType.local)!],
         false,
         false,
       );
+      // Changes are recorded at once: nothing runs after this but the damage.
       await damageCatalog();
       expect(await const ImportComic().localDownloads(), isTrue);
       expect(local.find('4', ComicType.local)?.title, 'Kept');
@@ -273,10 +278,7 @@ void main() {
       await store(other);
       remember(other);
 
-      await Future<void>.delayed(Duration.zero);
-      final record = File(p.join(tmp.path, 'local_index.json'));
-      if (record.existsSync()) record.deleteSync();
-      await damageCatalog();
+      await damageCatalog(withRecord: true);
       expect(await const ImportComic().localDownloads(), isTrue);
 
       expect(local.find('5', ComicType.local)?.title, 'Alpha');
@@ -299,6 +301,26 @@ void main() {
     });
   });
 
+  testWidgets('a damaged record is started over and filled again', (
+    tester,
+  ) async {
+    await restoreTest(tester, () async {
+      await store(comic('7', 'Kept', 'Kept'));
+      for (final suffix in ['-wal', '-shm']) {
+        final file = File(p.join(tmp.path, 'local_index.db$suffix'));
+        if (file.existsSync()) file.deleteSync();
+      }
+      File(
+        p.join(tmp.path, 'local_index.db'),
+      ).writeAsStringSync('not a database' * 100);
+      await local.openLibrary();
+      expect(local.find('7', ComicType.local)?.title, 'Kept');
+      await damageCatalog();
+      expect(await const ImportComic().localDownloads(), isTrue);
+      expect(local.find('7', ComicType.local)?.title, 'Kept');
+    });
+  });
+
   testWidgets('a new book does not take the id of a lost one', (tester) async {
     await restoreTest(tester, () async {
       final lost = comic('41', 'Lost', 'Lost');
@@ -307,8 +329,7 @@ void main() {
       await damageCatalog();
       // Imported before (or instead of) restoring.
       expect(int.parse(local.findValidId(ComicType.local)), greaterThan(41));
-      await Future<void>.delayed(Duration.zero);
-      File(p.join(tmp.path, 'local_index.json')).deleteSync();
+      await damageCatalog(withRecord: true);
       expect(int.parse(local.findValidId(ComicType.local)), greaterThan(41));
     });
   });

@@ -240,51 +240,14 @@ class LocalManager with ChangeNotifier {
   bool _catalogIsStandIn = false;
 
   LibraryRecord? _record;
-  final _removedFromRecord = <(int, String)>{};
-  bool _recordPending = false;
-
-  /// Rewrites [LibraryRecord] once the current run of changes is over.
-  void _recordLater() {
-    if (_recordPending) return;
-    _recordPending = true;
-    scheduleMicrotask(_writeRecord);
-  }
-
-  void _writeRecord() {
-    if (!_recordPending) return;
-    _recordPending = false;
-    final record = _record;
-    // A stand-in lives on a disk that is full or behind a locked file.
-    if (record == null || _catalogIsStandIn) return;
-    try {
-      final comics = [
-        for (final row in _db.select('SELECT * FROM comics'))
-          LocalComic.fromRow(row),
-      ];
-      if (comics.isEmpty && _removedFromRecord.isEmpty) return;
-      if (record.update(comics, _removedFromRecord)) {
-        _removedFromRecord.clear();
-      }
-    } catch (e, s) {
-      Log.error('Library record', 'Not updated: $e', s);
-    }
-  }
-
-  void _forget(String id, ComicType type) {
-    _removedFromRecord.add((type.value, id));
-    _recordLater();
-  }
 
   /// Comics the library listed before that it no longer does, although nobody
   /// removed them.
   List<LocalComic> lostComics() {
     final registered = registeredDirectoryLookup();
     return [
-      for (final comic in _record?.read() ?? const <LocalComic>[])
-        if (find(comic.id, comic.comicType) == null &&
-            !registered(comic.directory) &&
-            !_removedFromRecord.contains((comic.comicType.value, comic.id)))
-          comic,
+      for (final comic in _record?.lost() ?? const <LocalComic>[])
+        if (!registered(comic.directory)) comic,
     ];
   }
 
@@ -442,7 +405,7 @@ class LocalManager with ChangeNotifier {
         [FilePath.relativeTo(oldRoot, dir), row['id'], row['comic_type']],
       );
     }
-    _recordLater();
+    _record?.saveAll();
     for (final task in downloadingTasks) {
       final taskPath = task.path;
       if (taskPath != null && p.isWithin(oldRoot, taskPath)) {
@@ -558,7 +521,8 @@ class LocalManager with ChangeNotifier {
     );
     _db = opened.db;
     _catalogIsStandIn = opened.location.isStandIn;
-    _record = LibraryRecord(App.dataPath);
+    // A stand-in is not the library that the record copies.
+    _record = _catalogIsStandIn ? null : LibraryRecord.open(_db, App.dataPath);
     unavailablePath = null;
     String? chosen;
     final record = File(FilePath.join(App.dataPath, 'local_path'));
@@ -601,7 +565,6 @@ class LocalManager with ChangeNotifier {
     // An empty path means the chosen folder is no longer known.
     if (recordLost) unavailablePath = '';
     _checkNoMedia();
-    _recordLater();
   }
 
   static void _prepare(Database db) {
@@ -643,14 +606,10 @@ class LocalManager with ChangeNotifier {
     );
     var highest = (res.first[0] as int?) ?? 0;
     if (type == ComicType.local) {
-      final used = [
-        for (final comic in _record?.read() ?? const <LocalComic>[])
-          if (comic.comicType == type) comic.id,
-        for (final reference in comicReferences())
-          if (reference.type == type) reference.id,
-      ];
-      for (final id in used) {
-        highest = max(highest, int.tryParse(id) ?? 0);
+      highest = max(highest, _record?.highestId(type.value) ?? 0);
+      for (final reference in comicReferences()) {
+        if (reference.type != type) continue;
+        highest = max(highest, int.tryParse(reference.id) ?? 0);
       }
     }
     return (highest + 1).toString();
@@ -689,8 +648,7 @@ class LocalManager with ChangeNotifier {
         originalSourceKey,
       ],
     );
-    _removedFromRecord.remove((comic.comicType.value, id ?? comic.id));
-    _recordLater();
+    _record?.save(id ?? comic.id, comic.comicType.value);
     notifyListeners();
   }
 
@@ -699,7 +657,7 @@ class LocalManager with ChangeNotifier {
       id,
       comicType.value,
     ]);
-    _forget(id, comicType);
+    _record?.remove(id, comicType.value);
     notifyListeners();
   }
 
@@ -744,13 +702,12 @@ class LocalManager with ChangeNotifier {
       'UPDATE comics SET source_key = ? WHERE id = ? AND comic_type = ?;',
       [key, id, comicType.value],
     );
-    _recordLater();
+    _record?.save(id, comicType.value);
     notifyListeners();
   }
 
   @override
   void dispose() {
-    _writeRecord();
     super.dispose();
     _db.dispose();
   }
@@ -1384,13 +1341,13 @@ class LocalManager with ChangeNotifier {
         'UPDATE comics SET downloadedChapters = ? WHERE id = ? AND comic_type = ?;',
         [jsonEncode(newDownloadedChapters), c.id, c.comicType.value],
       );
-      _recordLater();
+      _record?.save(c.id, c.comicType.value);
     } else {
       _db.execute('DELETE FROM comics WHERE id = ? AND comic_type = ?;', [
         c.id,
         c.comicType.value,
       ]);
-      _forget(c.id, c.comicType);
+      _record?.remove(c.id, c.comicType.value);
     }
     var shouldRemovedDirs = <Directory>[];
     for (var chapter in chapters) {
@@ -1439,7 +1396,7 @@ class LocalManager with ChangeNotifier {
     }
     _db.execute('COMMIT;');
     for (var c in comics) {
-      _forget(c.id, c.comicType);
+      _record?.remove(c.id, c.comicType.value);
     }
 
     var comicIDs = comics.map((e) => ComicID(e.comicType, e.id)).toList();

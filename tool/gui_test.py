@@ -468,7 +468,7 @@ def restore_library_keeps_links(app, _):
 
 @scenario('损坏：正常用过再坏掉，找回的漫画和原来一模一样，删掉的不回来')
 def restore_library_from_record(app, _):
-    """App 平时会把书库另记在 local_index.json，坏掉时照它找回；同名的、放在别处的也分得清。"""
+    """App 平时会把书库另记在 local_index.db，坏掉时照它找回；同名的、放在别处的也分得清。"""
     downloaded_library(app)
     outside = app.home / '别处/丁'
     put_images(outside, 'cover.png', '1.png')
@@ -506,18 +506,29 @@ def damaged_record(how):
         downloaded_library(app)
         opened(app)
         app.close()
-        record = app.data / 'local_index.json'
-        good = json.loads(record.read_text())
-        check(len(good['comics']) == 3, f'书库的备用记录应有 3 本：{good}')
-        how(record)
+        record = app.data / 'local_index.db'
+        entries = 'select * from comics order by comic_type, id'
+
+        def spoil():
+            for suffix in ('-wal', '-shm'):
+                pathlib.Path(f'{record}{suffix}').unlink(missing_ok=True)
+            how(record)
+
+        def read_record():  # 关掉时 WAL 里的内容并入主文件，之后才能只弄坏主文件
+            with contextlib.closing(sqlite3.connect(record)) as db:
+                return db.execute(entries).fetchall()
+
+        good = read_record()
+        check(len(good) == 3, f'书库的备用记录应有 3 本：{good}')
+        spoil()
         opened(app)
         visit_every_page(app)
         expect_notice(app)
         restart(app)
-        check(json.loads(record.read_text()) == good, '备用记录坏了以后没有重新写好')
+        check(read_record() == good, '备用记录坏了以后没有重新写好')
         # 两个一起坏，也要能打开并找回漫画。
         app.close()
-        how(record)
+        spoil()
         garbage(app.data / 'local.db')
         opened(app)
         app.tap('恢复本地下载')
@@ -526,7 +537,7 @@ def damaged_record(how):
 
 
 for _kind, _how in {'乱码': garbage, '空文件': empty, '写到一半': half}.items():
-    SCENARIOS[f'损坏：local_index.json（{_kind}），以及和书库一起坏'] = damaged_record(_how)
+    SCENARIOS[f'损坏：local_index.db（{_kind}），以及和书库一起坏'] = damaged_record(_how)
 
 
 @scenario('损坏：找回漫画时有两本同名，分不清就不能指到另一本')
