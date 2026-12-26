@@ -61,6 +61,7 @@ class FakeDownload extends DownloadTask {
   @override
   void pause() {
     running = false;
+    notifyListeners();
     if (!run.isCompleted) run.complete();
   }
 
@@ -439,6 +440,32 @@ void main() {
       expect(result.code, 'invalid_arguments');
       result = await run(['downloads', 'pause', 'local', 'missing']);
       expect(result.code, 'not_found');
+    });
+
+    test('pause stops a running download at once', () async {
+      final tasks = local.downloadingTasks;
+      final a = FakeDownload('a', tasks);
+      tasks.add(a);
+      addTearDown(tasks.clear);
+      final done = CliDownloadQueue(
+        tasks: () => tasks,
+        flush: () async {},
+        jobs: CliJobs(temp.path),
+        control: CliControl(),
+        report: (_) {},
+      ).drain();
+      await until(() => a.running);
+      final paused = run(['downloads', 'pause', 'local', 'a']);
+      await until(() => a.held);
+      expect(a.running, isFalse);
+      // Unpaused before the queue has looked at it again: not a failure.
+      a.held = false;
+      await paused;
+      await until(() => a.starts == 2);
+      a.finish();
+      final result = await done;
+      expect(result.exitCode, 0, reason: result.message);
+      expect((result.data as Map)['completed'], 1);
     });
 
     test('a queued comic keeps its pause after a restart', () {

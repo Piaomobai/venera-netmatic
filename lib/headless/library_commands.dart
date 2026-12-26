@@ -732,8 +732,10 @@ extension HeadlessLibraryCommands on HeadlessCommands {
         message: pause ? 'Already paused.' : 'This download is not paused.',
       );
     }
-    // A running queue notices the flag and stops or picks up the download.
+    // Stopped here, not when the running queue next looks: by then a nearly
+    // finished comic would be complete. The queue goes on with the next one.
     task.held = pause;
+    if (pause && !task.isPaused) task.pause();
     await local.saveCurrentDownloadingTasks();
     await local.flushDownloadingTasks();
     // A new start gets all its attempts again.
