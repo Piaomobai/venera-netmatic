@@ -6,6 +6,7 @@
 
 ### New
 
+- **Manage NAS and settings with AI**: Headless can add, change, and remove NAS connections, configure WebDAV sync, and read and write app and comic source settings. See [Headless settings commands](doc/headless_settings.en.md).
 - **AI and API clients can log in**: comic source login, and adding a Komga, Kavita, or OPDS library that needs a password, work through the MCP `venera_command` tool or `/v1/commands`, with the password in `secrets`.
 - **Read-only tokens**: the MCP tool list includes download queue queries and query commands, and `help` lists only the commands the token may use.
 - **help**: over the resident service, `help` no longer lists the credential options that only a one-shot CLI accepts, and says which commands take `secrets`.

@@ -6,6 +6,7 @@
 
 ### 新增
 
+- **用 AI 管理 NAS 和设置**　Headless 可以添加、修改、删除 NAS，设置 WebDAV 同步，读写 App 设置和漫画源设置，见 [Headless 设置命令](doc/headless_settings.md)。
 - **AI 和 API 可以登录**　漫画源登录、添加需要密码的 Komga、Kavita、OPDS 书库，可以通过 MCP 的 `venera_command` 或 `/v1/commands` 完成，密码放在 `secrets` 里。
 - **只读 token**　MCP 工具列表包含下载队列查询和查询类命令，`help` 只列出可用的命令。
 - **help**　常驻服务的 `help` 不再列出只有一次性 CLI 能用的凭据选项，并说明哪些命令需要 `secrets`。
