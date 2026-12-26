@@ -536,7 +536,8 @@ def damaged_record(how):
     return run
 
 
-for _kind, _how in {'乱码': garbage, '空文件': empty, '写到一半': half}.items():
+for _kind, _how in {'乱码': garbage, '空文件': empty, '写到一半': half,
+                    '别的表结构': other_schema, '中间页损坏': one_bad_page}.items():
     SCENARIOS[f'损坏：local_index.db（{_kind}），以及和书库一起坏'] = damaged_record(_how)
 
 
@@ -707,6 +708,39 @@ def locked_database(name):
 
 for _name in ('cache.db', 'history.db', 'local.db', 'local_favorite.db', 'cookie.db', 'scheduler.db'):
     SCENARIOS[f'被其他程序锁住：{_name}'] = locked_database(_name)
+
+
+@scenario('被其他程序锁住：local_index.db，放开后记录会补齐')
+def locked_record(app, _):
+    with_more_comics(app)
+    opened(app)
+    app.close()
+    db = sqlite3.connect(app.data / 'local_index.db', isolation_level=None)
+    try:
+        db.execute('PRAGMA locking_mode = EXCLUSIVE')
+        db.execute('BEGIN EXCLUSIVE')
+        opened(app, timeout=30)
+        expect_library(app, 2, 4)
+        expect_notice(app)
+        app.tap('本地')
+        app.long_press('第三本')
+        app.click_at(874, 62)  # 右上角的更多
+        app.tap('删除')
+        app.tap('确认')
+        app.wait_until(lambda: '第三本' not in library(app), '占用期间也能删漫画')
+        app.close()
+    finally:
+        db.close()
+    opened(app)
+    app.close()
+    titles = {title for title, in query(app, 'local_index.db', 'select title from comics')}
+    # 占用期间删掉的那本，文件夹已经没有了，留在记录里也不会被找回来。
+    check(titles - {'第三本'} == {'本機章節漫畫', '本機單本', '第四本'}, f'记录里是 {titles}')
+    garbage(app.data / 'local.db')
+    opened(app)
+    app.tap('恢复本地下载')
+    app.wait_until(lambda: count(app, '本地', 'Local') == 3, '三部漫画回到书库')
+    check('第三本' not in library(app), '删掉的漫画又回来了')
 
 
 # --- 完整流程：假网站加假 NAS -------------------------------------------------
