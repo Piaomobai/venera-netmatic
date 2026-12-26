@@ -83,6 +83,11 @@ const List<JmPromotedRanking> jmPromotedRankings = <JmPromotedRanking>[
   JmPromotedRanking("promote_another", "其他更新", <String>["其他更新"]),
 ];
 
+/// A script that computes its page count from a missing field returns NaN.
+/// That means "unknown", and NaN cannot be written to JSON.
+Object? _pageCount(Object? value) =>
+    value is double && !value.isFinite ? null : value;
+
 class ComicSourceParser {
   /// comic source key
   String? _key;
@@ -423,7 +428,7 @@ class ComicSourceParser {
                   res["comics"].length,
                   (index) => Comic.fromJson(res["comics"][index], _key!),
                 ),
-                subData: res["maxPage"],
+                subData: _pageCount(res["maxPage"]),
               );
             } catch (e, s) {
               Log.error("Network", "$e\n$s");
@@ -498,7 +503,7 @@ class ComicSourceParser {
                 );
               }
             }
-            return Res(list, subData: res['maxPage']);
+            return Res(list, subData: _pageCount(res['maxPage']));
           } catch (e, s) {
             Log.error("Network", "$e\n$s");
             return Res.error(e.toString());
@@ -730,7 +735,7 @@ class ComicSourceParser {
                 res["comics"].length,
                 (index) => Comic.fromJson(res["comics"][index], _key!),
               ),
-              subData: res["maxPage"],
+              subData: _pageCount(res["maxPage"]),
             );
           } catch (e, s) {
             Log.error("Network", "$e\n$s");
@@ -809,7 +814,7 @@ class ComicSourceParser {
               res["comics"].length,
               (index) => Comic.fromJson(res["comics"][index], _key!),
             ),
-            subData: res["maxPage"],
+            subData: _pageCount(res["maxPage"]),
           );
         } catch (e, s) {
           Log.error("Network", "$e\n$s");
@@ -861,7 +866,7 @@ class ComicSourceParser {
         (res["comics"] as List).length,
         (index) => Comic.fromJson((res["comics"] as List)[index], _key!),
       );
-      return Res(comics, subData: res["maxPage"] ?? 1);
+      return Res(comics, subData: _pageCount(res["maxPage"]) ?? 1);
     } catch (e, s) {
       Log.error("Network", "$e\n$s");
       return Res.error(e.toString());
@@ -920,7 +925,7 @@ class ComicSourceParser {
               res["comics"].length,
               (index) => Comic.fromJson(res["comics"][index], _key!),
             ),
-            subData: res["maxPage"],
+            subData: _pageCount(res["maxPage"]),
           );
         } catch (e, s) {
           Log.error("Network", "$e\n$s");
@@ -1046,7 +1051,7 @@ class ComicSourceParser {
                 res["comics"].length,
                 (index) => Comic.fromJson(res["comics"][index], _key!),
               ),
-              subData: res["maxPage"],
+              subData: _pageCount(res["maxPage"]),
             );
           } catch (e, s) {
             Log.error("Network", "$e\n$s");
@@ -1162,7 +1167,7 @@ class ComicSourceParser {
         """);
         return Res(
           (res["comments"] as List).map((e) => Comment.fromJson(e)).toList(),
-          subData: res["maxPage"],
+          subData: _pageCount(res["maxPage"]),
         );
       } catch (e, s) {
         Log.error("Network", "$e\n$s");
@@ -1210,7 +1215,7 @@ class ComicSourceParser {
         """);
         return Res(
           (res["comments"] as List).map((e) => Comment.fromJson(e)).toList(),
-          subData: res["maxPage"],
+          subData: _pageCount(res["maxPage"]),
         );
       } catch (e, s) {
         Log.error("Network", "$e\n$s");
