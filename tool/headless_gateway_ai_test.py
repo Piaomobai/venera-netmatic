@@ -6,6 +6,7 @@ import json
 import os
 import re
 from pathlib import Path
+import re
 import select
 import socketserver
 import subprocess
@@ -19,6 +20,7 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'docker'))
+import ai_filter  # noqa: E402
 import mcp_tools  # noqa: E402
 
 COMICS = [
@@ -36,6 +38,7 @@ class State:
         self.requests = {}
         self.keys = {}
         self.submitted = []
+        self.secrets = []
         self.token = None
 
     def result_for(self, args):
@@ -49,6 +52,12 @@ class State:
         elif args[:2] == ['comic', 'get']:
             data = {'comicId': 'b', 'sourceKey': 'src', 'title': 'Other book',
                     'description': 'About SecretWord', 'tags': {'Tags': ['HiddenTag']}}
+        elif args == ['help']:
+            command = 'help'
+            data = {'commands': [{'command': 'nas list'}, {'command': 'libraries add'}]}
+        elif args == ['help', 'libraries', 'add']:
+            command = 'help'
+            data = {'command': 'libraries add', 'secrets': {'json': '{}'}}
         elif args[:2] == ['categories', 'list']:
             data = {'items': [{'name': 'HiddenTag'}, {'name': 'Visible'}]}
         else:
@@ -69,6 +78,8 @@ class Worker(socketserver.StreamRequestHandler):
         elif message['op'] == 'submit':
             args = message['args']
             key = message.get('idempotencyKey')
+            if 'secrets' in message:
+                STATE.secrets.append(message['secrets'])
             if key and key in STATE.keys:
                 request_id = STATE.keys[key]
             else:
@@ -378,6 +389,103 @@ class GatewayAiTest(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+
+    def mcp(self, base, name, arguments, token=None):
+        _, body, _ = self.call(base, '/mcp', {
+            'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+            'params': {'name': name, 'arguments': arguments}}, token)
+        return body['result']['isError'], json.loads(body['result']['content'][0]['text'])
+
+    def read_only_config(self):
+        return self.write_config({
+            'profiles': {'ro': {'readOnly': True}},
+            'tokens': [{'tokenFile': str(self.root / 'strict'), 'profile': 'ro'}]})
+
+    def test_secrets_travel_beside_the_args(self):
+        account = {'username': 'u', 'password': 'p'}
+        login = ['sources', 'login', 'src']
+        with self.gateway('--config-file', str(self.read_only_config())) as base:
+            error, _ = self.mcp(base, 'venera_command', {'args': login, 'secrets': account})
+            self.assertFalse(error)
+            # Models sometimes send the object as text.
+            self.mcp(base, 'venera_command', {'args': login, 'secrets': json.dumps(account)})
+            status, _, _ = self.call(base, '/v1/commands?wait=5',
+                                     {'args': login, 'secrets': account})
+            self.assertEqual(status, 200)
+            self.assertEqual(STATE.secrets, [account] * 3)
+            self.assertEqual(STATE.submitted, [login] * 3)
+            status, _, _ = self.call(base, '/v1/commands', {'args': login, 'secrets': 'p'})
+            self.assertEqual(status, 400)
+            status, body, _ = self.call(base, '/v1/commands',
+                                        {'args': login, 'secrets': account}, self.strict)
+            self.assertEqual((status, body['code']), (403, 'read_only'))
+            error, body = self.mcp(base, 'venera_command',
+                                   {'args': login, 'secrets': account}, self.strict)
+            self.assertEqual((error, body['code']), (True, 'read_only'))
+            self.assertEqual(len(STATE.submitted), 3)
+
+    def test_read_only_token_is_offered_what_it_may_call(self):
+        with self.gateway('--config-file', str(self.read_only_config())) as base:
+            _, body, _ = self.call(base, '/mcp', {'jsonrpc': '2.0', 'id': 1,
+                                                  'method': 'tools/list'}, self.strict)
+            tools = {t['name']: t for t in body['result']['tools']}
+            self.assertNotIn('venera_download', tools)
+            actions = tools['venera_downloads']['inputSchema']['properties']['action']
+            self.assertEqual(actions['enum'], ['list', 'status'])
+            command = tools['venera_command']
+            self.assertNotIn('secrets', command['inputSchema']['properties'])
+            self.assertTrue(command['annotations']['readOnlyHint'])
+            self.assertIn('nas list', command['description'])
+            self.assertNotIn('nas upload', command['description'])
+            error, _ = self.mcp(base, 'venera_downloads', {'action': 'list'}, self.strict)
+            self.assertFalse(error)
+            error, data = self.mcp(base, 'venera_downloads', {'action': 'start'}, self.strict)
+            self.assertEqual((error, data['code']), (True, 'read_only'))
+            self.assertEqual(STATE.submitted, [['downloads', 'list']])
+            # The main token keeps the full tools.
+            _, body, _ = self.call(base, '/mcp', {'jsonrpc': '2.0', 'id': 1,
+                                                  'method': 'tools/list'})
+            tools = {t['name']: t for t in body['result']['tools']}
+            actions = tools['venera_downloads']['inputSchema']['properties']['action']
+            self.assertIn('start', actions['enum'])
+            self.assertIn('secrets', tools['venera_command']['inputSchema']['properties'])
+
+    def test_read_only_help_lists_only_read_commands(self):
+        with self.gateway('--config-file', str(self.read_only_config())) as base:
+            _, data = self.mcp(base, 'venera_command', {'args': ['help']}, self.strict)
+            self.assertEqual(data['commands'], [{'command': 'nas list'}])
+            _, data = self.mcp(base, 'venera_command',
+                               {'args': ['help', 'libraries', 'add']}, self.strict)
+            self.assertEqual((data['allowed'], 'secrets' in data), (False, False))
+            _, body, _ = self.call(base, '/v1/commands?wait=5', {'args': ['help']}, self.strict)
+            self.assertEqual(body['data']['result']['data']['commands'], [{'command': 'nas list'}])
+            _, data = self.mcp(base, 'venera_command', {'args': ['help']})
+            self.assertEqual(len(data['commands']), 2)
+
+
+class CommandListTest(unittest.TestCase):
+    """The gateway parses commands itself to stop read-only tokens, so its lists
+    must follow the Dart parser."""
+
+    source = (ROOT / 'lib/headless/cli.dart').read_text('utf-8')
+
+    def block(self, start, end):
+        return self.source.split(start, 1)[1].split(end, 1)[0]
+
+    def test_every_command_is_classified(self):
+        specs = set(re.findall(r"^    '([a-z -]+)': \(", self.block(
+            'static const specs', 'factory CliRequest.parse'), re.M))
+        self.assertGreater(len(specs), 40)
+        self.assertEqual(ai_filter.READ_COMMANDS & ai_filter.WRITE_COMMANDS, frozenset())
+        self.assertEqual(specs, ai_filter.READ_COMMANDS | ai_filter.WRITE_COMMANDS)
+
+    def test_flags_and_one_word_commands_match_the_parser(self):
+        flags = set(re.findall(r"'([a-z-]+)'", self.block('static const _flags = {', '};')))
+        self.assertEqual(flags, mcp_tools._FLAGS)
+        specs = self.block('static const specs', 'factory CliRequest.parse')
+        single = {n for n in re.findall(r"^    '([a-z-]+)': \(", specs, re.M)}
+        self.assertEqual(single, mcp_tools._SINGLE_COMMANDS)
 
 
 class McpUnusualInputTest(unittest.TestCase):

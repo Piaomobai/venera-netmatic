@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+### New
+
+- **AI and API clients can log in**: comic source login, and adding a Komga, Kavita, or OPDS library that needs a password, work through the MCP `venera_command` tool or `/v1/commands`, with the password in `secrets`.
+- **Read-only tokens**: the MCP tool list includes download queue queries and query commands, and `help` lists only the commands the token may use.
+- **help**: over the resident service, `help` no longer lists the credential options that only a one-shot CLI accepts, and says which commands take `secrets`.
+
 ### Fixes
 
 - **Damaged databases**: with a damaged reading history, favorites, or local library list, the home page showed only a database error, and an emptied one was opened as brand-new data. The original is now renamed and kept, the app stays usable, and the home page offers to restore from WebDAV, restore local downloads, import a backup, or save the original.

@@ -98,7 +98,7 @@ Docker 部署时 worker 和网关已由 Compose 启动，见 [Docker 与 Headles
 }
 ```
 
-Windows 将 `python3` 换成 `python`，路径改用 `C:\\...` 写法。加 `--read-only` 时只公开只读工具，经 `venera_command` 提交写入命令或用 `venera_request` 取消写入请求也会返回 `read_only`（详见下文“只读 token”）。网关地址是本机回环地址时不走系统代理。也可以用环境变量 `VENERA_API_URL`、`VENERA_API_TOKEN_FILE` 代替参数。
+Windows 将 `python3` 换成 `python`，路径改用 `C:\\...` 写法。加 `--read-only` 时只公开只读工具，经 `venera_command`、`venera_downloads` 提交写入命令或用 `venera_request` 取消写入请求也会返回 `read_only`（详见下文“只读 token”）。网关地址是本机回环地址时不走系统代理。也可以用环境变量 `VENERA_API_URL`、`VENERA_API_TOKEN_FILE` 代替参数。
 
 ### 第二步（MCP HTTP）：使用 `/mcp`
 
@@ -127,11 +127,28 @@ Windows 将 `python3` 换成 `python`，路径改用 `C:\\...` 写法。加 `--r
 | `venera_favorite` | `favorites add/remove/move` | 加入、移除、移动本地收藏（写入） |
 | `venera_favorite_folder` | `favorites create-folder/delete-folder/rename-folder` | 收藏夹管理（写入） |
 | `venera_download` | `downloads add --enqueue-only` | 加入下载队列（写入） |
-| `venera_downloads` | `downloads list/status/start/stop/resume` | 下载队列与托管下载会话；`list`、`status` 可带 `offset`、`limit` 翻页（写入工具；只读 token 看不到它，可改用 `venera_command` 提交 `["downloads","list"]` 或 `["downloads","status"]`） |
+| `venera_downloads` | `downloads list/status/start/stop/resume` | 下载队列与托管下载会话；`list`、`status` 可带 `offset`、`limit` 翻页（只读 token 只能用这两个动作） |
 | `venera_request` | 请求查询 / 取消 | 查询或取消之前未完成的请求 |
-| `venera_command` | 任意命令 | 以 `args` 数组提交 CLI 命令，适合未单独封装的功能 |
+| `venera_command` | 任意命令 | 以 `args` 数组提交 CLI 命令，适合未单独封装的功能；需要密码或密钥的命令另传 `secrets`（只读 token 只能提交查询类命令） |
 
 每个工具最多等待约 25 秒。到期仍未完成时返回 `state: running` 和 `requestId`，之后用 `venera_request` 继续查询，不需要重新提交。结果中的错误按下文“错误与重试”的格式返回，`isError` 为 true。
+
+### 登录与需要密码的命令
+
+需要密码或密钥的命令，把它们放进与 `args` 并列的 `secrets` 对象，不要写进 `args`。`help <命令>` 返回的 `secrets` 字段说明各命令接受的内容。
+
+| 命令 | `secrets` |
+|---|---|
+| `sources login <sourceKey>` | `{"username":"…","password":"…"}` 或 `{"cookies":["…"]}`（顺序见 `sources list` 的 `cookieFields`） |
+| `libraries add <opds\|komga\|kavita> <名称> <地址>` | `{"apiKey":"…"}` 和/或 `{"username":"…","password":"…"}`；无需认证的目录不传 |
+
+MCP 调用 `venera_command`：
+
+```json
+{"args": ["sources", "login", "picacg"], "secrets": {"username": "账号", "password": "密码"}}
+```
+
+HTTP API 的 `POST /v1/commands` 使用同样的正文。`secrets` 只在内存中转给 worker，不写入请求日志，也不出现在结果里；worker 中途重启时该请求标为 `interrupted`，需带 `secrets` 重新提交。带 `secrets` 的请求不能同时带 `Idempotency-Key`。经 AI 客户端传入的密码会留在它的对话记录中；不希望如此时，使用 [`/v1/source-auth`](headless_auth.md#常驻服务api) 或 CLI。
 
 ## 等待结果
 
@@ -263,7 +280,7 @@ HTTP 状态码与 `Retry-After` 响应头：
 
 ### 只读 token
 
-`readOnly` 为 true 的 token 只能提交查询类命令（搜索、详情、书库、队列状态、作业等），写入命令返回 403 `read_only`，也不能取消写入请求。MCP 的 `tools/list` 只列出只读工具。适合交给不完全信任的 AI 客户端。
+`readOnly` 为 true 的 token 只能提交查询类命令（搜索、详情、书库、队列状态、作业、NAS 与定时任务列表等），写入命令返回 403 `read_only`，也不能取消写入请求。MCP 的 `tools/list` 列出只读工具，其中 `venera_downloads` 只有 `list`、`status`，`venera_command` 只接受查询类命令；`help` 也只列出这些命令。适合交给不完全信任的 AI 客户端。
 
 ### 为不同客户端设置不同规则
 

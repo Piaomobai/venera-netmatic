@@ -324,7 +324,7 @@ echo '{"apiKey":"xxxx"}' | ./venera_netmatic --headless --json \
 ./venera_netmatic --headless --json libraries remove komga_1a2b3c4d5e
 ```
 
-- `libraries add <opds|komga|kavita> <名称> <地址>`：凭据 JSON（`apiKey`、`username`、`password`）用 `--credentials-file`（权限 0600/0400）或 `--credentials-stdin` 传入，先测试连接再保存，返回的 `sourceKey` 可用于 `search`、`categories get`、`comic get`、`multi-search`、`downloads add` 等所有漫画源命令。服务模式不接受凭据选项，需要认证的服务器请在 GUI 中配置后导入，或暂停 worker 用一次性 CLI 添加。
+- `libraries add <opds|komga|kavita> <名称> <地址>`：凭据 JSON（`apiKey`、`username`、`password`）用 `--credentials-file`（权限 0600/0400）或 `--credentials-stdin` 传入，先测试连接再保存，返回的 `sourceKey` 可用于 `search`、`categories get`、`comic get`、`multi-search`、`downloads add` 等所有漫画源命令。通过常驻服务、HTTP API 或 MCP 添加时，改为随请求传入 [`secrets`](headless_ai.md#登录与需要密码的命令)。
 - `libraries refresh` 重新读取书库列表（分类），`libraries remove` 删除连接并保留已下载漫画。
 - `service serve --opds-listen 0.0.0.0:8081 --opds-credentials-file /private/opds.json`（或环境变量 `VENERA_OPDS_LISTEN`、`VENERA_OPDS_CREDENTIALS_FILE`）在 worker 内启动只读 OPDS 目录，供 KOReader、Panels、Chunky 等阅读器读取本地书库和 NAS 书库；监听非回环地址时必须提供凭据。
 

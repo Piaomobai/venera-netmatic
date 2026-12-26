@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:venera_netmatic/foundation/remote_library/remote_library.dart';
 
 import 'cli.dart';
@@ -59,11 +57,10 @@ class RemoteLibraryCommands {
             exitCode: 2,
           );
         }
-        final secrets =
-            request.options.containsKey('credentials-file') ||
-                request.options.containsKey('credentials-stdin')
-            ? _parseSecrets(await SourceCredentials.readInput(request, control))
-            : const <String, String>{};
+        final given = await readSecrets(request, control);
+        final secrets = given == null
+            ? const <String, String>{}
+            : _librarySecrets(given);
         final connection = RemoteLibraryConnection.create(
           name: args[1],
           type: type,
@@ -122,16 +119,8 @@ class RemoteLibraryCommands {
   }
 
   /// `{"apiKey": "..."}` and/or `{"username": "...", "password": "..."}`.
-  static Map<String, String> _parseSecrets(List<int> bytes) {
-    Object? json;
-    try {
-      if (bytes.length <= SourceCredentials.maxBytes) {
-        json = jsonDecode(utf8.decode(bytes));
-      }
-    } catch (_) {}
-    if (json is Map &&
-        json.isNotEmpty &&
-        json.keys.every(
+  static Map<String, String> _librarySecrets(Map<String, Object?> json) {
+    if (json.keys.every(
           (k) => const {'username', 'password', 'apiKey'}.contains(k),
         ) &&
         json.values.every((v) => v is String && v.length <= 8192)) {

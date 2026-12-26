@@ -168,6 +168,35 @@ void main() {
     );
   });
 
+  test('help over the service shows secrets, not credential files', () {
+    for (final command in secretCommands.keys) {
+      Map<String, dynamic> help(bool service) => helpData(
+        CliRequest.parse(['help', ...command.split(' ')]),
+        service: service,
+      );
+      List<Object?> names(Map<String, dynamic> data) => [
+        for (final o in data['options'] as List) (o as Map)['name'],
+      ];
+      expect(names(help(true)), isNot(contains('--credentials-file')));
+      expect(names(help(true)), isNot(contains('--credentials-stdin')));
+      expect((help(true)['secrets'] as Map)['json'], secretCommands[command]);
+      expect(names(help(false)), contains('--credentials-file'));
+      expect(help(false)['secrets'], isNull);
+    }
+    final all = helpData(CliRequest.parse(['help']), service: true);
+    for (final entry in all['commands'] as List) {
+      expect(
+        (entry['options'] as List).toSet().intersection(localOnlyOptions),
+        isEmpty,
+        reason: entry['command'] as String,
+      );
+      expect(
+        entry['secrets'] != null,
+        secretCommands.containsKey(entry['command']),
+      );
+    }
+  });
+
   test('nas unlock accepts only the confirmation flag', () {
     final request = CliRequest.parse(['nas', 'unlock', 'nas-id', '--yes']);
     expect(request.command, 'nas unlock');
