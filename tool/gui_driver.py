@@ -66,6 +66,11 @@ class App:
             )
         self.started = time.monotonic()
 
+    def ended(self):
+        """GTK 或系统库让 App 结束时，原因只会写在标准错误输出里。"""
+        tail = (self.home / 'stdout.log').read_text(errors='replace').splitlines()[-15:]
+        return GuiError(f'App 自己结束了，结束码 {self.process.returncode}；最后的输出：\n' + '\n'.join(tail))
+
     # --- 读画面 -----------------------------------------------------------
 
     def nodes(self):
@@ -115,7 +120,7 @@ class App:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
-                raise GuiError(f'App 自己结束了，结束码 {self.process.returncode}')
+                raise self.ended()
             found = self.find(*wanted)
             if found:
                 return found
@@ -127,7 +132,7 @@ class App:
         deadline = time.monotonic() + timeout
         while not condition():
             if self.process.poll() is not None:
-                raise GuiError(f'App 自己结束了，结束码 {self.process.returncode}')
+                raise self.ended()
             if time.monotonic() > deadline:
                 raise GuiError(f'{timeout} 秒内没有等到{what}；{detail()}')
             time.sleep(0.25)

@@ -10,8 +10,10 @@ import http.server
 import json
 import os
 import pathlib
+import random
 import signal
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
@@ -19,6 +21,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import zlib
 from xml.sax.saxutils import escape
 
 PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jN1sAAAAASUVORK5CYII=')
@@ -33,7 +36,8 @@ class Fixture extends ComicSource {
   async init() { await new Promise(resolve => setTimeout(resolve, 30)); this.ready = true; }
   search = { load: async (query, options, page) => {
     if (!this.ready) throw "not initialized";
-    return {comics: [{id: "book", title: query, cover: "http://127.0.0.1:PORT/image.png", tags: [], description: "fixture"}], maxPage: 3};
+    return {comics: [{id: "book", title: query, cover: "http://127.0.0.1:PORT/image.png", tags: [], description: "fixture"}],
+      maxPage: query === "unknown pages" ? undefined / 10 : 3};
   }};
   comic = {
     loadInfo: async (id) => {
@@ -42,7 +46,8 @@ class Fixture extends ComicSource {
       return {title: id === "locale" ? APP.locale : "Fixture book", subTitle: "Fixture author", cover: "http://127.0.0.1:PORT/image.png",
         description: "local fixture", tags: {author: ["Fixture author"]}, chapters: {one: "One"}};
     },
-    loadEp: async (id, ep) => ({images: ["http://127.0.0.1:PORT/image.png?1", "http://127.0.0.1:PORT/image.png?2"]})
+    loadEp: async (id, ep) => ({images: id === "large" ? ["http://127.0.0.1:PORT/large.png", "http://127.0.0.1:PORT/page.avif"]
+      : ["http://127.0.0.1:PORT/image.png?1", "http://127.0.0.1:PORT/image.png?2"]})
   };
   settings = {
     quality: {title: "Quality", type: "select", default: "high",
@@ -51,6 +56,19 @@ class Fixture extends ComicSource {
   }
 }
 '''
+
+def noise_png(side):
+    """A PNG that does not compress: about 3 * side * side bytes."""
+    def chunk(kind, data):
+        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+    rows = b''.join(b'\0' + random.Random(row).randbytes(side * 3) for row in range(side))
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', side, side, 8, 2, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
+
+
+LARGE_PAGE = noise_png(620)  # 1.1 MB, just below the size at which pages are shrunk
+# Only the header matters: the box size of an AVIF differs between encoders.
+AVIF_PAGE = b'\0\0\0\x20ftypavif' + bytes(500)
 
 class Dav(http.server.BaseHTTPRequestHandler):
     files = {}
@@ -79,6 +97,8 @@ class Dav(http.server.BaseHTTPRequestHandler):
         if key == '/image.png':
             time.sleep(self.image_delay)
             return self.reply(200, PNG, {'Content-Type': 'image/png'})
+        if key in ('/large.png', '/page.avif'):
+            return self.reply(200, LARGE_PAGE if key == '/large.png' else AVIF_PAGE)
         with self.lock:
             data = self.files.get(key)
         self.reply(404 if data is None else 200, data or b'')
@@ -238,6 +258,19 @@ def check_settings(executable, root, profile, run, port, api_script):
         listed = command('settings', 'list', token='read')['data']['result']['data']['settings']
         assert any(item['key'] == 'proxy' for item in listed)
         assert command('nas', 'get', nas['id'], token='read')['data']['result']['data']['name'] == 'MCP'
+        assert command('search', 'fixture', 'unknown pages')['data']['state'] == 'completed'
+        # A page of about 1 MB fits one HTTP and one MCP answer.
+        for number, page in ((1, LARGE_PAGE), (2, AVIF_PAGE)):
+            args = ['comic', 'image', 'fixture', 'large', '--chapter', 'one', '--page', str(number)]
+            shown = command(*args)['data']['result']
+            assert base64.b64decode(shown['data']['image']['base64']) == page, (number, shown.get('code'))
+            call = post('/mcp', {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {
+                'name': 'venera_command', 'arguments': {'args': args}}})
+            content = call['result']['content']
+            if number == 1:
+                assert base64.b64decode(content[0]['data']) == page, content[0].get('text')
+            else:  # AI clients cannot show AVIF: say so instead of sending it
+                assert [item['type'] for item in content] == ['text'] and 'image/avif' in content[0]['text'], content
         for args in (['settings', 'set', 'sni', 'false'], ['nas', 'remove', nas['id'], '--yes'],
                      ['webdav', 'clear', '--yes']):
             command(*args, token='read', status=403)
@@ -487,6 +520,7 @@ def main():
             check_settings(executable, scratch / 'settings', profile, run, port,
                            options.api_script)
             passed.append('NAS, WebDAV, app and source settings from the CLI, HTTP API and MCP')
+            passed.append('A 1 MB page, an AVIF page and an unknown page count over HTTP and MCP')
             # Keep stdout unbuffered when mixing readline() and communicate().
             # TextIOWrapper may prefetch subsequent JSON lines, which
             # communicate() then bypasses while reading the pipe directly.

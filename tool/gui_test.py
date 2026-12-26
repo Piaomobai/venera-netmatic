@@ -174,10 +174,9 @@ def check_upgraded(app):
     visit_every_page(app)
     go(app, '收藏')
     for folder in ('預設\n2', '追更\n1'):
-        check(folder in app.texts(), f'收藏夹不见了：{folder!r}，画面有 {app.texts()}')
+        app.wait_until(lambda: folder in app.texts(), f'收藏夹 {folder!r}', detail=lambda: f'画面有 {app.texts()}')
     go(app, '主页')
-    app.wait_for('定时任务')
-    check(any('已配置 1 个任务' in text for text in app.texts()), '定时任务不见了')
+    app.wait_until(lambda: any('已配置 1 个任务' in text for text in app.texts()), '定时任务')
     # 接着上次的第 2 章第 3 页读，往回翻一页，关掉重开要停在新的位置。
     app.tap('本地')
     app.tap('本機章節漫畫')
@@ -1105,7 +1104,7 @@ def free_displays():
 
 def launch(name, options):
     display = str(options.first_display + list(SCENARIOS).index(name))
-    command = ['xvfb-run', '-n', display, '-s', '-screen 0 1280x800x24', 'dbus-run-session', '--config-file', options.bus_config, '--',
+    command = ['xvfb-run', '-n', display, '-s', '-screen 0 1280x800x24 -noreset', 'dbus-run-session', '--config-file', options.bus_config, '--',
                options.python, sys.argv[0], '--worker', name, '--executable', options.executable]
     if options.previous_executable:
         command += ['--previous-executable', options.previous_executable]
