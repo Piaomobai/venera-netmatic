@@ -35,21 +35,20 @@ final _resolver = MimeTypeResolver()
   ], 'application/x-7z-compressed')
   // rar
   ..addMagicNumber([0x52, 0x61, 0x72, 0x21, 0x1A, 0x07], 'application/vnd.rar')
-  // avif
-  ..addMagicNumber([
-    0x00,
-    0x00,
-    0x00,
-    0x18,
-    0x66,
-    0x74,
-    0x79,
-    0x70,
-    0x61,
-    0x76,
-    0x69,
-    0x66,
-  ], 'image/avif');
+  // avif: an `ftyp` box with the brand `avif` or `avis`. The first four bytes
+  // are the box size, which differs between encoders.
+  ..addMagicNumber(
+    [0, 0, 0, 0, 0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66],
+    'image/avif',
+    mask: _avifMask,
+  )
+  ..addMagicNumber(
+    [0, 0, 0, 0, 0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x73],
+    'image/avif',
+    mask: _avifMask,
+  );
+
+const _avifMask = [0, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255];
 
 FileType detectFileType(List<int> data) {
   var mime = _resolver.lookup('no-file', headerBytes: data);

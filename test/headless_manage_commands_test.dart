@@ -15,6 +15,7 @@ import 'package:venera_netmatic/foundation/notify/webhook_notifier.dart';
 import 'package:venera_netmatic/foundation/res.dart';
 import 'package:venera_netmatic/headless/cli.dart';
 import 'package:venera_netmatic/headless/commands.dart';
+import 'package:venera_netmatic/utils/file_type.dart';
 import 'package:venera_netmatic/headless/jobs.dart';
 import 'package:venera_netmatic/headless/service_queue.dart';
 
@@ -455,6 +456,33 @@ void main() {
     expect(data(saved)['output'], File(output).absolute.path);
     expect(data(saved), isNot(contains('image')));
     expect(await File(output).length(), data(full)['bytes']);
+  });
+
+  test('comic image returns AVIF pages of any header size', () async {
+    // hitomi.la serves a 32 byte `ftyp` box; other encoders write 24 or 28.
+    final avif = [0, 0, 0, 0x20, ...ascii.encode('ftypavif'), 0, 0, 0, 0];
+    final dir = Directory('${temp.path}/local/avif');
+    await dir.create(recursive: true);
+    await File('${dir.path}/1.avif').writeAsBytes(avif);
+    await LocalManager().add(
+      LocalComic(
+        id: 'avif',
+        title: 'Avif',
+        subtitle: '',
+        tags: const [],
+        directory: dir.path,
+        chapters: null,
+        cover: '1.avif',
+        comicType: ComicType.local,
+        downloadedChapters: const [],
+        createdAt: DateTime.now(),
+      ),
+    );
+
+    final page = await run(['comic', 'image', 'local', 'avif']);
+    expect(page.exitCode, 0, reason: page.message);
+    expect(data(page)['mimeType'], 'image/avif');
+    expect(detectFileType(avif).ext, '.avif');
   });
 
   test('comic details and chapters of an imported comic', () async {

@@ -6,6 +6,8 @@
 
 ### 修复
 
+- **AVIF 图片**　部分 AVIF 图片（例如 hitomi.la 的）认不出格式：Headless 的 `comic image` 报“不是可识别的图片”，下载的页面没有扩展名。现在按 AVIF 处理；MCP 客户端显示不了的图片格式返回文字说明。
+- **页数异常的漫画源**　漫画源算出的总页数不是数字时，Headless 的搜索整个失败；现在当作页数未知。
 - **没有设置系统语言的 Linux**　Docker 等没有 `LANG` 的环境里，MangaDex 的标题全部是空的；现在按英文处理。
 - **MangaDex**　搜索和读取被 MangaDex 的机器人验证页挡住（它不接受冒充浏览器的 User-Agent）；对 MangaDex 的请求改为用应用自己的名称。
 - **本地导入的漫画**　Headless 的 `comic get`、`comic chapters`（MCP `venera_comic`）对 `local` 漫画返回“找不到漫画源”；现在读本地书库。章节 ID 写错时报参数错误，不再说漫画源没有安装。
