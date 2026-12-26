@@ -187,6 +187,8 @@ class ServiceQueue {
     'library list',
     'favorites list',
     'history list',
+    'library size',
+    'image-favorites list',
     'data status',
     'jobs list',
     'jobs get',
@@ -195,6 +197,11 @@ class ServiceQueue {
     'downloads status',
     'downloads stop',
     'downloads resume',
+    // These only mark the queue, so they must not wait behind the download
+    // they are meant to pause or reorder.
+    'downloads pause',
+    'downloads unpause',
+    'downloads move',
     'nas list',
     'nas test',
     'nas library',
@@ -265,6 +272,10 @@ class ServiceQueue {
     'history remove',
     'updates mark-read',
     'notify test',
+    'library import',
+    'library restore',
+    'library export',
+    'image-favorites add',
   };
 
   static CliRequest validate(

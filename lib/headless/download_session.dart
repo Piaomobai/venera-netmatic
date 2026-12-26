@@ -79,6 +79,7 @@ class DownloadSession {
       'state': state,
       'enabled': enabled,
       'remaining': pending.length,
+      'paused': pending.where((t) => t.held).length,
       'completed': completed,
       'failed': failed,
       'maxAttempts': maxAttempts,
@@ -102,6 +103,7 @@ class DownloadSession {
             (task) => {
               'sourceKey': task.comicType.sourceKey,
               'comicId': task.id,
+              if (task.held) 'pausedByUser': true,
               ...?_attempts[_key(task)],
             },
           )
@@ -387,9 +389,10 @@ class DownloadSession {
           return;
         }
         final pending = tasks();
-        final eligible = pending
+        final unfinished = pending
             .where((task) => _attempts[_key(task)]?['exhausted'] != true)
             .toList();
+        final eligible = unfinished.where((task) => !task.held).toList();
         if (eligible.isEmpty) {
           final adding = queue.records.values.any(
             (request) =>
@@ -398,6 +401,11 @@ class DownloadSession {
           );
           if (adding) {
             state = 'waiting_enqueue';
+            return;
+          }
+          // Stay enabled, so that `downloads unpause` continues the session.
+          if (unfinished.isNotEmpty) {
+            state = 'waiting_unpause';
             return;
           }
           enabled = false;
@@ -467,7 +475,9 @@ class DownloadSession {
               task.id == request.arguments[1],
         )
         .firstOrNull;
-    if (task == null) return const CliResult(null, status: 'skipped');
+    if (task == null || task.held) {
+      return const CliResult(null, status: 'skipped');
+    }
     return CliDownloadQueue(
       tasks: tasks,
       flush: flush,

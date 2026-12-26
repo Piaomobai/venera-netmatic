@@ -37,6 +37,15 @@ Duration? defaultExecutionTimeout(
   if (['nas upload', 'nas download'].contains(command)) {
     return const Duration(hours: 6);
   }
+  if ([
+    'library import',
+    'library restore',
+    'library export',
+    'library delete',
+  ].contains(command)) {
+    return const Duration(hours: 1);
+  }
+  if (command == 'library size') return const Duration(minutes: 5);
   if (['scheduler run', 'scheduler rundue'].contains(command)) {
     return const Duration(hours: 1);
   }
