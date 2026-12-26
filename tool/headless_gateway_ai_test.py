@@ -659,6 +659,42 @@ class McpArgsTest(unittest.TestCase):
             with self.assertRaises(mcp_tools.ToolError):
                 build(name, args)
 
+    def test_library_tools(self):
+        build = mcp_tools.build_args
+        base = {'sourceKey': 's', 'comicId': '-c'}
+        cases = [
+            ('venera_library_manage', {'action': 'size'}, ['library', 'size']),
+            ('venera_library_manage',
+             {'action': 'delete', **base, 'chapters': ['1'], 'confirm': True},
+             ['library', 'delete', '--chapters', '["1"]', '--yes', '--', 's', '-c']),
+            ('venera_library_manage',
+             {'action': 'import', 'path': '/data/a.cbz', 'noCopy': True},
+             ['library', 'import', '--no-copy', '--', '/data/a.cbz']),
+            ('venera_library_manage', {'action': 'export', **base, 'format': 'pdf'},
+             ['library', 'export', '--format', 'pdf', '--', 's', '-c']),
+            ('venera_library_manage', {'action': 'clearHistory', 'confirm': True},
+             ['history', 'clear', '--yes']),
+            ('venera_queue_item', {'action': 'move', **base, 'position': 'top'},
+             ['downloads', 'move', '--', 's', '-c', 'top']),
+            ('venera_image_favorites',
+             {'action': 'add', **base, 'page': 2, 'chapter': 'e'},
+             ['image-favorites', 'add', '--chapter', 'e', '--', 's', '-c', '2']),
+            ('venera_image_favorites', {'action': 'remove', **base, 'page': 2},
+             ['image-favorites', 'remove', '--page', '2', '--', 's', '-c']),
+        ]
+        for name, params, expected in cases:
+            with self.subTest(name=name, params=params):
+                self.assertEqual(build(name, params), expected)
+        for name, params in (
+            # An argument of another action is refused, not dropped.
+            ('venera_library_manage', {'action': 'size', 'confirm': True}),
+            ('venera_library_manage', {'action': 'export', **base, 'output': '/x'}),
+            ('venera_queue_item', {'action': 'move', **base}),
+        ):
+            with self.subTest(name=name, params=params):
+                with self.assertRaises(mcp_tools.ToolError):
+                    build(name, params)
+
     def test_account_tools(self):
         build = mcp_tools.build_args
         base = {'sourceKey': 's', 'comicId': 'c'}

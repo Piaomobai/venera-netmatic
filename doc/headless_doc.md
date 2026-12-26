@@ -395,6 +395,8 @@ serve 启动后发送 `state: ready` 进度事件，持续检查到期任务，�
 
 详细用法见 [Headless 管理命令](headless_manage.md)。
 
+删除、导入、导出本地漫画，查看占用，暂停和排序下载，清空历史，图片收藏，以及只同步一本漫画到 NAS，见 [Headless 本地书库与下载](headless_library.md)。
+
 ## 更新命令
 
 ```bash
