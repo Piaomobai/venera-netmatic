@@ -248,6 +248,20 @@ class Appdata with Init {
     final dataPath = App.isInitialized
         ? App.dataPath
         : (await getApplicationSupportDirectory()).path;
+    // Read first: a failure below goes on with the defaults, and they must not
+    // replace preferences that are still readable.
+    try {
+      implicitData =
+          await readSettingsFile(
+            File(FilePath.join(dataPath, 'implicitData.json')),
+            implicit: true,
+          ) ??
+          {};
+    } catch (e) {
+      // Never opt back into automatic transfers after a broken preference.
+      implicitData = {'webdavAutoSync': false};
+      Log.error('Appdata', 'Failed to load implicit data', e);
+    }
     final file = File(FilePath.join(dataPath, 'appdata.json'));
     final Map<String, dynamic>? json;
     try {
@@ -265,18 +279,6 @@ class Appdata with Init {
     if ((settings["deviceId"] as String).isEmpty) {
       settings._data["deviceId"] = const Uuid().v4();
       if (App.isInitialized) await saveData(false);
-    }
-    try {
-      implicitData =
-          await readSettingsFile(
-            File(FilePath.join(dataPath, 'implicitData.json')),
-            implicit: true,
-          ) ??
-          {};
-    } catch (e) {
-      // Never opt back into automatic transfers after a broken preference.
-      implicitData = {'webdavAutoSync': false};
-      Log.error('Appdata', 'Failed to load implicit data', e);
     }
   }
 }

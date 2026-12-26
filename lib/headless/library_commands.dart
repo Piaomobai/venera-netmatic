@@ -433,6 +433,7 @@ extension HeadlessLibraryCommands on HeadlessCommands {
       {null: found},
       false,
       onFailed: onFailed,
+      restore: true,
     );
     final data = {
       'imported': added.map(_importedComic).toList(),

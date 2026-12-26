@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:venera_netmatic/components/components.dart';
 import 'package:venera_netmatic/foundation/app.dart';
+import 'package:venera_netmatic/foundation/comic_references.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/comic_type.dart';
 import 'package:venera_netmatic/foundation/favorites.dart';
@@ -162,6 +163,13 @@ class ImportComic {
           var comicDir = Directory(
             FilePath.join(comicSrc.path, comic['DIRNAME'] as String),
           );
+          if (!await comicDir.exists()) {
+            onFailed(
+              comicDir.path,
+              FileSystemException('Folder not found', comicDir.path),
+            );
+            continue;
+          }
           String titleJP = comic['TITLE_JPN'] == null
               ? ""
               : comic['TITLE_JPN'] as String;
@@ -309,11 +317,18 @@ class ImportComic {
     }
     controller.close();
     if (cancelled) return false;
-    return registerComics(imported, false, problem: problem, failed: failed);
+    return registerComics(
+      imported,
+      false,
+      problem: problem,
+      failed: failed,
+      restore: true,
+    );
   }
 
   /// Adds to [found] the comics in the storage folder that the library does
-  /// not list.
+  /// not list. A comic with a [LibraryRecord], or one that favorites and history
+  /// can only mean, comes with the id and source it had; the rest have id '0'.
   Future<void> scanUnregistered(
     List<LocalComic> found, {
     required ImportFailure onFailed,
@@ -323,11 +338,33 @@ class ImportComic {
     // keep titles at the top level. A folder with images at its root is a
     // comic (downloads always write the cover there); any other folder is
     // searched one level deeper.
-    final registered = LocalManager().registeredDirectoryLookup();
+    final local = LocalManager();
+    final recorded = <LocalComic>[];
+    for (final comic in local.lostComics()) {
+      if (isCancelled?.call() ?? false) return;
+      try {
+        final directory = Directory(comic.baseDir);
+        if (comic.directory.isNotEmpty &&
+            await directory.exists() &&
+            !await directory.list().isEmpty) {
+          recorded.add(comic);
+        }
+      } catch (e, s) {
+        Log.error("Import Comic", e.toString(), s);
+        onFailed(comic.baseDir, e);
+      }
+    }
+    final claimed = local.directoryLookup(recorded.map((c) => c.directory));
+    final registered = local.registeredDirectoryLookup();
+    final scanned = <LocalComic>[];
     Future<void> scan(Directory dir, int depth) async {
       await for (var entry in dir.list(followLinks: false)) {
         if (isCancelled?.call() ?? false) return;
-        if (entry is! Directory || registered(entry.path)) continue;
+        if (entry is! Directory ||
+            registered(entry.path) ||
+            claimed(entry.path)) {
+          continue;
+        }
         try {
           var stat = await entry.stat();
           var result = await _checkSingleComic(
@@ -337,7 +374,7 @@ class ImportComic {
             requireRootImage: true,
           );
           if (result != null) {
-            found.add(result);
+            scanned.add(result);
           } else if (depth < 2 && !await _hasRootImage(entry)) {
             await scan(entry, depth + 1);
           }
@@ -348,7 +385,21 @@ class ImportComic {
       }
     }
 
-    await scan(LocalManager().directory, 0);
+    await scan(local.directory, 0);
+    found.addAll(recorded);
+    final others = [
+      for (final comic in local.getComics(LocalSortType.timeAsc))
+        comic.directory,
+      for (final comic in recorded) comic.directory,
+    ];
+    found.addAll(
+      matchReferences(
+        scanned,
+        others: others,
+        references: comicReferences(),
+        taken: {for (final c in recorded) (c.comicType.value, c.id)},
+      ),
+    );
   }
 
   /// The comic in [directory], or every comic in its subfolders when [single]
@@ -588,20 +639,37 @@ class ImportComic {
 
   /// Adds [importedComics] to the library and to their favorites folders,
   /// first copying them into the storage folder when [copy] is true. Returns
-  /// the added comics with their new ids.
+  /// the added comics with their new ids. With [restore], comics that come with
+  /// an id keep it.
   Future<List<LocalComic>> register(
     Map<String?, List<LocalComic>> importedComics,
     bool copy, {
     required ImportFailure onFailed,
+    bool restore = false,
   }) async {
     LocalManager().requireCatalog();
     if (copy) {
       importedComics = await _copyComicsToLocalDir(importedComics, onFailed);
     }
     final added = <LocalComic>[];
+    bool keepsId(LocalComic comic) =>
+        restore &&
+        comic.id != '0' &&
+        LocalManager().find(comic.id, comic.comicType) == null;
+    // Those that keep their id go first, so no new id can be one of theirs.
+    int? next;
     for (var folder in importedComics.keys) {
-      for (var comic in importedComics[folder]!) {
-        var id = LocalManager().findValidId(ComicType.local);
+      final comics = importedComics[folder]!;
+      final kept = comics.where(keepsId).toSet();
+      for (var comic in [...kept, ...comics.where((c) => !kept.contains(c))]) {
+        final String id;
+        if (kept.contains(comic)) {
+          id = comic.id;
+        } else {
+          next ??= int.parse(LocalManager().findValidId(ComicType.local));
+          id = '$next';
+          next = next + 1;
+        }
         LocalManager().add(comic, id);
         added.add(LocalManager().find(id, comic.comicType)!);
         if (folder != null) {
@@ -631,12 +699,14 @@ class ImportComic {
     bool copy, {
     String? problem,
     int failed = 0,
+    bool restore = false,
   }) async {
     try {
       final added = await register(
         importedComics,
         copy,
         onFailed: (_, _) => failed++,
+        restore: restore,
       );
       final importedCount = added.length;
       final nothing = importedCount == 0 && (problem != null || failed > 0);

@@ -73,7 +73,7 @@ class _WebhookSettingsDialogState extends State<_WebhookSettingsDialog> {
         enabled: enabled,
       );
     } on ArgumentError catch (e) {
-      setState(() => error = '${e.message}');
+      setState(() => error = '${e.message}'.tl);
       return null;
     }
   }

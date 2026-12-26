@@ -856,16 +856,26 @@ class _SliverGridComicsState extends State<SliverGridComics> {
 
   @override
   void didUpdateWidget(covariant SliverGridComics oldWidget) {
-    if (!comics.isEqualTo(widget.comics)) {
-      comics.clear();
-      for (var comic in widget.comics) {
-        if (isBlocked(comic) == null) {
-          comics.add(comic);
-        }
-      }
-      generateHeroID();
+    // Not ==: two History entries of one comic are equal although what they
+    // show, such as the page, differs.
+    if (!_isSameList(comics, widget.comics)) {
+      final next = [
+        for (var comic in widget.comics)
+          if (isBlocked(comic) == null) comic,
+      ];
+      final sameComics = comics.isEqualTo(next);
+      comics = next;
+      if (!sameComics) generateHeroID();
     }
     super.didUpdateWidget(oldWidget);
+  }
+
+  static bool _isSameList(List<Comic> a, List<Comic> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!identical(a[i], b[i])) return false;
+    }
+    return true;
   }
 
   @override

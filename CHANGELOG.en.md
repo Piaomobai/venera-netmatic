@@ -6,6 +6,9 @@
 
 ### Fixes
 
+- **Restore local downloads**: restoring after the local library list was damaged numbered the comics anew in folder order, so favorites and history opened other comics and downloads became local comics; Headless `library restore` did the same. Comics now keep their id and source.
+- **Reading history**: after returning from the reader, the history list could still show an earlier page.
+- **Import**: a comic in the EhViewer downloads whose folder is gone now counts as a failed import.
 - **Large pages**: through the resident service (HTTP API, MCP), reading a page of roughly 780 KB to 1.2 MB answered `result_too_large`; it is now returned.
 - **AVIF images**: some AVIF files, such as those from hitomi.la, were not recognized: Headless `comic image` answered "not a recognizable image" and downloaded pages had no extension. They are now handled as AVIF, and MCP returns a text note for image types a client cannot display.
 - **Sources with a broken page count**: a search failed altogether in Headless when the source computed a total page count that is not a number; it now counts as unknown.
@@ -15,7 +18,7 @@
 - **Damaged databases**: with a damaged reading history, favorites, or local library list, the home page showed only a database error, and an emptied one was opened as brand-new data. The original is now renamed and kept, the app stays usable, and the home page offers to restore from WebDAV, restore local downloads, import a backup, or save the original.
 - **Locked database, full storage**: the home page could not open in either case. It now opens, the original is left as it is, and a restart after resolving the cause brings everything back.
 - **Sync**: while history or favorites are unavailable, WebDAV uploads, automatic sync, and the NAS app data backup are paused.
-- **Damaged settings**: when the settings file is damaged and has no backup, the home page says that the defaults are in use and where the original is kept.
+- **Damaged settings**: when the settings file is damaged and has no backup, the home page says that the defaults are in use and where the original is kept. An undamaged `implicitData.json` (sorting and grouping of the local page and so on) is left as it is.
 - **Damaged download queue**: when the download queue file could not be read, no more downloads could be added, and every Headless command and the resident service failed to start. The original is now renamed and kept, the queue starts empty, and the home page and `data status` say so.
 - **Headless with data it cannot open**: a locked or full-disk cookie or schedule database now returns `data_unavailable`; a damaged settings file without a backup now falls back to the defaults, keeping the original, instead of failing every command.
 - **HTTP API**: when the request record cannot be written to disk, the response is 503 `persistence_failed`, not a bad request.

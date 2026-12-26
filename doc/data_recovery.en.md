@@ -23,7 +23,7 @@ Depending on the data, the notice has these buttons:
 | Button | What it does |
 |---|---|
 | Restore from WebDAV | With WebDAV configured, brings the damaged history or favorites database back from the backup. Only damaged databases are replaced; settings and comic sources stay as they are |
-| Restore local downloads | Scans the comic folder and lists the downloaded comics in the local library again. The comic files are not affected |
+| Restore local downloads | Scans the comic folder and lists the comics in the local library again, see [Restoring local downloads](#restoring-local-downloads). The comic files are not affected |
 | Import a backup | Opens the app settings, where "Import App Data" reads a `.venera` backup exported earlier |
 | Save original file | Saves the damaged original elsewhere, so that you can try to salvage it with SQLite tools |
 | Dismiss | Keeps the new data and hides the notice |
@@ -31,6 +31,14 @@ Depending on the data, the notice has these buttons:
 When the settings file (`appdata.json`) is damaged but a backup copy of it exists, the copy is used and no notice appears. Without a usable copy the defaults apply (enter NAS connections, WebDAV and so on again, or import a backup), and the original is kept as `appdata.json.unreadable-<time>`.
 
 When the download queue file holds nothing readable, it is renamed and kept too and the queue starts empty; add the downloads again. Its notice has only "Save original file" and "Dismiss".
+
+## Restoring local downloads
+
+The app also records the id, source, title, and chapters of every comic in the library in `local_index.json` in the app data folder. Restoring lists the comics from this record: favorites, history, and image favorites still open the same comic, downloads still belong to their comic source, and comics that were imported in place outside the storage folder are listed again too.
+
+Without this record (for example when the file is lost), comics are matched by title: a comic gets its old id back when favorites and history know only one comic by that name and the library folder holds only one. For a download, the comic source must also be installed, and the source folder and author must agree. A comic with a shared name or no match is listed as a local comic with an id that favorites and history have never used.
+
+Comics imported after the library list was damaged and before it is restored do not take the old ids either.
 
 ## Files that cannot be opened for now
 
