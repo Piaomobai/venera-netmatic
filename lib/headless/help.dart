@@ -89,12 +89,10 @@ const commandSummaries = <String, String>{
   'nas download': 'Download one comic from a NAS.',
   'libraries list':
       'Remote libraries (OPDS, Komga, Kavita) and their source keys, without secrets.',
-  'libraries test':
-      'Check a remote library and list its libraries or sections.',
+  'libraries test': 'Check a remote library and list its libraries or sections.',
   'libraries add':
       'Add an OPDS, Komga or Kavita server as a source (secrets as JSON on stdin or a file).',
-  'libraries refresh':
-      'Reload the library list (categories) of a remote library.',
+  'libraries refresh': 'Reload the library list (categories) of a remote library.',
   'libraries remove': 'Remove a remote library, keeping downloaded comics.',
   'webdav up': 'Upload the app configuration backup.',
   'webdav down': 'Restore the app configuration backup.',
