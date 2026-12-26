@@ -123,6 +123,8 @@ A result with `scope` `headless` is used by Headless itself; `app` only affects 
 
 Reader and display settings are changed in the app. Task notifications use the `notify` commands, and remote libraries use the `libraries` commands.
 
+On Linux (Docker included) `system` means a direct connection: neither the desktop proxy settings nor environment variables such as `HTTPS_PROXY` are read. To use a proxy, run `settings set proxy host:port`.
+
 For a proxy that needs an account, leave it out of the address and send `username` and `password` as `secrets` (`--credentials-stdin` in the one-shot CLI). Results hide the account and mark it with `hasCredentials`. NAS, WebDAV, and comic source list addresses cannot carry an account or a `?` query either.
 
 ```bash

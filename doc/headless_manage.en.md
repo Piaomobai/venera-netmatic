@@ -31,7 +31,7 @@ For the command format, output structure, exit codes, and other general rules, s
 | `updates status` | Read | Follow-update overview: new chapters, never checked, due for a check, source missing; `--folder/--only-new/--query/--offset/--limit` |
 | `updates mark-read [<sourceKey> <comicId>]` | Write | Clears the "has updates" mark of one comic or the whole follow-updates folder; `--folder` |
 
-A `sourceKey` of `local` means a comic imported on this device (the same `sourceKey` as in `library list`). `help <command>` also describes the arguments, for example `help favorites add`.
+A `sourceKey` of `local` means a comic imported on this device (the same `sourceKey` as in `library list`); `comic get`, `comic chapters`, `comic pages` and `comic image` then read the local library. `help <command>` also describes the arguments, for example `help favorites add`.
 
 ## Favorites and folders
 

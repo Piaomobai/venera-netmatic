@@ -31,7 +31,7 @@
 | `updates status` | 读 | 追更总览：有新章节、从未检查、到期待检查、漫画源缺失；`--folder/--only-new/--query/--offset/--limit` |
 | `updates mark-read [<sourceKey> <comicId>]` | 写 | 清除一本或整个追更收藏夹的“有更新”标记；`--folder` |
 
-`sourceKey` 为 `local` 时表示本地导入的漫画（与 `library list` 中的 `sourceKey` 相同）。参数说明也可以用 `help <命令>` 查看，例如 `help favorites add`。
+`sourceKey` 为 `local` 时表示本地导入的漫画（与 `library list` 中的 `sourceKey` 相同），`comic get`、`comic chapters`、`comic pages` 和 `comic image` 直接读本地书库。参数说明也可以用 `help <命令>` 查看，例如 `help favorites add`。
 
 ## 收藏与收藏夹
 

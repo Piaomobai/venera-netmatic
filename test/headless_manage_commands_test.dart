@@ -457,6 +457,52 @@ void main() {
     expect(await File(output).length(), data(full)['bytes']);
   });
 
+  test('comic details and chapters of an imported comic', () async {
+    final dir = Directory('${temp.path}/local/series');
+    await Directory('${dir.path}/ch1').create(recursive: true);
+    await File('${dir.path}/ch1/1.png').writeAsBytes([1]);
+    await LocalManager().add(
+      LocalComic(
+        id: 'series',
+        title: 'Series',
+        subtitle: 'Author',
+        tags: const ['tag'],
+        directory: dir.path,
+        chapters: ComicChapters({'ch1': 'Chapter 1'}),
+        cover: 'ch1/1.png',
+        comicType: ComicType.local,
+        downloadedChapters: const ['ch1'],
+        createdAt: DateTime.now(),
+      ),
+    );
+
+    final detail = await run(['comic', 'get', 'local', 'series']);
+    expect(detail.exitCode, 0, reason: detail.message);
+    expect(data(detail)['title'], 'Series');
+    expect(data(detail), isNot(contains('description')));
+    expect(data(detail)['downloadedChapters'], ['ch1']);
+
+    final chapters = await run(['comic', 'chapters', 'local', 'series']);
+    expect(chapters.exitCode, 0, reason: chapters.message);
+    expect(data(chapters)['chapters'], {'ch1': 'Chapter 1'});
+
+    // An unknown chapter is a wrong argument, not a missing comic source.
+    final unknown = await run([
+      'comic',
+      'pages',
+      'local',
+      'series',
+      '--chapter',
+      '1',
+    ]);
+    expect(unknown.code, 'invalid_arguments', reason: unknown.message);
+
+    expect(
+      (await run(['comic', 'chapters', 'local', 'nope'])).code,
+      'not_found',
+    );
+  });
+
   test('webhook settings hide the address and send each format', () async {
     final sent = <(String, Object)>[];
     WebhookNotifier.debugSender = (url, body, _) async => sent.add((url, body));

@@ -510,6 +510,8 @@ extension HeadlessManageCommands on HeadlessCommands {
       );
     }
     if (s == null) {
+      // An imported comic has no source to ask: name the wrong argument.
+      if (sourceKey == 'local') chapterOf(local!.chapters);
       throw const CliException(
         'not_found',
         'The chapter is not downloaded and the source is not installed.',

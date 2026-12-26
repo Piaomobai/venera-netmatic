@@ -6,6 +6,7 @@
 
 ### Fixes
 
+- **Imported comics**: in Headless, `comic get` and `comic chapters` (MCP `venera_comic`) answered "comic source not found" for a `local` comic; they now read the local library. A wrong chapter ID is reported as a wrong argument instead of a missing source.
 - **Damaged databases**: with a damaged reading history, favorites, or local library list, the home page showed only a database error, and an emptied one was opened as brand-new data. The original is now renamed and kept, the app stays usable, and the home page offers to restore from WebDAV, restore local downloads, import a backup, or save the original.
 - **Locked database, full storage**: the home page could not open in either case. It now opens, the original is left as it is, and a restart after resolving the cause brings everything back.
 - **Sync**: while history or favorites are unavailable, WebDAV uploads, automatic sync, and the NAS app data backup are paused.

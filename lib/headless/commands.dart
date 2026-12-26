@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
+import 'package:venera_netmatic/foundation/comic_type.dart';
 import 'package:venera_netmatic/foundation/data_recovery.dart';
 import 'package:venera_netmatic/foundation/favorites.dart';
 import 'package:venera_netmatic/foundation/follow_updates.dart';
@@ -190,6 +191,14 @@ class HeadlessCommands {
     }
     control.check();
     return source;
+  }
+
+  LocalComic imported(String id) {
+    final comic = local.find(id, ComicType.local);
+    if (comic == null) {
+      throw const CliException('not_found', 'Local comic not found.');
+    }
+    return comic;
   }
 
   Future<ComicDetails> details(String sourceKey, String id) async {
@@ -549,17 +558,29 @@ class HeadlessCommands {
       case 'multi-search':
         return multiSearch();
       case 'comic get':
-        final detail = (await details(args[0], args[1])).toJson();
+        // Imported comics have no source; their details are in the library.
+        final Map<String, dynamic> detail;
+        if (args[0] == 'local') {
+          final comic = imported(args[1]);
+          detail = {
+            ...comic.toJson(),
+            'downloadedChapters': comic.downloadedChapters,
+          };
+        } else {
+          detail = (await details(args[0], args[1])).toJson();
+        }
         if (!request.options.containsKey('with-description')) {
           detail.remove('description');
         }
         return CliResult(detail);
       case 'comic chapters':
-        final comic = await details(args[0], args[1]);
+        final chapters = args[0] == 'local'
+            ? imported(args[1]).chapters
+            : (await details(args[0], args[1])).chapters;
         return CliResult({
           'sourceKey': args[0],
           'comicId': args[1],
-          'chapters': comic.chapters?.toJson(),
+          'chapters': chapters?.toJson(),
         });
       case 'library list':
         return CliResult(
