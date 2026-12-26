@@ -33,7 +33,9 @@ def check(condition, *context):
 
 
 def environment(home):
-    return dict(os.environ, HOME=str(home))
+    # Without a session bus GTK starts one, and the desktop portal then mounts
+    # a file system in this temporary home, which cannot be deleted.
+    return dict(os.environ, HOME=str(home), DBUS_SESSION_BUS_ADDRESS='unix:path=/nonexistent/bus')
 
 
 class Cli:

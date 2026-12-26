@@ -181,6 +181,24 @@ def run_cli(binary, temp, server):
     check(cli('history', 'clear', '--yes')['remaining'] == 0)
     cli('image-favorites', 'remove', 'local', '1', '--yes', code='not_found')
 
+    # When the damaged library record is rebuilt from the folders, favorites
+    # must still lead to the same comics.
+    cli = Cli(binary, temp / 'rebuilt')
+    for name in ('First', 'Second', 'Third'):
+        pages(incoming / 'rebuild' / name, 1)
+    ids = {c['title']: c['id'] for c in
+           cli('library', 'import', str(incoming / 'rebuild'), '--type', 'folders')['imported']}
+    first, *others = sorted(ids, key=lambda title: int(ids[title]))
+    for title in others:
+        cli('favorites', 'add', '--folder', 'F', '--create-folder', 'local', ids[title])
+    cli('library', 'delete', 'local', ids[first], '--yes')
+    (temp / 'rebuilt' / 'local.db').write_bytes(b'not a database' * 1000)
+    cli('library', 'restore')
+    listed = {c['id']: c['title'] for c in cli('library', 'list')['items']}
+    check(sorted(listed.values()) == sorted(others), listed)
+    saved = {c['id']: c['title'] for c in cli('favorites', 'list', '--folder', 'F')['items']}
+    check(saved == listed, 'favorites lead to other comics', saved, listed)
+
 
 def run_service(binary, temp, server):
     profile = temp / 'service'

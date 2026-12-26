@@ -63,6 +63,7 @@ DATA_NAMES = {'history.db': '阅读历史与图片收藏', 'local.db': '本地�
               'downloading_tasks.json': '下载队列'}
 DAMAGED = ('无法读取', ' could not be read')
 KEPT_AS = ('原文件保留在 ', 'The original file is kept as ')
+SOURCE_TYPE = 665936411  # 旧数据里的漫画源 upgrade_fixture
 SCENARIOS = {}
 
 
@@ -395,6 +396,130 @@ def restore_library(app, _):
     app.tap('本地')
     app.tap('chapters')  # 书名来自文件夹名称
     expect_colour(app, 20, '找回来的漫画读不到')
+
+
+def downloaded_library(app):
+    """两本导入的漫画（甲、乙）和一本从漫画源下载的（丙）。
+
+    编号有空缺、书名与文件夹同名，跟删过几本、用过一阵子的书库一样。丙放在 App 下载时用的
+    「漫画源/作者/书名」里。
+    """
+    unpack(app)
+    local, source = app.data / 'local', 'Upgrade Fixture/作者/丙'
+    (local / 'chapters').rename(local / '甲')
+    (local / 'single').rename(local / '乙')
+    put_images(local / source, 'cover.png', '1.png', '2.png', red=200)
+    put_images(local / '乙', '5.png', red=230)  # 颜色与甲的每一页都不同，才看得出打开的是哪一本
+    with contextlib.closing(sqlite3.connect(app.data / 'local.db')) as db, db:
+        db.execute("update comics set id = '2', title = '甲', directory = '甲' where id = 'local-chapters'")
+        db.execute("update comics set id = '7', title = '乙', directory = '乙' where id = 'local-single'")
+        db.execute('insert into comics (id, title, subtitle, tags, directory, chapters, cover, comic_type,'
+                   " downloadedChapters, created_at, source_key) values ('net-1', '丙', '作者', '[]', ?, 'null',"
+                   " 'cover.png', ?, '[]', 1793664000000, 'upgrade_fixture')", (source, SOURCE_TYPE))
+    with contextlib.closing(sqlite3.connect(app.data / 'history.db')) as db, db:
+        db.execute("update history set id = '2', title = '甲' where id = 'local-chapters'")
+        db.execute("update history set title = '丙', ep = 1, page = 1 where id = 'net-1'")
+        db.execute('insert into history (id, title, subtitle, cover, time, type, ep, page, readEpisode, max_page)'
+                   " values ('7', '乙', '', '', 1793404800000, 0, 0, 5, '', 12)")
+    with contextlib.closing(sqlite3.connect(app.data / 'local_favorite.db')) as db, db:
+        db.execute("update 預設 set id = '2', name = '甲' where id = 'local-chapters'")
+        for folder in ('預設', '追更'):
+            db.execute(f"update {folder} set name = '丙' where id = 'net-1'")
+        db.execute("insert into 預設 (id, name, author, type, tags, cover_path, time, display_order, translated_tags)"
+                   " values ('7', '乙', '', 0, '', '', '2026-11-03 00:00:00', 3, '')")
+
+
+def owners(app, database, table):
+    """收藏或历史里每一本，在书库中对应到哪个文件夹。"""
+    name = 'title' if database == 'history.db' else 'name'
+    folders = {(number, kind): folder for number, kind, folder in
+               query(app, 'local.db', 'select id, comic_type, directory from comics')}
+    return {title: folders.get((number, kind), '书库里没有')
+            for title, number, kind in query(app, database, f'select {name}, id, type from "{table}"')}
+
+
+@scenario('损坏：书库记录坏了，找回漫画后，收藏与历史仍指向原来那本')
+def restore_library_keeps_links(app, _):
+    downloaded_library(app)
+    expected = {'甲': '甲', '乙': '乙', '丙': 'Upgrade Fixture/作者/丙'}
+    tables = (('local_favorite.db', '預設'), ('history.db', 'history'))
+    check(all(owners(app, *table) == expected for table in tables), '测试资料本身不对')
+    garbage(app.data / 'local.db')
+    opened(app)
+    app.tap('恢复本地下载')
+    app.wait_until(lambda: count(app, '本地', 'Local') == 3, '三部漫画回到书库')
+    app.tap('历史')
+    app.tap('[12P]乙')
+    expect_colour(app, 230, '从历史打开的不是乙的第 5 页')
+    app.key('Escape')
+    app.key('Escape')
+    go(app, '收藏')
+    app.tap('預設')
+    app.tap('乙')
+    expect_colour(app, 230, '从收藏打开的不是乙的第 5 页')
+    app.key('Escape')
+    app.key('Escape')
+    # 阅读会更新历史，所以重开后再逐本核对收藏与历史指到哪个文件夹。
+    restart(app)
+    for database, table in tables:
+        found = owners(app, database, table)
+        check(found == expected, f'{database} 指到的漫画不对：{found}')
+
+
+@scenario('损坏：找回漫画时有两本同名，分不清就不能指到另一本')
+def restore_library_same_title(app, _):
+    unpack(app)
+    # 书名相同时，第二本的文件夹会加上编号；用作者分辨收藏里的哪一笔是哪一本。
+    books = {'作者一': ('2', '同名'), '作者二': ('3', '同名(1)')}
+    for database, table in (('local.db', 'comics'), ('history.db', 'history'), ('local_favorite.db', '預設')):
+        with contextlib.closing(sqlite3.connect(app.data / database)) as db, db:
+            db.execute(f'delete from "{table}"')
+    for order, (author, (number, folder)) in enumerate(books.items()):
+        put_images(app.data / 'local' / folder, 'cover.png', '1.png')
+        with contextlib.closing(sqlite3.connect(app.data / 'local_favorite.db')) as db, db:
+            db.execute('insert into 預設 (id, name, author, type, tags, cover_path, time, display_order,'
+                       " translated_tags) values (?, '同名', ?, 0, '', '', '2026-11-03 00:00:00', ?, '')",
+                       (number, author, order))
+    garbage(app.data / 'local.db')
+    opened(app)
+    app.tap('恢复本地下载')
+    app.wait_until(lambda: count(app, '本地', 'Local') == 4, '四部漫画回到书库')
+    folders = dict(query(app, 'local.db', 'select id, directory from comics where comic_type = 0'))
+    for author, number in query(app, 'local_favorite.db', 'select author, id from 預設'):
+        found = folders.get(number)
+        check(found in (None, books[author][1]), f'{author} 的收藏指到了 {found}，应是 {books[author][1]}')
+
+
+@scenario('损坏：设定坏了也没有备份时，没坏的 implicitData.json 不受影响')
+def damaged_settings_keep_other_file(app, _):
+    unpack(app)
+    path = app.data / 'implicitData.json'
+    kept = {'local_sort': 'time_desc', 'local_group_by_source': False}
+    path.write_text(json.dumps(json.loads(path.read_text()) | kept))
+    garbage(app.data / 'appdata.json')
+    (app.data / 'appdata.json.bak').unlink()
+    opened(app)
+    visit_every_page(app)
+    restart(app)
+    now = json.loads(path.read_text())
+    check({key: now.get(key) for key in kept} == kept, f'被改成了 {now}')
+
+
+@scenario('历史：从阅读器返回后，列表显示刚读到的页')
+def history_list_follows_reading(app, _):
+    unpack(app)
+    opened(app)
+    app.tap('历史')
+    app.wait_for('第 2 章 - 第 3 页')
+    app.tap('本機章節漫畫', '[3P]本機章節漫畫')
+    expect_colour(app, 60, '没有接着上次的第 3 页')
+    # 一页看一会儿再翻：每一页都会存一次进度，列表要跟到最后一页。
+    for red in (40, 20):
+        app.key('Left')
+        expect_colour(app, red, f'往回翻没有到第 {red // 20} 页')
+        time.sleep(1.5)
+    app.key('Escape')
+    app.wait_for('第 2 章 - 第 1 页', timeout=5)
 
 
 @scenario('提示：漫画文件夹的位置记录是空的')
@@ -884,6 +1009,18 @@ def import_ehviewer_unreadable(app, _):
         opened(app)
         import_from(app, 'EhViewer下载', 'export.db', '0eh')
         app.wait_until(lambda: 'Eh Two' in library(app), '导入另一本')
+        app.wait_for('1 本漫画导入失败')
+
+
+@scenario('导入：EhViewer 的下载有一本文件夹不见了，要说明少了一本')
+def import_ehviewer_missing(app, _):
+    unpack_library(app)
+    ehviewer_export(app)
+    shutil.rmtree(app.home / '0eh/1-gallery')
+    opened(app)
+    import_from(app, 'EhViewer下载', 'export.db', '0eh')
+    app.wait_for('1 本漫画导入失败')
+    check(set(library(app)) == {'本機章節漫畫', '本機單本', 'Eh Two'}, f'书库里是 {set(library(app))}')
 
 
 def with_more_comics(app):

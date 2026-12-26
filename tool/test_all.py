@@ -202,7 +202,9 @@ def main():
             def smoke(name):
                 runner.command(f'Headless {name} 冒烟', [
                     'xvfb-run', '-a', sys.executable, '-B', f'tool/headless_{name}.py',
-                    '--executable', str(executable), '--profile-root', f'{scratch}/{name[:3]}'])
+                    '--executable', str(executable), '--profile-root', f'{scratch}/{name[:3]}'],
+                    # 没有会话总线时 GTK 会自己启动一个，桌面 portal 跟着留在后台并挂载文件系统。
+                    env={'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/nonexistent/bus'})
 
             with concurrent.futures.ThreadPoolExecutor(1) as pool:
                 smokes = [pool.submit(smoke, name)
