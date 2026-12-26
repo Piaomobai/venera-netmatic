@@ -549,6 +549,21 @@ def download_flow(app, _):
     expect_colour(app, 20, '下载的漫画断网后读不到')
 
 
+@scenario('流程：详情页点赞与取消，方向和漫画源文档一致')
+def like_flow(app, _):
+    unpack(app)
+    world = World()
+    world.install(app)
+    opened(app)
+    find_comic(app)
+    app.tap('3')  # 点赞数；点了会加一
+    app.wait_for('4')
+    app.tap('4')
+    app.wait_for('3')
+    # doc/comic_source.md：第二个参数 true 为点赞，false 为取消。
+    check(world.likes == [('c41', 'true'), ('c41', 'false')], f'漫画源收到的是 {world.likes}')
+
+
 @scenario('流程：整库同步到 NAS，另一台设备下载并阅读')
 def nas_flow(app, _):
     unpack(app)

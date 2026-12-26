@@ -24,6 +24,7 @@
 - **导入**　压缩档损坏等原因导入失败时，原因被“已导入 0 本漫画”盖住。
 - **导出**　导出应用数据后缓存里留下暂存档；导出失败时加载窗口不会关闭。
 - **阅读器与界面**　长按缩放、离开页面后的菜单操作和封面载入失败不再留下未处理的异常。
+- **漫画详情页**　点赞按钮把点赞和取消点赞传反给漫画源。已知漫画源列表中的禁漫和哔咔不受影响。
 
 ### 新增
 
@@ -35,7 +36,7 @@
   - 探索页：`explore list/get`。
   - 漫画页面：`comic pages` 列出章节图片，`comic image` 返回一页图片，过大时自动缩小；已下载的章节读取本地文件。MCP 工具 `venera_comic_image` 直接返回图片，支持看图的 AI 可以查看。
   - 追更：`updates status` 汇总有新章节、从未检查、待检查与漫画源缺失的作品；`updates mark-read` 清除更新标记；`updatesubscribe` 的结果新增检查失败明细 `failures`。
-- **任务结果推送**　定时任务失败或完成、追更发现新章节时推送到 ntfy、Telegram、Bark 或通用 Webhook。各平台在定时任务页右上角设置，Headless 与 Docker 使用 `notify get/set/test/clear`；设置不随 WebDAV 同步。见[任务结果推送](doc/task_notify.md)。
+- **任务结果推送**　定时任务失败或完成、追更发现新章节时推送到 ntfy、Telegram、Bark 或通用 Webhook。各平台在定时任务页右上角设置，Headless 与 Docker 使用 `notify get/set/test/clear`，HTTP API 和 MCP 把地址放在 `secrets` 里；设置不随 WebDAV 同步。见[任务结果推送](doc/task_notify.md)。
 - **AI 和 API 可以登录**　漫画源登录、添加需要密码的 Komga、Kavita、OPDS 书库，可以通过 MCP 的 `venera_command` 或 `/v1/commands` 完成，密码放在 `secrets` 里。
 - **只读 token**　MCP 工具列表包含下载队列查询和查询类命令，`help` 只列出可用的命令。
 - **help**　常驻服务的 `help` 不再列出只有一次性 CLI 能用的凭据选项，并说明哪些命令需要 `secrets`。
