@@ -41,6 +41,7 @@ import 'scan_cursor.dart';
 import 'manage_commands.dart';
 import 'credentials.dart';
 import 'remote_library_commands.dart';
+import 'settings_commands.dart';
 import 'source_auth.dart';
 
 part 'filtered_search.dart';
@@ -292,6 +293,8 @@ class HeadlessCommands {
             },
           ),
         );
+      case final command when SettingsCommands.commands.contains(command):
+        return SettingsCommands(request, control, network, source).execute();
       case 'libraries list':
       case 'libraries test':
       case 'libraries add':
@@ -720,14 +723,7 @@ class HeadlessCommands {
       case 'nas list':
         return CliResult({
           'connections': NasManager.instance.connections
-              .map(
-                (c) => {
-                  'id': c.id,
-                  'name': c.name,
-                  'protocol': c.protocol.name,
-                  'isDefault': c.id == NasManager.instance.defaultConnectionId,
-                },
-              )
+              .map(describeNas)
               .toList(),
         });
       case 'nas test':

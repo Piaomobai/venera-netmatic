@@ -382,6 +382,9 @@ class Settings with ChangeNotifier {
     return _data[key];
   }
 
+  /// The value a fresh install has.
+  dynamic defaultOf(String key) => Settings._create()._data[key];
+
   operator []=(String key, dynamic value) {
     _data[key] = value;
     if (key != "dataVersion" && key != "dataRevision") {

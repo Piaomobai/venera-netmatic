@@ -178,17 +178,7 @@ class DataSync with ChangeNotifier {
       _lastError = null;
       notifyListeners();
       try {
-        final client =
-            _client ??
-            (newClient(
-                config[0],
-                user: config[1],
-                password: config[2],
-                adapter: RHttpAdapter(),
-              )
-              ..setConnectTimeout(30000)
-              ..setSendTimeout(120000)
-              ..setReceiveTimeout(120000));
+        final client = _client ?? _newClient(config);
         final changed = upload
             ? await _upload(client, allowed)
             : await _download(client, allowed, restore);
@@ -206,6 +196,22 @@ class DataSync with ChangeNotifier {
     _queue = operation.then<void>((_) {});
     return operation;
   }
+
+  static Client _newClient(List<String> config) =>
+      newClient(
+          config[0],
+          user: config[1],
+          password: config[2],
+          adapter: RHttpAdapter(),
+        )
+        ..setConnectTimeout(30000)
+        ..setSendTimeout(120000)
+        ..setReceiveTimeout(120000);
+
+  /// Lists [config] as `[url, user, password]` without changing anything, and
+  /// returns how many backups it holds.
+  static Future<int> checkServer(List<String> config) async =>
+      (await _read(_newClient(config))).length;
 
   /// The backups on the server, newest first.
   static Future<List<_Backup>> _read(Client client) async {

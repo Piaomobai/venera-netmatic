@@ -18,6 +18,7 @@ READ_COMMANDS = frozenset({
     'library list', 'favorites list', 'history list', 'jobs list', 'jobs get',
     'data status',
     'downloads list', 'downloads status', 'nas list', 'nas library', 'nas lock',
+    'nas get', 'webdav get', 'settings list', 'settings get',
     'libraries list',
     'scheduler list', 'scheduler types', 'scheduler history',
     'sources available', 'explore list', 'explore get', 'comic pages',
@@ -42,6 +43,8 @@ WRITE_COMMANDS = frozenset({
     'favorites create-folder', 'favorites delete-folder',
     'favorites rename-folder', 'history remove', 'updates mark-read',
     'notify set', 'notify test', 'notify clear',
+    'nas add', 'nas update', 'nas remove', 'nas default', 'webdav set',
+    'webdav test', 'webdav clear', 'settings set', 'settings reset',
 })
 
 
