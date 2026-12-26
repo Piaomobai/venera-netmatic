@@ -102,7 +102,7 @@ On Windows, replace `python3` with `python` and write paths as `C:\\...`. With `
 
 ### Step 2 (MCP HTTP): Use `/mcp`
 
-In clients that support Streamable HTTP, enter the address `http://127.0.0.1:8080/mcp` and add the header `Authorization: Bearer <token>`. The gateway responds with JSON (it does not use SSE), returns 202 for notification messages, and returns 405 for `GET /mcp`. Supported protocol versions are `2025-06-18`, `2025-03-26`, and `2024-11-05`.
+In clients that support Streamable HTTP, enter the address `http://127.0.0.1:8080/mcp` and add the header `Authorization: Bearer <token>`. The gateway responds with JSON (it does not use SSE), returns 202 for notification messages, and returns 405 for `GET /mcp`. Supported protocol versions are `2025-11-25`, `2025-06-18`, `2025-03-26`, and `2024-11-05`. When a client declares URL mode elicitation in a `2025-11-25` `initialize`, the response carries an `Mcp-Session-Id`; requests that send it back get that feature.
 
 For remote access, put a TLS reverse proxy in front. Do not expose the gateway directly to the internet.
 
@@ -133,6 +133,7 @@ For remote access, put a TLS reverse proxy in front. Do not expose the gateway d
 | `venera_comments` | `comments list` | Comments of a comic or chapter |
 | `venera_comment` | `comments send/like/unlike/vote` | Post, like and vote on comments (write) |
 | `venera_comic_reaction` | `comic like/unlike/rate` | Like and rate a comic (write) |
+| `venera_source_login` | Login page | Creates a one-time web page where the user types a source password, and reports the result (see [Typing the password on a web page](headless_auth.en.md#typing-the-password-on-a-web-page-when-an-ai-asks-to-log-in)) |
 | `venera_request` | Query / cancel a request | Queries or cancels an earlier unfinished request |
 | `venera_command` | Any command | Submits a CLI command as an `args` array, for features without a dedicated tool. Commands that need a password or key also take `secrets` (a read-only token may only submit query commands) |
 
@@ -141,6 +142,8 @@ For details of the management tools, see [Headless management commands](headless
 Each tool waits up to about 25 seconds. If it has not finished by then, it returns `state: running` and a `requestId`. Continue with `venera_request`; there is no need to submit again. Errors in results use the format in "Errors and retries" below, with `isError` set to true.
 
 ### Logging in and other commands that need a password
+
+For comic source login, prefer `venera_source_login`: the user [types the password on a web page](headless_auth.en.md#typing-the-password-on-a-web-page-when-an-ai-asks-to-log-in) and it never passes through the AI. The `secrets` object below is for callers that already hold the credentials, and for the other commands that need a password.
 
 A command that needs a password or key takes it in a `secrets` object next to `args`, never inside `args`. The `secrets` field of `help <command>` says what each one accepts.
 
@@ -156,7 +159,7 @@ Calling `venera_command` over MCP:
 {"args": ["sources", "login", "picacg"], "secrets": {"username": "account", "password": "password"}}
 ```
 
-`POST /v1/commands` in the HTTP API takes the same body. `secrets` is passed to the worker in memory only, is never written to the request log, and is not part of any result. If the worker restarts before finishing, the request is marked `interrupted` and has to be resubmitted with its `secrets`. A request with `secrets` cannot also carry an `Idempotency-Key`. A password given to an AI client stays in that client's conversation history; to avoid this, use [`/v1/source-auth`](headless_auth.en.md#resident-service-and-api) or the CLI.
+`POST /v1/commands` in the HTTP API takes the same body. `secrets` is passed to the worker in memory only, is never written to the request log, and is not part of any result. If the worker restarts before finishing, the request is marked `interrupted` and has to be resubmitted with its `secrets`. A request with `secrets` cannot also carry an `Idempotency-Key`. A password given to an AI client stays in that client's conversation history; to avoid this, use `venera_source_login`, [`/v1/source-auth`](headless_auth.en.md#resident-service-and-api), or the CLI.
 
 ## Waiting for results
 

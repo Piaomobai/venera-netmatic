@@ -278,7 +278,9 @@ def run_service(binary, temp, server):
             run('downloads', 'move', 'fixture', 'c', 'top')
             check([t['comicId'] for t in queue()] == ['c', 'a', 'b'], queue())
             run('downloads', 'move', 'fixture', 'c', 'bottom')
-            Dav.image_delay = 0.6
+            # Long enough that a cannot finish before the commands below on a busy
+            # machine; pausing cancels the waiting requests.
+            Dav.image_delay = 4
             running = submit('downloads', 'run')
             for _ in range(100):
                 if queue()[0]['state'] == 'running':

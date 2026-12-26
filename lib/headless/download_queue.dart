@@ -125,6 +125,12 @@ class CliDownloadQueue {
       var previousActivity = task.activityToken;
       var stalled = false;
       var heldStop = false;
+      // `downloads pause` stops the task itself. Noted at that moment, because
+      // the task may be unpaused again before it has settled.
+      void noticeHold() {
+        if (task.held) heldStop = true;
+      }
+
       void progress() {
         if (task.speed > 0 ||
             task.progress != previousProgress ||
@@ -137,7 +143,7 @@ class CliDownloadQueue {
           stalled = true;
           task.pause();
         }
-        if (task.held) heldStop = true;
+        noticeHold();
         if (control.cancelled || control.timedOut || heldStop) task.pause();
         report({
           'jobId': id,
@@ -169,6 +175,7 @@ class CliDownloadQueue {
           remaining.add(task);
           continue;
         }
+        task.addListener(noticeHold);
         task.resume();
         idle.reset();
         timer = Timer.periodic(
@@ -233,6 +240,7 @@ class CliDownloadQueue {
         rethrow;
       } finally {
         timer?.cancel();
+        task.removeListener(noticeHold);
       }
     }
     final failures = results.where((e) => e['state'] == 'failed').length;

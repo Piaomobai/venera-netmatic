@@ -9,7 +9,7 @@ import re
 
 from ai_filter import READ_COMMANDS, restrict_help
 
-PROTOCOL_VERSIONS = ('2025-06-18', '2025-03-26', '2024-11-05')
+PROTOCOL_VERSIONS = ('2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05')
 SERVER_INFO = {'name': 'venera-netmatic', 'version': '2.8.10'}
 INSTRUCTIONS = (
     'Tools for a comic library app. Search one source with venera_search, or '
@@ -21,7 +21,8 @@ INSTRUCTIONS = (
     'wait retryAfterMs before retrying. venera_command reaches every feature; '
     'call it with ["help"] to list commands and ["help", ...] for one of them. '
     'To look at a comic page, call venera_comic_image; it returns the picture '
-    'itself.'
+    'itself. When a source needs a login, call venera_source_login: the user '
+    'types the password into a web page, never into this conversation.'
 )
 
 _STR = {'type': 'string'}
@@ -232,11 +233,23 @@ TOOLS = [
            'query': _STR, 'offset': {'type': 'integer', 'minimum': 0},
            'limit': _INT},
           ['action'], read_only=False),
+    _tool('venera_source_login', 'Log in to a comic source without the password '
+          'passing through this conversation: the user types it into a one-time '
+          'web page. Never ask them for a password or cookie in chat. Call with '
+          'sourceKey, give the user the returned loginUrl, and after they say '
+          'they are done call with loginId to see the result. replace switches '
+          'an account that is already logged in. If your client was asked to '
+          'open the page itself and could not, call again with link=true to get '
+          'the address.',
+          {'sourceKey': _STR, 'loginId': _STR, 'replace': _BOOL,
+           'link': {**_BOOL, 'description': 'Return the address as text.'}},
+          read_only=False),
     _tool('venera_request', 'Read a submitted request by requestId, or cancel it.',
           {'requestId': _STR, 'cancel': _BOOL}, ['requestId']),
     _tool('venera_command', 'Run any Headless command as an argument array, '
           'for example ["scheduler","list"]. Use ["help"] to list commands. '
-          'To log in to a source use ["sources","login",sourceKey]; to add a '
+          'To log in to a source prefer venera_source_login; with credentials '
+          'the user already gave you, use ["sources","login",sourceKey]. To add a '
           'server that needs a password use ["libraries","add",type,name,url]. '
           'Passwords and keys go in secrets, never in args.',
           {'args': _ARR,
@@ -749,10 +762,71 @@ def tool_result(item):
             'isError': False}
 
 
-def handle(message, run_tool, read_only=False):
+_LOGIN_NEXT = {
+    'waiting': 'Give the user loginUrl to open in a browser. When they are done, '
+               'call venera_source_login with loginId.',
+    'logging_in': 'Call venera_source_login with loginId again shortly.',
+    'failed': 'Too many failed attempts. Call venera_source_login with sourceKey '
+              'for a new link.',
+    'expired': 'Call venera_source_login with sourceKey for a new link.',
+}
+
+
+def wants_url_elicitation(message):
+    """Whether an initialize request offers to open URLs for the user."""
+    if not isinstance(message, dict) or message.get('method') != 'initialize':
+        return False
+    params = message.get('params')
+    if not isinstance(params, dict) or params.get('protocolVersion') != '2025-11-25':
+        return False
+    capabilities = params.get('capabilities')
+    elicitation = capabilities.get('elicitation') if isinstance(capabilities, dict) else None
+    return isinstance(elicitation, dict) and isinstance(elicitation.get('url'), dict)
+
+
+def _login(msg_id, p, run_tool, url_elicitation):
+    properties = _BY_NAME['venera_source_login']['inputSchema']['properties']
+    if not isinstance(p, dict) or set(p) - set(properties):
+        raise ToolError('venera_source_login takes sourceKey, loginId, replace and link')
+    p = {k: _typed(k, v, properties[k]) for k, v in p.items() if v is not None}
+    if bool(p.get('sourceKey')) == bool(p.get('loginId')):
+        raise ToolError('Provide sourceKey to start a login, or loginId to check one')
+    request = {k: v for k, v in p.items() if k != 'link'}
+    # Whether to ask the client to open the page: only the call that starts a
+    # login, never a status check.
+    offer = bool(url_elicitation and p.get('sourceKey') and not p.get('link'))
+    if offer:
+        request['offer'] = True
+    reply = run_tool('__login__', request)
+    if not reply.get('ok'):
+        return _ok(msg_id, {'content': [{'type': 'text', 'text': _text({
+            k: reply[k] for k in ('code', 'message', 'retryable') if k in reply})}],
+            'isError': True})
+    data = dict(reply['data'])
+    if offer and data['status'] == 'waiting' and not data.pop('offered', False):
+        message = f'Log in to {data["sourceName"]} on your Venera Netmatic server.'
+        if data.get('lastError'):
+            message += ' The last attempt failed.'
+        response = _error(msg_id, -32042,
+                          'The user has to log in on a web page. After they have, call '
+                          'venera_source_login with the same sourceKey. If the page '
+                          'could not be opened, call it with link=true.')
+        response['error']['data'] = {'elicitations': [{
+            'mode': 'url', 'elicitationId': data['loginId'],
+            'url': data['loginUrl'], 'message': message}]}
+        return response
+    data.pop('offered', None)
+    if data['status'] in _LOGIN_NEXT:
+        data['next'] = _LOGIN_NEXT[data['status']]
+    return _ok(msg_id, {'content': [{'type': 'text', 'text': _text(data)}],
+                        'isError': data['status'] in ('failed', 'expired')})
+
+
+def handle(message, run_tool, read_only=False, url_elicitation=False):
     """Handle one JSON-RPC message. Returns a response dict, or None for
     notifications. ``run_tool(name, args_list) -> request record``; a call with
-    secrets passes them as a third argument."""
+    secrets passes them as a third argument. ``url_elicitation``: the client
+    said in initialize that it can open a URL for the user."""
     if not isinstance(message, dict) or message.get('jsonrpc') != '2.0':
         return _error(None, -32600, 'Invalid request')
     method = message.get('method')
@@ -779,6 +853,12 @@ def handle(message, run_tool, read_only=False):
         if not isinstance(name, str):
             return _error(msg_id, -32602, 'Tool name must be a string')
         try:
+            if name == 'venera_source_login':
+                if read_only:
+                    return _ok(msg_id, {'content': [{'type': 'text', 'text': _text({
+                        'code': 'read_only', 'message': 'This token is read-only.'})}],
+                        'isError': True})
+                return _login(msg_id, arguments, run_tool, url_elicitation)
             if name == 'venera_request':
                 if not isinstance(arguments, dict) or not arguments.get('requestId'):
                     raise ToolError('Missing: requestId')
