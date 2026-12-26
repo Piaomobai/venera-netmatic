@@ -123,7 +123,12 @@ A result with `scope` `headless` is used by Headless itself; `app` only affects 
 
 Reader and display settings are changed in the app. Task notifications use the `notify` commands, and remote libraries use the `libraries` commands.
 
-An account inside `proxy` is hidden in results and marked with `hasCredentials`.
+For a proxy that needs an account, leave it out of the address and send `username` and `password` as `secrets` (`--credentials-stdin` in the one-shot CLI). Results hide the account and mark it with `hasCredentials`. NAS and WebDAV addresses cannot carry an account either.
+
+```bash
+printf '{"username":"me","password":"secret"}' |
+  ./venera_netmatic --headless --json settings set proxy socks5h://10.0.0.1:1080 --credentials-stdin
+```
 
 ## Comic source settings
 

@@ -284,6 +284,15 @@ class SettingsCommands {
     }
   }
 
+  /// Addresses are arguments, which the service journals.
+  static void _noAccountIn(String address) {
+    if (redactUserInfo(address) != address) {
+      throw _invalid(
+        'Send the user name and password as secrets, not inside the address.',
+      );
+    }
+  }
+
   // NAS
 
   NasConnection _connection(String id) =>
@@ -302,6 +311,7 @@ class SettingsCommands {
   }
 
   Future<CliResult> _saveNas(NasConnection connection, String message) async {
+    _noAccountIn(connection.host);
     final error = connection.validationError();
     if (error != null) throw _invalid(error);
     if (options.containsKey('test')) {
@@ -450,6 +460,7 @@ class SettingsCommands {
     }
     final url = args.isEmpty ? old?.first : args.first.trim();
     if (url == null) throw _invalid('Give the WebDAV directory URL.');
+    if (args.isNotEmpty) _noAccountIn(url);
     final uri = Uri.tryParse(url);
     if (uri == null ||
         !(uri.scheme == 'http' || uri.scheme == 'https') ||
@@ -620,16 +631,31 @@ class SettingsCommands {
   }
 
   /// Checks that need more than the setting's type.
-  Object? _checked(String key, Object? value) {
+  Object? _checked(String key, Object? value, Map<String, String>? account) {
+    if (account != null && key != 'proxy') {
+      throw const CliException(
+        'invalid_credentials',
+        'Only the proxy setting takes an account.',
+        exitCode: 2,
+      );
+    }
     if (key == 'proxy') {
       final proxy = (value as String).trim();
+      _noAccountIn(proxy);
+      if (proxy == 'system' || proxy == 'direct') {
+        if (account != null) throw _invalid('$proxy takes no account.');
+        return proxy;
+      }
       final address = RegExp(
-        r'^((https?|socks5h?|socks)://)?([^/\s]*@)?(\[[0-9A-Fa-f:.]+\]|[^@:/\s]+):\d{1,5}/?$',
-      );
-      if (proxy != 'system' && proxy != 'direct' && !address.hasMatch(proxy)) {
+        r'^((?:https?|socks5h?|socks)://)?((?:\[[0-9A-Fa-f:.]+\]|[^@:/\s]+):\d{1,5}/?)$',
+      ).firstMatch(proxy);
+      if (address == null) {
         throw _invalid('proxy must be system, direct or host:port.');
       }
-      return proxy;
+      if (account == null) return proxy;
+      // The form the app's own proxy page saves.
+      return '${address[1] ?? ''}${account['username'] ?? ''}:'
+          '${account['password'] ?? ''}@${address[2]}';
     }
     if (key == 'comicSourceListUrl') {
       final uri = Uri.tryParse((value as String).trim());
@@ -664,11 +690,20 @@ class SettingsCommands {
 
   Future<CliResult> _changeSetting({required bool reset}) async {
     final key = args[0];
-    if (options['source'] != null) return _changeSourceSetting(reset: reset);
+    if (options['source'] != null) {
+      if (!reset && await _secrets() != null) {
+        throw const CliException(
+          'invalid_credentials',
+          'Source settings take no account. Use "sources login".',
+          exitCode: 2,
+        );
+      }
+      return _changeSourceSetting(reset: reset);
+    }
     final setting = _setting(key);
     final value = reset
         ? appdata.settings.defaultOf(key)
-        : _checked(key, _parse(key, setting, args[1]));
+        : _checked(key, _parse(key, setting, args[1]), await _secrets());
     control.check();
     appdata.settings[key] = value;
     if (key == 'cacheSize') CacheManager.instance?.setLimitSize(value as int);

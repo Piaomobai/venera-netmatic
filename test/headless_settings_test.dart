@@ -252,7 +252,28 @@ void main() {
     expect(appdata.settings['downloadThreads'], 8);
     expect((await run(['settings', 'get', 'webdav'])).code, 'not_found');
 
-    data(await run(['settings', 'set', 'proxy', 'u:pw@127.0.0.1:7890']));
+    // An account in the address would be journaled with the arguments.
+    for (final args in [
+      ['settings', 'set', 'proxy', 'u:pw@127.0.0.1:7890'],
+      ['nas', 'add', 'webdav', 'A', 'https://u:pw@dav.invalid'],
+      ['webdav', 'set', 'https://u:pw@dav.invalid/'],
+    ]) {
+      expect((await run(args)).code, 'invalid_arguments', reason: '$args');
+    }
+    const account = {'username': 'u', 'password': 'pw'};
+    expect(
+      (await run(['settings', 'set', 'sni', 'true'], secrets: account)).code,
+      'invalid_credentials',
+    );
+    data(
+      await run([
+        'settings',
+        'set',
+        'proxy',
+        '127.0.0.1:7890',
+      ], secrets: account),
+    );
+    expect(appdata.settings['proxy'], 'u:pw@127.0.0.1:7890');
     final proxy = data(await run(['settings', 'get', 'proxy']));
     expect(proxy['value'], '127.0.0.1:7890');
     expect(proxy['hasCredentials'], isTrue);

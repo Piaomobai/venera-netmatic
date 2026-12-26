@@ -82,6 +82,7 @@ const secretCommands = <String, String>{
   'nas add': '{"username","password"}',
   'nas update': '{"username","password"}, either may be left out',
   'webdav set': '{"username","password"}',
+  'settings set': '{"username","password"} of the proxy, only for proxy',
 };
 
 /// Options only a one-shot CLI command may use. The service refuses them and
@@ -302,7 +303,11 @@ class CliRequest {
     'webdav clear': (0, 0, {'yes'}),
     'settings list': (0, 0, {'query', 'source'}),
     'settings get': (1, 1, {'source'}),
-    'settings set': (2, 2, {'source'}),
+    'settings set': (
+      2,
+      2,
+      {'source', 'credentials-file', 'credentials-stdin'},
+    ),
     'settings reset': (1, 1, {'source'}),
     'webdav up': (0, 0, {}),
     'webdav down': (0, 0, {}),
