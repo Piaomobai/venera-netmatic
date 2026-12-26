@@ -135,12 +135,22 @@ class App:
     def screenshot(self, path):
         subprocess.run(['import', '-window', 'root', str(path)], check=False)
 
+    @staticmethod
+    def pixels():
+        return subprocess.run(['import', '-window', 'root', '-depth', '8', 'rgb:-'], capture_output=True).stdout
+
+    def wait_for_change(self, before):
+        """等到画面和 before 不同。无障碍文字会比画面早更新，机器忙时可以早一秒多，这时按座标会按到上一页。"""
+        deadline = time.monotonic() + 3
+        while self.pixels() == before and time.monotonic() < deadline:  # 按了不一定会变，例如组件在画面外
+            time.sleep(0.1)
+
     def settle(self):
         """等到画面不再变动。换页动画期间按座标点击会没有反应或按到别的按钮，机器忙时动画更慢，只等固定时间不够。"""
         time.sleep(0.4)  # 动画可能还没开始
         last = None
-        for _ in range(20):  # 一直在动的画面（例如转圈）不再等
-            shot = subprocess.run(['import', '-window', 'root', '-depth', '8', 'rgb:-'], capture_output=True).stdout
+        for _ in range(7):  # 一直在动的画面（例如转圈）不再等
+            shot = self.pixels()
             if shot == last:
                 return
             last = shot
@@ -153,6 +163,9 @@ class App:
         from gi.repository import GLib
 
         deadline = time.monotonic() + timeout
+        self.wait_for(*wanted, timeout=timeout)
+        self.settle()  # 画面还在重排时，动作会送到已经换掉的组件，没有反应也不报错
+        before = self.pixels()
         while True:
             _, node = self.wait_for(*wanted, timeout=timeout)
             try:
@@ -162,9 +175,11 @@ class App:
                 pass
             if time.monotonic() > deadline:
                 raise GuiError(f'按不到 {" / ".join(wanted)}')
-        time.sleep(0.8)
+        self.wait_for_change(before)
 
     def long_press(self, text):
+        self.wait_for(text)
+        self.settle()
         _, node = self.wait_for(text)
         actions = [node.get_action_name(index) for index in range(node.get_n_actions())]
         node.do_action(actions.index('LongPress'))
@@ -196,15 +211,17 @@ class App:
         self.settle()
         window = self.window()  # 窗口不在前台时，第一下点击只会切到前台
         subprocess.run(['xdotool', 'windowactivate', '--sync', window,
-                        'mousemove', '--window', window, str(x), str(y),
-                        'sleep', '0.3', 'click', '1'], check=True, timeout=10)
-        time.sleep(0.6)
+                        'mousemove', '--window', window, str(x), str(y)], check=True, timeout=10)
+        time.sleep(0.3)
+        before = self.pixels()
+        subprocess.run(['xdotool', 'click', '1'], check=True, timeout=10)
+        self.wait_for_change(before)
 
     def click_screen(self, x, y):
         """按整个屏幕的座标，给系统的文件窗口用，先等画面停下来。"""
         self.settle()
         subprocess.run(['xdotool', 'mousemove', str(x), str(y), 'sleep', '0.3', 'click', '1'], check=True, timeout=10)
-        time.sleep(0.6)
+        time.sleep(0.4)
 
     def key(self, name):
         window = self.window()

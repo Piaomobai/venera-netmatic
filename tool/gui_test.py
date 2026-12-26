@@ -844,8 +844,8 @@ def import_archives(app, _):
 
 
 @contextlib.contextmanager
-def unreadable(app, folder):
-    """让 App 读不了这个文件夹。"""
+def unreadable(app, *paths):
+    """让 App 读不了这些文件夹或文件。"""
     if os.geteuid() == 0:
         # root 不受权限限制，要拿掉这个特权才测得到。
         wrapper = app.home / 'app.sh'
@@ -853,24 +853,28 @@ def unreadable(app, folder):
                            f'--inh-caps=-dac_override,-dac_read_search "{app.executable}"\n')
         wrapper.chmod(0o755)
         app.executable = str(wrapper)
-    folder.chmod(0)
+    for path in paths:
+        path.chmod(0)
     try:
         yield
     finally:
-        folder.chmod(0o755)
+        for path in paths:
+            path.chmod(0o755)
 
 
-@scenario('导入：多个漫画里有一个文件夹没有权限，其他的照样导入')
+@scenario('导入：多个漫画里有两本没有权限，其他的照样导入')
 def import_unreadable(app, _):
     unpack_library(app)
     many = app.home / '0多本'
     for name in ('甲', '乙', '丙', '丁'):
         put_images(many / name, '1.png')
     put_images(many / '打不开/第1話', '1.png')
-    with unreadable(app, many / '打不开/第1話'):
+    put_images(many / '复制不了', '1.png', '2.png')
+    with unreadable(app, many / '打不开/第1話', many / '复制不了/2.png'):
         opened(app)
         import_from(app, '多个漫画', '0多本')
         app.wait_until(lambda: set('甲乙丙丁') <= set(library(app)), '导入其他四本')
+        check(not (app.data / 'local/复制不了').exists(), '复制到一半的文件夹留下来了')
 
 
 @scenario('导入：EhViewer 的下载有一本没有权限，其他的照样导入')
