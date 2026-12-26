@@ -466,6 +466,69 @@ def restore_library_keeps_links(app, _):
         check(found == expected, f'{database} 指到的漫画不对：{found}')
 
 
+@scenario('损坏：正常用过再坏掉，找回的漫画和原来一模一样，删掉的不回来')
+def restore_library_from_record(app, _):
+    """App 平时会把书库另记在 local_index.json，坏掉时照它找回；同名的、放在别处的也分得清。"""
+    downloaded_library(app)
+    outside = app.home / '别处/丁'
+    put_images(outside, 'cover.png', '1.png')
+    put_images(app.data / 'local/甲(1)', 'cover.png', '1.png')
+    put_images(app.data / 'local/删掉的', 'cover.png', '1.png')
+    with contextlib.closing(sqlite3.connect(app.data / 'local.db')) as db, db:
+        for number, title, folder in (('9', '丁', str(outside)), ('11', '甲', '甲(1)'), ('12', '删掉的', '删掉的')):
+            db.execute('insert into comics (id, title, subtitle, tags, directory, chapters, cover, comic_type,'
+                       " downloadedChapters, created_at) values (?, ?, '', '[]', ?, 'null', 'cover.png', 0, '[]', ?)",
+                       (number, title, folder, 1793577600000 + int(number)))
+    opened(app)
+    app.tap('本地')
+    app.long_press('删掉的')
+    app.click_at(874, 62)  # 右上角的更多
+    app.tap('删除')
+    app.wait_for('同时删除磁盘上的文件')
+    app.tap('确认')
+    app.wait_until(lambda: not (app.data / 'local/删掉的').exists(), '文件夹删掉')
+    app.close()
+    columns = 'id, title, subtitle, tags, directory, chapters, cover, comic_type, downloadedChapters, created_at'
+    everything = f'select {columns} from comics order by comic_type, id'
+    before = query(app, 'local.db', everything)
+    check(len(before) == 5, f'损坏前应有 5 本：{before}')
+    garbage(app.data / 'local.db')
+    opened(app)
+    app.tap('恢复本地下载')
+    app.wait_until(lambda: count(app, '本地', 'Local') == 5, '五部漫画回到书库')
+    restart(app)
+    after = query(app, 'local.db', everything)
+    check(after == before, f'找回的与原来不同：{set(before) ^ set(after)}')
+
+
+def damaged_record(how):
+    def run(app, _):
+        downloaded_library(app)
+        opened(app)
+        app.close()
+        record = app.data / 'local_index.json'
+        good = json.loads(record.read_text())
+        check(len(good['comics']) == 3, f'书库的备用记录应有 3 本：{good}')
+        how(record)
+        opened(app)
+        visit_every_page(app)
+        expect_notice(app)
+        restart(app)
+        check(json.loads(record.read_text()) == good, '备用记录坏了以后没有重新写好')
+        # 两个一起坏，也要能打开并找回漫画。
+        app.close()
+        how(record)
+        garbage(app.data / 'local.db')
+        opened(app)
+        app.tap('恢复本地下载')
+        app.wait_until(lambda: count(app, '本地', 'Local') == 3, '三部漫画回到书库')
+    return run
+
+
+for _kind, _how in {'乱码': garbage, '空文件': empty, '写到一半': half}.items():
+    SCENARIOS[f'损坏：local_index.json（{_kind}），以及和书库一起坏'] = damaged_record(_how)
+
+
 @scenario('损坏：找回漫画时有两本同名，分不清就不能指到另一本')
 def restore_library_same_title(app, _):
     unpack(app)
