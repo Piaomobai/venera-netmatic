@@ -33,6 +33,7 @@ class SourceAuth {
         : 'unverified';
     return {
       'sourceKey': source.key,
+      'name': source.name,
       'loggedIn': saved,
       'state': state,
       'methods': [

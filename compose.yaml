@@ -39,11 +39,13 @@ services:
       VENERA_AI_COMIC_FIELDS: '${VENERA_AI_COMIC_FIELDS:-}'
       VENERA_AI_READ_ONLY: '${VENERA_AI_READ_ONLY:-false}'
       VENERA_AI_CONFIG_FILE: '${VENERA_AI_CONFIG_FILE:-}'
+      VENERA_LOGIN_URL: '${VENERA_LOGIN_URL:-http://127.0.0.1:${VENERA_API_PORT:-8080}}'
+      VENERA_LOGIN_ALLOW_HTTP: '${VENERA_LOGIN_ALLOW_HTTP:-false}'
     depends_on:
       worker:
         condition: service_healthy
     ports:
-      - "127.0.0.1:${VENERA_API_PORT:-8080}:8080"
+      - "${VENERA_API_BIND:-127.0.0.1}:${VENERA_API_PORT:-8080}:8080"
     volumes:
       - ipc:/run/venera:ro
     secrets:

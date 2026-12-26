@@ -39,6 +39,7 @@
   - 追更：`updates status` 汇总有新章节、从未检查、待检查与漫画源缺失的作品；`updates mark-read` 清除更新标记；`updatesubscribe` 的结果新增检查失败明细 `failures`。
 - **任务结果推送**　定时任务失败或完成、追更发现新章节时推送到 ntfy、Telegram、Bark 或通用 Webhook。各平台在定时任务页右上角设置，Headless 与 Docker 使用 `notify get/set/test/clear`，HTTP API 和 MCP 把地址放在 `secrets` 里；设置不随 WebDAV 同步。见[任务结果推送](doc/task_notify.md)。
 - **AI 和 API 可以登录**　漫画源登录、添加需要密码的 Komga、Kavita、OPDS 书库，可以通过 MCP 的 `venera_command` 或 `/v1/commands` 完成，密码放在 `secrets` 里。
+- **登录网页**　AI 要登录漫画源时，网关给出一次性、10 分钟有效的网页链接，账号密码或 Cookie 在浏览器里输入，不经过 AI。支持网址式 elicitation 的 MCP 客户端会直接询问是否打开。见[在网页上输入密码](doc/headless_auth.md#在网页上输入密码ai-请求登录)。
 - **只读 token**　MCP 工具列表包含下载队列查询和查询类命令，`help` 只列出可用的命令。
 - **help**　常驻服务的 `help` 不再列出只有一次性 CLI 能用的凭据选项，并说明哪些命令需要 `secrets`。
 - **Headless 账号互动**　脚本、HTTP API 和 MCP 可以读写漫画源网站上的账号内容：网络收藏与收藏夹（`network-favorites`）、漫画和章节评论（`comments`）、漫画点赞与评分（`comic like` / `unlike` / `rate`）。`sources list` 列出每个源支持哪些功能。用法见 [Headless 账号互动](doc/headless_account.md)。写入命令不自动重试；结果不明时返回 `outcome_unknown`，避免重复发表评论。

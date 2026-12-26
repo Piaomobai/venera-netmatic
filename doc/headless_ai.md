@@ -102,7 +102,7 @@ Windows 将 `python3` 换成 `python`，路径改用 `C:\\...` 写法。加 `--r
 
 ### 第二步（MCP HTTP）：使用 `/mcp`
 
-支持 Streamable HTTP 的客户端填写地址 `http://127.0.0.1:8080/mcp`，并加请求头 `Authorization: Bearer <token>`。网关以 JSON 响应（不使用 SSE），通知类消息返回 202，`GET /mcp` 返回 405。支持的协议版本为 `2025-06-18`、`2025-03-26`、`2024-11-05`。
+支持 Streamable HTTP 的客户端填写地址 `http://127.0.0.1:8080/mcp`，并加请求头 `Authorization: Bearer <token>`。网关以 JSON 响应（不使用 SSE），通知类消息返回 202，`GET /mcp` 返回 405。支持的协议版本为 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`。客户端在 `2025-11-25` 的 `initialize` 中声明网址式 elicitation 时，响应带有 `Mcp-Session-Id`，之后的请求带回它即可使用该功能。
 
 远程访问请在前面加 TLS 反向代理，不要把网关直接暴露到公网。
 
@@ -133,12 +133,15 @@ Windows 将 `python3` 换成 `python`，路径改用 `C:\\...` 写法。加 `--r
 | `venera_comments` | `comments list` | 漫画或章节评论 |
 | `venera_comment` | `comments send/like/unlike/vote` | 发表、点赞评论和投票（写入） |
 | `venera_comic_reaction` | `comic like/unlike/rate` | 点赞与评分（写入） |
+| `venera_source_login` | 登录网页 | 生成一次性网页让用户输入漫画源密码，并查询结果（见[在网页上输入密码](headless_auth.md#在网页上输入密码ai-请求登录)） |
 | `venera_request` | 请求查询 / 取消 | 查询或取消之前未完成的请求 |
 | `venera_command` | 任意命令 | 以 `args` 数组提交 CLI 命令，适合未单独封装的功能；需要密码或密钥的命令另传 `secrets`（只读 token 只能提交查询类命令） |
 
 每个工具最多等待约 25 秒。到期仍未完成时返回 `state: running` 和 `requestId`，之后用 `venera_request` 继续查询，不需要重新提交。结果中的错误按下文“错误与重试”的格式返回，`isError` 为 true。
 
 ### 登录与需要密码的命令
+
+漫画源登录优先使用 `venera_source_login`：用户在[网页上输入密码](headless_auth.md#在网页上输入密码ai-请求登录)，密码不经过 AI。下面的 `secrets` 用于调用方已经持有凭据的情况，以及其他需要密码的命令。
 
 需要密码或密钥的命令，把它们放进与 `args` 并列的 `secrets` 对象，不要写进 `args`。`help <命令>` 返回的 `secrets` 字段说明各命令接受的内容。
 
@@ -154,7 +157,7 @@ MCP 调用 `venera_command`：
 {"args": ["sources", "login", "picacg"], "secrets": {"username": "账号", "password": "密码"}}
 ```
 
-HTTP API 的 `POST /v1/commands` 使用同样的正文。`secrets` 只在内存中转给 worker，不写入请求日志，也不出现在结果里；worker 中途重启时该请求标为 `interrupted`，需带 `secrets` 重新提交。带 `secrets` 的请求不能同时带 `Idempotency-Key`。经 AI 客户端传入的密码会留在它的对话记录中；不希望如此时，使用 [`/v1/source-auth`](headless_auth.md#常驻服务api) 或 CLI。
+HTTP API 的 `POST /v1/commands` 使用同样的正文。`secrets` 只在内存中转给 worker，不写入请求日志，也不出现在结果里；worker 中途重启时该请求标为 `interrupted`，需带 `secrets` 重新提交。带 `secrets` 的请求不能同时带 `Idempotency-Key`。经 AI 客户端传入的密码会留在它的对话记录中；不希望如此时，使用 `venera_source_login`、[`/v1/source-auth`](headless_auth.md#常驻服务api) 或 CLI。
 
 ## 等待结果
 
