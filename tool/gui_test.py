@@ -13,6 +13,8 @@
 """
 import argparse
 import concurrent.futures
+import contextlib
+import fcntl
 import http.server
 import json
 import os
@@ -28,10 +30,11 @@ import tempfile
 import threading
 import time
 import traceback
+import zipfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from gui_driver import App, GuiError
-from gui_world import World
+from gui_world import World, png
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PROFILES = ROOT / 'test' / 'fixtures' / 'profiles'
@@ -572,7 +575,6 @@ def nas_flow(app, _):
     opened(app)
     go(app, 'NAS')
     app.wait_for('此 NAS 上还没有已同步的漫画')
-    time.sleep(1)  # 换页动画期间按了没有反应
     app.click_at(804, 62)  # 全库同步按钮只有图标
     index = '/Venera/_venera/library-index.json'
     app.wait_until(lambda: '本機章節漫畫' in world.files.get(index, b'').decode(), '上传到 NAS', 60)
@@ -647,7 +649,6 @@ def webhook_flow(app, _):
     opened(app)
     app.tap('定时任务')
     app.wait_for('空闲')
-    time.sleep(1)  # 换页动画还没结束时会按不到
     app.click_at(802, 62)  # 铃铛；Linux 读不到这类图标的提示文字
     app.wait_for('任务失败')
     app.click_at(450, 197)  # 地址栏
@@ -678,7 +679,7 @@ def export_flow(app, _):
     go(app, '设置')
     app.tap('应用')
     app.tap('导出应用数据')
-    time.sleep(4)  # 系统的文件窗口，读不到内容，只能按位置
+    app.wait_until(app.dialogs, '文件窗口', timeout=20)  # 系统的窗口，读不到内容，只能按位置
     app.click_screen(1047, 771)  # 保存到个人文件夹，缺省名称 data.venera
     app.wait_until(lambda: (app.home / 'data.venera').exists(), '导出的文件')
     app.wait_until(lambda: not list(app.cache.glob('*.venera')), '缓存里的暂存档删掉')
@@ -694,7 +695,7 @@ def export_flow(app, _):
     go(app, '设置')
     app.tap('应用')
     app.tap('导入应用数据')
-    time.sleep(4)
+    app.wait_until(app.dialogs, '文件窗口', timeout=20)
     app.click_screen(250, 55)  # “最近使用”的第一个，就是刚才导出的文件
     app.click_screen(1047, 771)
     app.wait_until(lambda: user_settings(app)['followUpdatesFolder'], '导入完成')
@@ -703,6 +704,254 @@ def export_flow(app, _):
     expect_library(app)
     # NAS 与 WebDAV 连线只属于原来的装置，不跟着导入。
     expect_settings(app, before | {'nasConnections': [], 'defaultNasConnectionId': None, 'webdav': []})
+
+
+# --- 导入与删除 ---------------------------------------------------------------
+
+def unpack_library(app):
+    """旧资料里本地漫画的编号是文字；真正的 App 只会用数字，导入时要靠它算出下一个编号。"""
+    unpack(app)
+    for number, old in (('1', 'local-chapters'), ('2', 'local-single')):
+        for database, table in (('local.db', 'comics'), ('history.db', 'history'), ('local_favorite.db', '預設')):
+            with contextlib.closing(sqlite3.connect(app.data / database)) as db, db:
+                db.execute(f'update "{table}" set id = ? where id = ?', (number, old))
+
+
+def put_images(folder, *names, red=20):
+    for name in names:
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(png(red, 120, 255 - red))
+
+
+def pick(app, name):
+    """在系统的文件窗口里选个人文件夹下的 name。读不到窗口内容，只能按位置：文件夹在前，各自按名称排。"""
+    app.wait_until(app.dialogs, '文件窗口', timeout=20)
+    [dialog] = app.dialogs()
+    shown = sorted((entry for entry in app.home.iterdir() if entry.is_dir() or entry.suffix in ('.db', '.cbz')),
+                   key=lambda entry: (entry.is_file(), entry.name))
+    app.click_screen(57, 79)  # 个人文件夹
+    app.click_screen(250, 103 + 23 * [entry.name for entry in shown].index(name))
+    app.click_screen(1047, 771)
+    app.wait_until(lambda: dialog not in app.dialogs(), f'文件窗口选好 {name} 后关闭')
+
+
+def import_from(app, method, *names):
+    """从主页的“导入”选一种方式，在依序跳出的文件窗口里选 names。"""
+    go(app, '主页')
+    app.tap('导入')
+    app.tap(method)
+    app.tap('选择')
+    for name in names:
+        pick(app, name)
+
+
+def library(app):
+    """书库里的 {书名: 文件夹}。"""
+    root = pathlib.Path((app.data / 'local_path').read_text()) if (app.data / 'local_path').exists() else app.data / 'local'
+    return {title: root / folder for title, folder in query(app, 'local.db', 'select title, directory from comics')}
+
+
+def images_in(folder):
+    return sorted(str(path.relative_to(folder)) for path in folder.rglob('*.png'))
+
+
+@scenario('导入：单个与多个漫画文件夹，其中有不是漫画的')
+def import_folders(app, _):
+    unpack_library(app)
+    put_images(app.home / '0單本 中文', '1.png', '2.png', '10.png')
+    many = app.home / '1多本'
+    put_images(many / '分章 漫畫', '第1話/1.png', '第1話/2.png', '第2話/1.png')
+    put_images(many / "無章 'quotes' 100%", '1.png', '2.png')
+    (many / '不是漫畫').mkdir()
+    (many / '不是漫畫/readme.txt').write_text('no images')
+    opened(app)
+    import_from(app, '单个漫画', '0單本 中文')
+    app.wait_until(lambda: len(library(app)) == 3, '导入单个漫画')
+    import_from(app, '多个漫画', '1多本')
+    app.wait_until(lambda: len(library(app)) == 5, '导入多个漫画')
+    found = library(app)
+    for title, names in {'0單本 中文': ['1.png', '10.png', '2.png'],
+                         '分章 漫畫': ['第1話/1.png', '第1話/2.png', '第2話/1.png'],
+                         "無章 'quotes' 100%": ['1.png', '2.png']}.items():
+        check(found[title].is_relative_to(app.data), f'{title} 没有复制进书库：{found[title]}')
+        check(images_in(found[title]) == names, f'{title} 的图片：{images_in(found[title])}')
+    check(len(images_in(app.home / '0單本 中文')) == 3 and len(images_in(many)) == 5, '原来的文件夹少了文件')
+    restart(app)
+    expect_library(app, 2, 5)
+    app.tap('本地')
+    app.tap('分章 漫畫')
+    expect_colour(app, 20, '导入的漫画读不到')
+
+
+def ehviewer_export(app):
+    """EhViewer 导出的资料：一本在标签「稍後看」，一本没有标签，一本没下载完。"""
+    put_images(app.home / '0eh/1-gallery', '1.png', '2.png')
+    put_images(app.home / '0eh/2-gallery', '1.png')
+    put_images(app.home / '0eh/3-unfinished', '1.png')
+    db = sqlite3.connect(app.home / 'export.db')
+    db.executescript("""
+        CREATE TABLE DOWNLOAD_LABELS (LABEL TEXT, TIME INTEGER);
+        CREATE TABLE DOWNLOAD_DIRNAME (GID INTEGER, DIRNAME TEXT);
+        CREATE TABLE DOWNLOADS (GID INTEGER, TITLE TEXT, TITLE_JPN TEXT, TIME INTEGER, CATEGORY INTEGER,
+                                LABEL TEXT, STATE INTEGER);
+        INSERT INTO DOWNLOAD_LABELS VALUES ('稍後看', 1);
+        INSERT INTO DOWNLOAD_DIRNAME VALUES (1, '1-gallery'), (2, '2-gallery'), (3, '3-unfinished');
+        INSERT INTO DOWNLOADS VALUES (1, 'Eh One', '日文名', 0, 4, '稍後看', 3), (2, 'Eh Two', NULL, 0, 2, NULL, 3),
+                                     (3, 'Eh Three', '', 0, 2, NULL, 1);""")
+    db.close()
+
+
+@scenario('导入：EhViewer 的下载，分标签放进收藏')
+def import_ehviewer(app, _):
+    unpack_library(app)
+    ehviewer_export(app)
+    opened(app)
+    import_from(app, 'EhViewer下载', 'export.db', '0eh')
+    app.wait_until(lambda: len(library(app)) == 4, '导入 EhViewer 的下载')
+    found = library(app)
+    check(images_in(found['日文名']) == ['1.png', '2.png'] and images_in(found['Eh Two']) == ['1.png'],
+          f'导入的图片不对：{found}')
+    for folder, title in (('(EhViewer)稍後看', '日文名'), ('(EhViewer)默认', 'Eh Two')):
+        rows = query(app, 'local_favorite.db', f'select name from "{folder}"')
+        check(rows == [(title,)], f'收藏夹 {folder} 里是 {rows}')
+    restart(app)
+    expect_library(app, 2, 4)
+
+
+@scenario('导入：一批归档文件，其中一个是坏的')
+def import_archives(app, _):
+    unpack_library(app)
+    folder = app.home / '0归档'
+    folder.mkdir()
+    for title in ('第一本', '第二本'):
+        with zipfile.ZipFile(folder / f'{title}.cbz', 'w') as archive:
+            for page in (1, 2, 10):
+                archive.writestr(f'{page}.png', png(20 * page, 120, 255 - 20 * page))
+    (folder / '坏的.cbz').write_bytes(b'not a zip')
+    opened(app)
+    import_from(app, '多个归档文件', '0归档')
+    app.wait_until(lambda: len(library(app)) == 4, '导入两个好的归档文件')
+    found = library(app)
+    for title in ('第一本', '第二本'):
+        check(len([name for name in images_in(found[title]) if 'cover' not in name]) == 3,
+              f'{title} 的图片：{images_in(found[title])}')
+    check(len(list(folder.iterdir())) == 3, '原来的归档文件少了')
+    restart(app)
+    expect_library(app, 2, 4)
+    app.tap('本地')
+    app.tap('第一本')
+    expect_colour(app, 20, '导入的归档文件读不到')
+
+
+@contextlib.contextmanager
+def unreadable(app, folder):
+    """让 App 读不了这个文件夹。"""
+    if os.geteuid() == 0:
+        # root 不受权限限制，要拿掉这个特权才测得到。
+        wrapper = app.home / 'app.sh'
+        wrapper.write_text('#!/bin/sh\nexec setpriv --bounding-set=-dac_override,-dac_read_search '
+                           f'--inh-caps=-dac_override,-dac_read_search "{app.executable}"\n')
+        wrapper.chmod(0o755)
+        app.executable = str(wrapper)
+    folder.chmod(0)
+    try:
+        yield
+    finally:
+        folder.chmod(0o755)
+
+
+@scenario('导入：多个漫画里有一个文件夹没有权限，其他的照样导入')
+def import_unreadable(app, _):
+    unpack_library(app)
+    many = app.home / '0多本'
+    for name in ('甲', '乙', '丙', '丁'):
+        put_images(many / name, '1.png')
+    put_images(many / '打不开/第1話', '1.png')
+    with unreadable(app, many / '打不开/第1話'):
+        opened(app)
+        import_from(app, '多个漫画', '0多本')
+        app.wait_until(lambda: set('甲乙丙丁') <= set(library(app)), '导入其他四本')
+
+
+@scenario('导入：EhViewer 的下载有一本没有权限，其他的照样导入')
+def import_ehviewer_unreadable(app, _):
+    unpack_library(app)
+    ehviewer_export(app)
+    with unreadable(app, app.home / '0eh/1-gallery'):
+        opened(app)
+        import_from(app, 'EhViewer下载', 'export.db', '0eh')
+        app.wait_until(lambda: 'Eh Two' in library(app), '导入另一本')
+
+
+def with_more_comics(app):
+    """旧资料的两本，再加没有章节的第三本、第四本。"""
+    unpack_library(app)
+    with contextlib.closing(sqlite3.connect(app.data / 'local.db')) as db, db:
+        for number, title in ((3, '第三本'), (4, '第四本')):
+            put_images(app.data / 'local' / title, 'cover.png', '1.png')
+            db.execute('insert into comics (id, title, subtitle, tags, directory, chapters, cover, comic_type,'
+                       " downloadedChapters, created_at) values (?, ?, '', '[]', ?, 'null', 'cover.png', 0, '[]', ?)",
+                       (str(number), title, title, 1793577600000 + number))
+
+
+@scenario('删除：在本地页多选删除，收藏与历史一起清掉，没选的不受影响')
+def delete_selected(app, _):
+    with_more_comics(app)
+    opened(app)
+    expect_library(app, 2, 4)
+    app.tap('本地')
+    app.long_press('本機章節漫畫')
+    app.tap('第三本')
+    app.click_at(874, 62)  # 右上角的更多
+    app.tap('删除')
+    app.wait_for('同时删除磁盘上的文件')
+    app.tap('确认')
+    app.wait_until(lambda: set(library(app)) == {'本機單本', '第四本'}, '两本从书库移除')
+    local = app.data / 'local'
+    app.wait_until(lambda: sorted(entry.name for entry in local.iterdir()) == ['single', '第四本'], '两本的文件夹删掉')
+    check(len(images_in(local / 'single')) == 13, f'没选的漫画少了图片：{images_in(local / "single")}')
+    check(query(app, 'history.db', 'select id from history') == [('net-1',)], '历史没有跟着删，或多删了')
+    check(query(app, 'local_favorite.db', 'select id from "預設"') == [('net-1',)], '收藏没有跟着删，或多删了')
+    # 只从书库移除，文件留着。
+    app.long_press('第四本')
+    app.click_at(874, 62)
+    app.tap('删除')
+    app.tap('同时删除磁盘上的文件')
+    app.tap('确认')
+    app.wait_until(lambda: set(library(app)) == {'本機單本'}, '第四本从书库移除')
+    restart(app)
+    expect_library(app, 1, 1)
+    check(len(images_in(local / '第四本')) == 2, '选了保留文件，文件却不见了')
+
+
+@scenario('删除：只删一个章节，再在文件管理全选删除')
+def delete_chapter_then_all(app, _):
+    with_more_comics(app)
+    opened(app)
+    app.tap('本地')
+    app.long_press('本機章節漫畫')
+    app.click_at(874, 62)
+    app.tap('删除')
+    app.tap('删除章节')
+    app.tap('第2章')
+    app.tap('提交')
+    chapters = app.data / 'local/chapters'
+    app.wait_until(lambda: not (chapters / '2').exists(), '第2章的文件夹删掉')
+    check(len(images_in(chapters)) == 7, f'其他章节少了图片：{images_in(chapters)}')
+    check(query(app, 'local.db', 'select downloadedChapters from comics where id = 1') == [('["1","10"]',)],
+          '书库里的章节不对')
+    app.key('Escape')
+    go(app, '文件管理')
+    app.wait_for('4 部漫画')
+    app.long_press('第三本')
+    app.wait_for('已选择 1 项')
+    app.click_at(804, 62)  # 全选
+    app.wait_for('已选择 4 项')
+    app.click_at(840, 62)  # 删除
+    app.tap('确认')
+    app.wait_until(lambda: not library(app) and not list((app.data / 'local').iterdir()), '全部删掉')
+    restart(app)
+    expect_library(app, 1, 0)
 
 
 # --- 磁盘、文件夹、网络 -----------------------------------------------------
@@ -832,12 +1081,22 @@ def write_bus_config(folder):
     return str(config)
 
 
+BLOCK = 200  # 每批测试占用的屏幕编号数，要比情境多
+
+
 def free_displays():
     """自己分配屏幕编号：同时跑很多个 xvfb-run -a 会抢到同一个。跳过别的程序或另一批测试在用的。"""
     first = 200
-    while any(pathlib.Path(f'/tmp/.X{first + index}-lock').exists() for index in range(len(SCENARIOS))):
-        first += len(SCENARIOS)
-    return first
+    while True:
+        # 锁会一直拿到这批测试结束，同时开始的另一批就不会选到同一段编号。
+        held = open(f'/tmp/venera-gui-displays-{first}.lock', 'w')
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if not any(pathlib.Path(f'/tmp/.X{first + index}-lock').exists() for index in range(BLOCK)):
+                return first, held
+        except BlockingIOError:
+            pass
+        first += BLOCK
 
 
 def launch(name, options):
@@ -895,7 +1154,7 @@ def main():
     results = []
     shared = tempfile.TemporaryDirectory(prefix='venera-gui-bus-')
     options.bus_config = write_bus_config(pathlib.Path(shared.name))
-    options.first_display = free_displays()
+    options.first_display, _held = free_displays()
     with shared, concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
         for result in pool.map(lambda name: launch(name, options), names):
             results.append(result)

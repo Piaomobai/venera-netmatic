@@ -60,6 +60,33 @@ def check_docs():
     return problems
 
 
+# 每个平台的安装包都要带上同样的 Headless 程序和说明，清单分别写在这几个文件里
+PACKAGE_LISTS = ('tool/cloud_linux_env.sh', 'tool/cloud_mac_build.sh', 'tool/cloud_win_build.ps1',
+                 '.github/workflows/test-release.yml')
+
+
+def check_package_lists():
+    """各平台打包时复制的 Headless 文件要一致，说明也不能漏。"""
+    problems = []
+    copied = {'docker': [], 'doc': []}
+    for name in PACKAGE_LISTS:
+        # 反斜杠续行的命令并成一行，一条复制命令就是一份清单
+        text = (ROOT / name).read_text(encoding='utf-8-sig').replace('\\\n', ' ')
+        for folder, marker in (('docker', 'docker/api_server.py'), ('doc', 'doc/headless_doc.md')):
+            lists = [set(re.findall(rf'(?<![\w/]){folder}/[\w.-]+', line))
+                     for line in text.splitlines() if marker in line and re.search(r'\bcp\b|Copy-Item', line)]
+            if not lists:
+                problems.append(f'{name} 里找不到复制 {marker} 的命令')
+            copied[folder] += [(name, files) for files in lists]
+    needed = {'docker': set(), 'doc': {f'doc/{path.name}' for path in ROOT.glob('doc/headless_*.md')}}
+    for folder, lists in copied.items():
+        everything = needed[folder].union(*(files for _, files in lists))
+        for name, files in lists:
+            if missing := sorted(everything - files):
+                problems.append(f'{name} 漏了 {"、".join(missing)}')
+    return problems
+
+
 class Runner:
     def __init__(self, options):
         self.options = options
@@ -140,6 +167,7 @@ def main():
     runner = Runner(options)
     runner.check('版本号一致', check_versions)
     runner.check('文档中英双版', check_docs)
+    runner.check('各平台打包清单一致', check_package_lists)
     runner.command('依赖', ['flutter', 'pub', 'get', '--enforce-lockfile'])
 
     built = bool(options.executable)
