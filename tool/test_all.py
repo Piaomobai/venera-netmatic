@@ -84,6 +84,14 @@ def check_package_lists():
         for name, files in lists:
             if missing := sorted(everything - files):
                 problems.append(f'{name} 漏了 {"、".join(missing)}')
+    # 两个 Docker 映像各自只带要用的程序，但带了哪个，就要连它 import 的一起带上
+    for name in ('docker/Dockerfile.api', 'docker/Dockerfile.worker'):
+        for line in (ROOT / name).read_text(encoding='utf-8').splitlines():
+            files = set(re.findall(r'docker/\w+\.py', line))
+            imported = {f'docker/{module}.py' for file in files for module in re.findall(
+                r'^(?:import|from) (\w+)', (ROOT / file).read_text(encoding='utf-8'), re.M)}
+            if missing := sorted(file for file in imported - files if (ROOT / file).exists()):
+                problems.append(f'{name} 漏了 {"、".join(missing)}')
     return problems
 
 
