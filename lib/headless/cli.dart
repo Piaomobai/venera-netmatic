@@ -71,6 +71,32 @@ class CliResult {
   };
 }
 
+/// Commands that take a password or key, and the JSON they accept. The CLI reads
+/// it from `--credentials-file` or `--credentials-stdin`; the service takes it
+/// as the request's `secrets` object, which is never journaled or returned. A
+/// new command that needs a secret belongs here and reads it with
+/// `readSecrets` (credentials.dart).
+const secretCommands = <String, String>{
+  'sources login': '{"username","password"} or {"cookies":[...]}',
+  'libraries add': '{"username","password"} and/or {"apiKey"}',
+};
+
+/// Options only a one-shot CLI command may use. The service refuses them and
+/// its `help` does not list them.
+const localOnlyOptions = {
+  'data-dir',
+  'cache-dir',
+  'socket',
+  'ipc-token-file',
+  'json',
+  'ignore-disheadless-log',
+  'credentials-file',
+  'credentials-stdin',
+  // Local file output and installing scripts from arbitrary URLs.
+  'output',
+  'url',
+};
+
 /// Validates syntax before touching the profile, network or databases.
 class CliRequest {
   CliRequest._(this.command, this.arguments, this.options);
@@ -78,6 +104,10 @@ class CliRequest {
   final List<String> arguments;
   final Map<String, String> options;
   SourceCredentials? credentials;
+
+  /// The service request's `secrets` object, for [secretCommands] other than
+  /// `sources login`, which uses [credentials].
+  Map<String, Object?>? secrets;
   bool get json => options.containsKey('json');
 
   static const _global = {
@@ -184,7 +214,7 @@ class CliRequest {
     'favorites move': (2, 2, {'folder', 'to'}),
     'favorites find': (2, 2, {}),
     'favorites create-folder': (1, 1, {}),
-    'favorites delete-folder': (1, 1, {}),
+    'favorites delete-folder': (1, 1, {'yes'}),
     'favorites rename-folder': (2, 2, {}),
     'history list': (0, 0, {'query', 'offset', 'limit'}),
     'history remove': (2, 2, {}),
@@ -197,6 +227,24 @@ class CliRequest {
     'image-favorites list': (0, 0, {'query', 'offset', 'limit'}),
     'image-favorites add': (3, 3, {'chapter'}),
     'image-favorites remove': (2, 2, {'chapter', 'page', 'yes'}),
+    'network-favorites folders': (1, 1, {'comic'}),
+    'network-favorites list': (
+      1,
+      1,
+      {'folder', 'page', 'cursor', 'with-description'},
+    ),
+    'network-favorites add': (2, 2, {'folder'}),
+    'network-favorites remove': (2, 2, {'folder', 'favorite-id'}),
+    'network-favorites create-folder': (2, 2, {}),
+    'network-favorites delete-folder': (2, 2, {'yes'}),
+    'comments list': (2, 2, {'chapter', 'sub-id', 'reply-to', 'page'}),
+    'comments send': (3, 3, {'chapter', 'sub-id', 'reply-to'}),
+    'comments like': (3, 3, {'chapter', 'sub-id'}),
+    'comments unlike': (3, 3, {'chapter', 'sub-id'}),
+    'comments vote': (4, 4, {'chapter', 'sub-id'}),
+    'comic like': (2, 2, {}),
+    'comic unlike': (2, 2, {}),
+    'comic rate': (3, 3, {}),
     'jobs list': (0, 0, {}),
     'jobs get': (1, 1, {}),
     'downloads list': (0, 0, {'offset', 'limit'}),

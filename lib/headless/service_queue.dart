@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:uuid/uuid.dart';
+import 'account_commands.dart'
+    show accountWriteCommands, keepsAnswerWhenStopped;
 import 'cli.dart';
 import 'jobs.dart';
 import 'policy.dart';
@@ -29,6 +31,9 @@ class ServiceRequest {
 
   /// Client-supplied key; resubmitting the same key returns this request.
   final String? idempotencyKey;
+
+  /// The request came with a password or key, which is only held in memory.
+  bool hadSecrets = false;
 
   // Further client keys assigned when active download drains coalesce.
   // Like the original key, these are private and expire with this record.
@@ -139,6 +144,7 @@ class ServiceRequest {
       else if (exitCodeWithoutResult != null)
         'exitCode': exitCodeWithoutResult,
       if (idempotencyKey != null) 'idempotencyKey': idempotencyKey,
+      if (hadSecrets) 'hadSecrets': true,
       if (_aliases.isNotEmpty) 'idempotencyAliases': _aliases.toList(),
       'args': request.toArguments(),
     };
@@ -189,6 +195,9 @@ class ServiceQueue {
     'history list',
     'library size',
     'image-favorites list',
+    'network-favorites folders',
+    'network-favorites list',
+    'comments list',
     'data status',
     'jobs list',
     'jobs get',
@@ -300,26 +309,20 @@ class ServiceQueue {
         'Internal download operation.',
       );
     }
+    if (request.options.keys.any(
+      (k) => k == 'credentials-file' || k == 'credentials-stdin',
+    )) {
+      throw const CliException(
+        'invalid_arguments',
+        'The service does not read credential files. Send a secrets object with the request.',
+        exitCode: 2,
+      );
+    }
     final splitAt = args.indexOf('--');
     final optionTokens = splitAt < 0 ? args : args.sublist(0, splitAt);
     if (request.command == 'service serve' ||
         request.command == 'scheduler serve' ||
-        request.options.keys.any(
-          (k) => [
-            'data-dir',
-            'cache-dir',
-            'socket',
-            'ipc-token-file',
-            'json',
-            'ignore-disheadless-log',
-            'credentials-file',
-            'credentials-stdin',
-            // Local file output and installing scripts from arbitrary URLs
-            // are one-shot CLI features only.
-            'output',
-            'url',
-          ].contains(k),
-        ) ||
+        request.options.keys.any(localOnlyOptions.contains) ||
         optionTokens.any((a) => a == '--headless' || a == '--help')) {
       throw const CliException(
         'invalid_arguments',
@@ -330,7 +333,8 @@ class ServiceQueue {
     if (request.command == 'sources login' && !allowLogin) {
       throw const CliException(
         'credentials_required',
-        'Use the dedicated source-auth endpoint for login.',
+        'Send the account as the request\'s secrets object: '
+            '{"username","password"} or {"cookies":[...]}.',
         exitCode: 2,
       );
     }
@@ -441,6 +445,7 @@ class ServiceQueue {
       origin: map['origin'] as String? ?? 'api',
       idempotencyKey: map['idempotencyKey'] as String?,
     );
+    r.hadSecrets = map['hadSecrets'] == true;
     r._aliases.addAll(
       (map['idempotencyAliases'] as List? ?? const []).cast<String>(),
     );
@@ -481,6 +486,30 @@ class ServiceQueue {
         code: 'interrupted',
         message:
             'Account operation interrupted. Check source status and explicitly resubmit; credentials are never journaled.',
+        exitCode: 1,
+      );
+    }
+    if (map['state'] == 'running' &&
+        accountWriteCommands.contains(r.request.command)) {
+      r.result = const CliResult(
+        null,
+        status: 'error',
+        code: 'outcome_unknown',
+        message:
+            'The worker stopped while this change was being sent. Read the current state before sending it again.',
+        exitCode: 1,
+      );
+    }
+    if (r.hadSecrets &&
+        r.result == null &&
+        ['queued', 'interrupted'].contains(r.state)) {
+      r.state = 'interrupted';
+      r.result = const CliResult(
+        null,
+        status: 'error',
+        code: 'interrupted',
+        message:
+            'The worker stopped before this request finished. Check what it changed, then resubmit it with its secrets.',
         exitCode: 1,
       );
     }
@@ -528,6 +557,7 @@ class ServiceQueue {
     List<dynamic> args, {
     String origin = 'api',
     SourceCredentials? credentials,
+    Object? secrets,
     String? idempotencyKey,
   }) async {
     if (_stopping) throw const CliException('stopping', 'Worker is stopping.');
@@ -543,9 +573,32 @@ class ServiceQueue {
     }
     final request = validate(
       args,
-      allowLogin: credentials != null,
+      allowLogin: credentials != null || secrets != null,
       allowInternal: origin == 'download-session',
     );
+    if (secrets != null) {
+      if (!secretCommands.containsKey(request.command) || credentials != null) {
+        throw CliException(
+          'invalid_arguments',
+          '${request.command} takes no secrets.',
+          exitCode: 2,
+        );
+      }
+      // A retry would be matched without comparing the secrets, so a corrected
+      // password would silently return the old result.
+      if (idempotencyKey != null) {
+        throw const CliException(
+          'invalid_arguments',
+          'An idempotency key cannot be used with secrets.',
+          exitCode: 2,
+        );
+      }
+      if (request.command == 'sources login') {
+        credentials = SourceCredentials.parse(secrets);
+      } else {
+        request.secrets = checkSecrets(secrets);
+      }
+    }
     if (idempotencyKey != null && credentials == null) {
       final pending = _aliasWrites[idempotencyKey];
       if (pending != null) await pending;
@@ -628,7 +681,7 @@ class ServiceQueue {
       request,
       origin: origin,
       idempotencyKey: idempotencyKey,
-    );
+    )..hadSecrets = credentials != null || request.secrets != null;
     final nonInteractive = _pending
         .where((r) => r.priority != 'interactive')
         .length;
@@ -855,7 +908,13 @@ class ServiceQueue {
         r.progress = progress;
         r.updatedAt = DateTime.now().toUtc().toIso8601String();
       });
-      r.control.check();
+      if (!keepsAnswerWhenStopped(
+        r.request.command,
+        outcome.code,
+        outcome.exitCode,
+      )) {
+        r.control.check();
+      }
       if (utf8.encode(jsonEncode(outcome.toJson())).length > 1024 * 1024) {
         throw const CliException(
           'result_too_large',
@@ -870,6 +929,13 @@ class ServiceQueue {
     final completed = result;
     result = await cliGuard(() async {
       if (completed.code == 'persistence_failed') return completed;
+      if (keepsAnswerWhenStopped(
+        r.request.command,
+        completed.code,
+        completed.exitCode,
+      )) {
+        return completed;
+      }
       r.control.check();
       return completed;
     });
@@ -888,6 +954,7 @@ class ServiceQueue {
 
   Future<void> _finish(ServiceRequest r, CliResult result) async {
     r.request.credentials = null;
+    r.request.secrets = null;
     r._stateDuringSave = r.state;
     r.savingResult = true;
     r.result = result;
@@ -920,7 +987,7 @@ class ServiceQueue {
       r._queueTimer?.cancel();
     }
     for (final r in _pending.toList()) {
-      if (r.request.command == 'sources login') {
+      if (r.hadSecrets) {
         _pending.remove(r);
         await _finish(
           r,
@@ -928,7 +995,7 @@ class ServiceQueue {
             null,
             status: 'error',
             code: 'interrupted',
-            message: 'Worker stopped before login. Resubmit credentials.',
+            message: 'Worker stopped before this request ran. Resubmit it.',
             exitCode: 1,
           ),
         );

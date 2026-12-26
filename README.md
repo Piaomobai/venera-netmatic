@@ -53,6 +53,7 @@ Venera Netmatic 是基于开源漫画阅读器 [Venera](https://github.com/vener
 - 定时扫描、排行监控和增量下载；任务结果和追更新章节可以推送到 ntfy、Telegram、Bark 或 Webhook，见[任务结果推送](doc/task_notify.md)；
 - Headless CLI、HTTP API 与 Docker，可在没有桌面的机器上运行，见 [Headless CLI](doc/headless_doc.md) 和 [Docker 与 Headless 服务](doc/docker_headless.md)；
 - AI 助手通过 MCP 或 HTTP 接入，见 [AI 接入 Headless](doc/headless_ai.md)；还可以管理收藏和漫画源、查看漫画页面，见 [Headless 管理命令](doc/headless_manage.md)。
+- 脚本和 AI 可以管理网络收藏、查看和发表评论、点赞与评分，见 [Headless 账号互动](doc/headless_account.md)。
 
 ## 下载与安装
 
@@ -107,6 +108,7 @@ Android 的 release 构建产出未签名的 APK，需要用自己的密钥签�
 - [AI 接入 Headless](doc/headless_ai.md)
 - [Headless 管理命令](doc/headless_manage.md)
 - [任务结果推送](doc/task_notify.md)
+- [Headless 网络收藏、评论、点赞与评分](doc/headless_account.md)
 - [下载队列](doc/downloads.md)
 - [本地书库、下载位置与 NAS 页面](doc/library_ui.md)
 - [启动与故障诊断](doc/startup.md)

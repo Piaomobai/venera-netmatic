@@ -549,6 +549,7 @@ class HeadlessService {
         }
         final item = await queue.submit(
           message['args'] as List,
+          secrets: message['secrets'],
           idempotencyKey: key as String?,
         );
         return {'ok': true, 'data': item.summary()};

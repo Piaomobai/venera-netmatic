@@ -52,7 +52,7 @@ class Gateway:
             except ValueError:
                 return {'ok': False, 'code': f'http_{error.code}'}
 
-    def run(self, name, args):
+    def run(self, name, args, secrets=None):
         try:
             if name == '__request__':
                 request_id, cancel = args
@@ -71,7 +71,10 @@ class Gateway:
                 else:
                     result = self.call(f'/v1/requests/{request_id}?wait=20')
             else:
-                result = self.call(f'/v1/commands?wait={WAIT_SECONDS}', {'args': args})
+                body = {'args': args}
+                if secrets is not None:
+                    body['secrets'] = secrets
+                result = self.call(f'/v1/commands?wait={WAIT_SECONDS}', body)
                 if result.get('ok'):
                     self.submitted.add(result['data'].get('id'))
         except (OSError, ValueError, http.client.HTTPException):

@@ -9,7 +9,7 @@ const commandSummaries = <String, String>{
   'sources list':
       'Installed sources, search options, capabilities and login state.',
   'sources status': 'Login capability and local session state of a source.',
-  'sources login': 'Log in to a source with a credentials file or stdin.',
+  'sources login': 'Log in to a source.',
   'sources logout': 'Clear the session of a source.',
   'sources verify': 'Check the current session remotely.',
   'sources reauth': 'Log in again with the saved password.',
@@ -72,6 +72,23 @@ const commandSummaries = <String, String>{
   'downloads pause': 'Pause one queued comic; the others go on.',
   'downloads unpause': 'Let a paused comic download again.',
   'downloads move': 'Change the order of the download queue.',
+  'network-favorites folders':
+      'Favorite folders on the source website; --comic shows which hold it.',
+  'network-favorites list': 'Comics favorited on the source website.',
+  'network-favorites add': 'Favorite a comic on the source website.',
+  'network-favorites remove': 'Remove a favorite on the source website.',
+  'network-favorites create-folder': 'Create a folder on the source website.',
+  'network-favorites delete-folder':
+      'Delete a folder on the source website. Requires --yes.',
+  'comments list':
+      'Comments of a comic, or of a chapter with --chapter; replies with --reply-to.',
+  'comments send': 'Post a comment or a reply under the logged-in account.',
+  'comments like': 'Like a comment.',
+  'comments unlike': 'Take back a like on a comment.',
+  'comments vote': 'Vote on a comment: up, down, cancel-up or cancel-down.',
+  'comic like': 'Like a comic on the source website.',
+  'comic unlike': 'Take back the like of a comic.',
+  'comic rate': 'Rate a comic from 0 to 10 (10 is five stars).',
   'jobs list': 'CLI job records.',
   'jobs get': 'One job record.',
   'downloads list': 'Saved download queue.',
@@ -93,10 +110,11 @@ const commandSummaries = <String, String>{
   'nas download': 'Download one comic from a NAS.',
   'libraries list':
       'Remote libraries (OPDS, Komga, Kavita) and their source keys, without secrets.',
-  'libraries test': 'Check a remote library and list its libraries or sections.',
-  'libraries add':
-      'Add an OPDS, Komga or Kavita server as a source (secrets as JSON on stdin or a file).',
-  'libraries refresh': 'Reload the library list (categories) of a remote library.',
+  'libraries test':
+      'Check a remote library and list its libraries or sections.',
+  'libraries add': 'Add an OPDS, Komga or Kavita server as a source.',
+  'libraries refresh':
+      'Reload the library list (categories) of a remote library.',
   'libraries remove': 'Remove a remote library, keeping downloaded comics.',
   'webdav up': 'Upload the app configuration backup.',
   'webdav down': 'Restore the app configuration backup.',
@@ -160,6 +178,20 @@ const commandArguments = <String, List<String>>{
   'favorites rename-folder': ['name', 'newName'],
   'history remove': ['sourceKey', 'comicId'],
   'updates mark-read': ['sourceKey', 'comicId'],
+  'network-favorites folders': ['sourceKey'],
+  'network-favorites list': ['sourceKey'],
+  'network-favorites add': ['sourceKey', 'comicId'],
+  'network-favorites remove': ['sourceKey', 'comicId'],
+  'network-favorites create-folder': ['sourceKey', 'name'],
+  'network-favorites delete-folder': ['sourceKey', 'folderId'],
+  'comments list': ['sourceKey', 'comicId'],
+  'comments send': ['sourceKey', 'comicId', 'text'],
+  'comments like': ['sourceKey', 'comicId', 'commentId'],
+  'comments unlike': ['sourceKey', 'comicId', 'commentId'],
+  'comments vote': ['sourceKey', 'comicId', 'commentId', 'vote'],
+  'comic like': ['sourceKey', 'comicId'],
+  'comic unlike': ['sourceKey', 'comicId'],
+  'comic rate': ['sourceKey', 'comicId', 'rating'],
   'jobs get': ['jobId'],
   'downloads add': ['sourceKey', 'comicId'],
   'downloads remove': ['sourceKey', 'comicId'],
@@ -246,7 +278,20 @@ const optionHelp = <String, (String, String)>{
     'Seconds a scan may run before returning partial results (1-3600, default 240).',
   ),
   'param': ('string', 'Category parameter from categories list.'),
-  'folder': ('string', 'Favorite folder name.'),
+  'folder': (
+    'string',
+    'Favorite folder: a local folder name, or a folder ID with network-favorites.',
+  ),
+  'comic': ('string', 'Comic ID whose folders to report.'),
+  'favorite-id': (
+    'string',
+    'favoriteId of the item from network-favorites list, needed by some sources.',
+  ),
+  'sub-id': (
+    'string',
+    'subId from comic get; skips loading the details again.',
+  ),
+  'reply-to': ('string', 'Comment ID to read or write replies of.'),
   'chapters': ('json-array', 'Chapter IDs to download or delete.'),
   'keep-files': ('flag', 'Remove from the library but keep the files.'),
   'keep-records': ('flag', 'Keep favorites and reading history of the comic.'),
@@ -299,7 +344,7 @@ const optionHelp = <String, (String, String)>{
   'url': ('string', 'Source script URL (local CLI only).'),
   'chapter': (
     'string',
-    'Chapter ID from comic chapters; default first chapter (image-favorites remove: all).',
+    'Chapter ID from comic chapters. Pages and images default to the first; comments use chapter comments; image-favorites remove takes all chapters.',
   ),
   'max-width': ('integer', 'Resize the image to at most this width (64-8192).'),
   'output': (
@@ -323,6 +368,19 @@ const optionHelp = <String, (String, String)>{
 
 const _hidden = {'downloads step'};
 
+Iterable<String> _options(Set<String> options, bool service) =>
+    options.where((o) => !service || !localOnlyOptions.contains(o));
+
+/// Over the service a secret travels beside the arguments, not as an option.
+Map<String, dynamic> _secrets(String command, bool service) => {
+  if (service && secretCommands[command] != null)
+    'secrets': {
+      'json': secretCommands[command],
+      'how':
+          'Send as the `secrets` object next to `args` (MCP: the secrets argument of venera_command).',
+    },
+};
+
 /// `help` without arguments lists commands; `help <command>` describes one.
 Map<String, dynamic> helpData(
   CliRequest request, {
@@ -343,7 +401,7 @@ Map<String, dynamic> helpData(
         exitCode: 2,
       );
     }
-    final options = (spec.$3.toList()..sort());
+    final options = _options(spec.$3, service).toList()..sort();
     return {
       'command': name,
       'description': commandSummaries[name] ?? '',
@@ -360,6 +418,7 @@ Map<String, dynamic> helpData(
             'description': optionHelp[o]?.$2 ?? '',
           },
       ],
+      ..._secrets(name, service),
       'globalOptions': [
         for (final o in ['timeout', if (service) 'queue-timeout'])
           {
@@ -380,7 +439,8 @@ Map<String, dynamic> helpData(
             'description': commandSummaries[e.key] ?? '',
             'minArguments': e.value.$1,
             'maxArguments': e.value.$2,
-            'options': (e.value.$3.toList()..sort()),
+            'options': _options(e.value.$3, service).toList()..sort(),
+            ..._secrets(e.key, service),
           },
     ],
   };

@@ -17,7 +17,7 @@ For the command format, output structure, exit codes, and other general rules, s
 | `favorites move <sourceKey> <comicId>` | Write | Moves from `--folder` to `--to` |
 | `favorites find <sourceKey> <comicId>` | Read | The favorite folders that contain this comic |
 | `favorites create-folder <name>` | Write | Creates a folder |
-| `favorites delete-folder <name>` | Write | Deletes a folder and the favorites in it (downloaded files are kept) |
+| `favorites delete-folder <name>` | Write | Deletes a folder and the favorites in it (downloaded files are kept); needs `--yes`, otherwise returns `confirmation_required` |
 | `favorites rename-folder <name> <newName>` | Write | Renames a folder |
 | `history remove <sourceKey> <comicId>` | Write | Removes one reading history entry |
 | `sources available` | Read | Reads the source list from the settings and marks what is installed, the installed version, and available updates; supports `--query/--offset/--limit` |
@@ -49,14 +49,14 @@ favorites remove picacg 5f1a2b            # From every folder
 # Manage folders
 favorites create-folder Later
 favorites rename-folder Later "To read"
-favorites delete-folder "To read"
+favorites delete-folder "To read" --yes
 ```
 
 - `favorites add` first reads the comic's details once and saves the title, author, cover, and tags from them, the same as tapping Favorite on the details page. When the folder is the app's follow-updates folder, the comic's update time is saved too, so that `updatesubscribe` and the app's update check can detect new chapters later.
 - If the comic is already in the folder, the result is `status: skipped` and nothing is written again. `folders` in the result lists every folder that contains the comic after the operation.
 - Folder names are 1–100 characters and cannot contain a double quote `"` or be a name the database reserves (`folder_order`, `folder_sync`, or anything starting with `sqlite_`). Names ignore the case of English letters: creating `abc` when `ABC` exists returns `already_exists`.
 - When a deleted or renamed folder is set as the "Quick Favorite" or follow-updates folder, that setting is cleared or renamed with it.
-- These are local favorites. Favorites kept in your account on the source's website (network favorites) have no Headless command yet; use the app.
+- These are local favorites. For favorites kept in your account on the source's website (network favorites), see [Headless account features](headless_account.en.md).
 
 ## Reading history
 

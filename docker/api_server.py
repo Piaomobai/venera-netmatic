@@ -245,7 +245,7 @@ class Gateway(http.server.BaseHTTPRequestHandler):
             time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
             delay = min(delay * 2, 0.5)
 
-    def submit(self, args, wait, idempotency_key=None):
+    def submit(self, args, wait, idempotency_key=None, secrets=None):
         """Submit a command and optionally wait. Returns (status, body, headers)."""
         if self.profile.read_only:
             command = mcp_tools.command_name(args)
@@ -259,6 +259,8 @@ class Gateway(http.server.BaseHTTPRequestHandler):
         message = {'op': 'submit', 'args': args}
         if idempotency_key is not None:
             message['idempotencyKey'] = idempotency_key
+        if secrets is not None:
+            message['secrets'] = secrets  # the worker checks what they hold
         try:
             result = self.worker(message, timeout=30)
         except (OSError, ValueError):
@@ -362,7 +364,8 @@ class Gateway(http.server.BaseHTTPRequestHandler):
             self.close_connection = True
             return self.reply(400, {'ok': False, 'code': 'invalid_json'})
         if path == '/v1/commands':
-            if set(body) - {'args'} or not isinstance(body.get('args'), list):
+            if set(body) - {'args', 'secrets'} or not isinstance(body.get('args'), list) \
+                    or not isinstance(body.get('secrets', {}), dict):
                 return self.reply(400, {'ok': False, 'code': 'invalid_arguments'})
             try:
                 wait = self.wait_seconds(parts.query)
@@ -374,7 +377,8 @@ class Gateway(http.server.BaseHTTPRequestHandler):
                                     or any(c.isspace() for c in key)):
                 return self.reply(400, {'ok': False, 'code': 'invalid_arguments',
                                         'message': 'Invalid Idempotency-Key'})
-            status, result, headers = self.submit(body['args'], wait, key)
+            status, result, headers = self.submit(body['args'], wait, key,
+                                                  body.get('secrets'))
             return self.reply(status, result, headers)
         if path == '/v1/source-auth':
             if self.profile.read_only:
@@ -396,7 +400,7 @@ class Gateway(http.server.BaseHTTPRequestHandler):
         self.reply(404, {'ok': False, 'code': 'not_found'})
 
     # --- MCP (Streamable HTTP, JSON responses) -------------------------------
-    def mcp_run(self, name, args):
+    def mcp_run(self, name, args, secrets=None):
         if name == '__request__':
             request_id, cancel = args
             op = {'op': 'cancel' if cancel else 'get', 'id': request_id}
@@ -411,7 +415,7 @@ class Gateway(http.server.BaseHTTPRequestHandler):
                 except (OSError, ValueError):
                     pass  # report the record read above; it can be polled again
         else:
-            status, result, _ = self.submit(args, 25)
+            status, result, _ = self.submit(args, 25, secrets=secrets)
             if status == 503:
                 return _error_record('worker_unavailable', 'The worker is unavailable.', True)
         if not result.get('ok'):
@@ -421,9 +425,9 @@ class Gateway(http.server.BaseHTTPRequestHandler):
         return self.filtered(result)['data']
 
     def mcp(self, body):
-        def run(name, args):
+        def run(name, args, secrets=None):
             try:
-                return self.mcp_run(name, args)
+                return self.mcp_run(name, args, secrets)
             except (OSError, ValueError):
                 return _error_record('worker_unavailable', 'The worker is unavailable.', True)
 
