@@ -293,6 +293,16 @@ class SettingsCommands {
     }
   }
 
+  /// A query string is where a URL carries a token.
+  static void _noTokenIn(String url) {
+    _noAccountIn(url);
+    if (url.contains('?')) {
+      throw _invalid(
+        'An address with a query or token can only be set in the app window.',
+      );
+    }
+  }
+
   // NAS
 
   NasConnection _connection(String id) =>
@@ -311,7 +321,7 @@ class SettingsCommands {
   }
 
   Future<CliResult> _saveNas(NasConnection connection, String message) async {
-    _noAccountIn(connection.host);
+    _noTokenIn(connection.host);
     final error = connection.validationError();
     if (error != null) throw _invalid(error);
     if (options.containsKey('test')) {
@@ -460,7 +470,7 @@ class SettingsCommands {
     }
     final url = args.isEmpty ? old?.first : args.first.trim();
     if (url == null) throw _invalid('Give the WebDAV directory URL.');
-    if (args.isNotEmpty) _noAccountIn(url);
+    if (args.isNotEmpty) _noTokenIn(url);
     final uri = Uri.tryParse(url);
     if (uri == null ||
         !(uri.scheme == 'http' || uri.scheme == 'https') ||
@@ -539,9 +549,13 @@ class SettingsCommands {
     final setting = _setting(key);
     Object? value = appdata.settings[key];
     Object? fallback = appdata.settings.defaultOf(key);
-    final hidden =
-        key == 'proxy' && value is String && redactUserInfo(value) != value;
-    if (key == 'proxy' && value is String) value = redactUserInfo(value);
+    var hidden = false;
+    if (value is String && (key == 'proxy' || key == 'comicSourceListUrl')) {
+      // The app window may have saved an account or a token in the address.
+      final shown = redactUserInfo(value).split('?').first;
+      hidden = shown != value;
+      value = shown;
+    }
     if (setting.type == 'string-list') {
       value ??= const <String>[];
       fallback ??= const <String>[];
@@ -664,6 +678,7 @@ class SettingsCommands {
           uri.host.isEmpty) {
         throw _invalid('$key must be an http or https URL.');
       }
+      _noTokenIn(value);
       return value.trim();
     }
     if (key == 'searchSources') {

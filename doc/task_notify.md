@@ -59,9 +59,11 @@ Docker 中通过 HTTP 网关提交，例如：
 ```bash
 curl -s -H "Authorization: Bearer $(cat /private/api-token)" \
   -H 'Content-Type: application/json' \
-  -d '{"args":["notify","set","--webhook","https://ntfy.sh/my-venera-topic","--format","ntfy"]}' \
+  -d '{"args":["notify","set","--format","ntfy"],"secrets":{"webhook":"https://ntfy.sh/my-venera-topic"}}' \
   'http://127.0.0.1:8080/v1/commands?wait=10'
 ```
+
+通过 HTTP API、MCP 提交时，地址放在 `secrets` 里，不接受 `--webhook`；这样地址不会写进请求记录。单次 CLI 不想让地址出现在命令行历史时，可以把 `{"webhook":"https://…"}` 写入文件，改用 `--credentials-file`，或用 `--credentials-stdin` 从标准输入传入。
 
 `notify get` 为只读命令；`notify set`、`notify test`、`notify clear` 需要可写 token。
 

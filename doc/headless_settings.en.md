@@ -123,7 +123,7 @@ A result with `scope` `headless` is used by Headless itself; `app` only affects 
 
 Reader and display settings are changed in the app. Task notifications use the `notify` commands, and remote libraries use the `libraries` commands.
 
-For a proxy that needs an account, leave it out of the address and send `username` and `password` as `secrets` (`--credentials-stdin` in the one-shot CLI). Results hide the account and mark it with `hasCredentials`. NAS and WebDAV addresses cannot carry an account either.
+For a proxy that needs an account, leave it out of the address and send `username` and `password` as `secrets` (`--credentials-stdin` in the one-shot CLI). Results hide the account and mark it with `hasCredentials`. NAS, WebDAV, and comic source list addresses cannot carry an account or a `?` query either.
 
 ```bash
 printf '{"username":"me","password":"secret"}' |

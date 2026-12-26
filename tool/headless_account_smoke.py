@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the account commands of a built app against a local mock source.
 
-    xvfb-run -a python3 tool/headless_account_smoke.py --profile-root /tmp/account \\
+    xvfb-run -a python3 tool/headless_account_smoke.py \\
         --executable build/linux/x64/release/bundle/venera_netmatic
 
 (The Linux build needs a display even when headless.)
@@ -190,12 +190,13 @@ def run_gateway(binary, profile, env, temp):
 
 
 def main():
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--executable', required=True)
-    parser.add_argument('--profile-root', required=True)
+    parser.add_argument('--profile-root', help='where to keep the temporary profile')
     options = parser.parse_args()
     binary = str(Path(options.executable).resolve())
-    Path(options.profile_root).mkdir(parents=True, exist_ok=True)
+    if options.profile_root:
+        Path(options.profile_root).mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='venera-account-', dir=options.profile_root,
                                      ignore_cleanup_errors=True) as directory:
         temp = Path(directory)

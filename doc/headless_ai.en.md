@@ -148,6 +148,7 @@ A command that needs a password or key takes it in a `secrets` object next to `a
 |---|---|
 | `sources login <sourceKey>` | `{"username":"…","password":"…"}` or `{"cookies":["…"]}` (order given by `cookieFields` in `sources list`) |
 | `libraries add <opds\|komga\|kavita> <name> <address>` | `{"apiKey":"…"}` and/or `{"username":"…","password":"…"}`; omit it for a catalog without authentication |
+| `notify set` | `{"webhook":"https://…"}`; omit it when only changing events or pausing |
 
 Calling `venera_command` over MCP:
 

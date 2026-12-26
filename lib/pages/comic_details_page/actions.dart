@@ -17,7 +17,7 @@ abstract mixin class _ComicPageActions {
     if (isLiking) return;
     isLiking = true;
     update();
-    var res = await comicSource.likeOrUnlikeComic!(comic.id, isLiked);
+    var res = await comicSource.likeOrUnlikeComic!(comic.id, !isLiked);
     if (res.error) {
       App.rootContext.showMessage(message: res.errorMessage!);
     } else {

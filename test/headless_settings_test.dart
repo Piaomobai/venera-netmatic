@@ -257,6 +257,8 @@ void main() {
       ['settings', 'set', 'proxy', 'u:pw@127.0.0.1:7890'],
       ['nas', 'add', 'webdav', 'A', 'https://u:pw@dav.invalid'],
       ['webdav', 'set', 'https://u:pw@dav.invalid/'],
+      ['webdav', 'set', 'https://dav.invalid/?token=x'],
+      ['settings', 'set', 'comicSourceListUrl', 'https://i.invalid/?t=x'],
     ]) {
       expect((await run(args)).code, 'invalid_arguments', reason: '$args');
     }

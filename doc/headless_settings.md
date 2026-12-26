@@ -123,7 +123,7 @@ settings reset downloadThreads
 
 阅读器和界面显示的设置在 App 中调整。任务结果推送用 `notify` 命令，远程书库用 `libraries` 命令。
 
-需要账号的代理：地址里不写账号，用 `secrets`（单次 CLI 用 `--credentials-stdin`）提供 `username` 和 `password`。查询结果隐藏账号，并以 `hasCredentials` 标出。NAS 和 WebDAV 的地址同样不能带账号。
+需要账号的代理：地址里不写账号，用 `secrets`（单次 CLI 用 `--credentials-stdin`）提供 `username` 和 `password`。查询结果隐藏账号，并以 `hasCredentials` 标出。NAS、WebDAV 和漫画源列表的地址同样不能带账号或 `?` 参数。
 
 ```bash
 printf '{"username":"me","password":"secret"}' |
