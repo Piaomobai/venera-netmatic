@@ -2,7 +2,7 @@
 """Run the account commands of a built app against a local mock source.
 
     xvfb-run -a python3 tool/headless_account_smoke.py \\
-        build/linux/x64/release/bundle/venera_netmatic
+        --executable build/linux/x64/release/bundle/venera_netmatic
 
 (The Linux build needs a display even when headless.)
 
@@ -10,6 +10,7 @@ Covers the one-shot CLI, then the worker with the HTTP gateway and MCP. The
 source is test/fixtures/headless_account_source.js, so no account and no
 website are involved.
 """
+import argparse
 import json
 import os
 from pathlib import Path
@@ -189,8 +190,14 @@ def run_gateway(binary, profile, env, temp):
 
 
 def main():
-    binary = str(Path(sys.argv[1]).resolve())
-    with tempfile.TemporaryDirectory(prefix='venera-account-',
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--executable', required=True)
+    parser.add_argument('--profile-root', help='where to keep the temporary profile')
+    options = parser.parse_args()
+    binary = str(Path(options.executable).resolve())
+    if options.profile_root:
+        Path(options.profile_root).mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='venera-account-', dir=options.profile_root,
                                      ignore_cleanup_errors=True) as directory:
         temp = Path(directory)
         profile = temp / 'profile'
