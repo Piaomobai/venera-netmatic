@@ -12,10 +12,12 @@ import pathlib
 import signal
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import urllib.parse
+import urllib.request
 from xml.sax.saxutils import escape
 
 PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jN1sAAAAASUVORK5CYII=')
@@ -41,6 +43,11 @@ class Fixture extends ComicSource {
     },
     loadEp: async (id, ep) => ({images: ["http://127.0.0.1:PORT/image.png?1", "http://127.0.0.1:PORT/image.png?2"]})
   };
+  settings = {
+    quality: {title: "Quality", type: "select", default: "high",
+      options: [{value: "high"}, {value: "low", text: "Low"}]},
+    domain: {title: "Domain", type: "input", default: "a.example", validator: "^[a-z.]+$"}
+  }
 }
 '''
 
@@ -146,6 +153,107 @@ class Dav(http.server.BaseHTTPRequestHandler):
 </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>''')
         body = ('<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">' + ''.join(responses) + '</d:multistatus>').encode()
         self.reply(207, body, {'Content-Type': 'application/xml; charset=utf-8'})
+
+
+def check_settings(executable, root, profile, run, port):
+    """Configure a profile that starts with no NAS and no WebDAV."""
+    path = profile(root.name)
+    (path / 'appdata.json').write_text(json.dumps({'settings': {}, 'searchHistory': []}))
+    account = path.parent / 'account.json'
+    account.write_text(json.dumps({'username': 'fixture', 'password': 'cli-secret'}))
+    account.chmod(0o600)
+    url = f'http://127.0.0.1:{port}'
+    credentials = ('--credentials-file', str(account))
+
+    added = run(path, 'nas', 'add', 'webdav', 'Added', url, '--test', *credentials)['data']
+    assert added['isDefault'] and added['hasPassword'] and 'cli-secret' not in json.dumps(added)
+    assert run(path, 'nas', 'update', added['id'], '--path', 'Comics')['data']['remotePath'] == 'Comics'
+    run(path, 'nas', 'test', added['id'])
+    run(path, 'nas', 'add', 'ftp', 'Closed', '127.0.0.1', '--port', '1', '--test', code=1)
+    assert len(run(path, 'nas', 'list')['data']['connections']) == 1
+
+    run(path, 'webdav', 'set', url + '/settings-sync', '--test', code=1)
+    assert not run(path, 'webdav', 'get')['data']['configured']
+    Dav.dirs.add('/settings-sync')
+    run(path, 'webdav', 'set', url + '/settings-sync', '--test', *credentials)
+    assert run(path, 'webdav', 'test')['data']['backups'] == 0
+    run(path, 'webdav', 'up')
+    assert run(path, 'webdav', 'test')['data']['backups'] == 1
+
+    assert run(path, 'settings', 'set', 'downloadThreads', '2')['data']['value'] == 2
+    assert run(path, 'settings', 'get', 'downloadThreads')['data']['value'] == 2
+    names = [s['key'] for s in run(path, 'settings', 'list', '--source', 'fixture')['data']['settings']]
+    assert names == ['quality', 'domain'], names
+    run(path, 'settings', 'set', 'quality', 'low', '--source', 'fixture')
+    run(path, 'settings', 'set', 'domain', 'B!', '--source', 'fixture', code=2)
+    assert run(path, 'settings', 'get', 'quality', '--source', 'fixture')['data']['value'] == 'low'
+    run(path, 'settings', 'reset', 'quality', '--source', 'fixture')
+    assert run(path, 'settings', 'get', 'quality', '--source', 'fixture')['data']['value'] == 'high'
+
+    docker = pathlib.Path(__file__).resolve().parent.parent / 'docker'
+    tokens = {'write': 'w' * 40, 'read': 'r' * 40}
+    for name, token in tokens.items():
+        (path.parent / f'{name}-token').write_text(token)
+    config = path.parent / 'profiles.json'
+    config.write_text(json.dumps({'profiles': {'reader': {'readOnly': True}},
+        'tokens': [{'tokenFile': str(path.parent / 'read-token'), 'profile': 'reader'}]}))
+    socket_path = str(path.parent / 'ipc' / 'w.sock')
+    worker = subprocess.Popen([executable, '--headless', '--json', '--data-dir', str(path),
+        'service', 'serve', '--socket', socket_path], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    gateway = None
+    try:
+        assert json.loads(worker.stdout.readline())['data']['state'] == 'ready'
+        gateway = subprocess.Popen([sys.executable, str(docker / 'api_server.py'), '--socket', socket_path,
+            '--token-file', str(path.parent / 'write-token'), '--config-file', str(config),
+            '--port', '0'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        base = f"http://127.0.0.1:{json.loads(gateway.stdout.readline())['port']}"
+
+        def post(route, body, token='write', status=200):
+            request = urllib.request.Request(base + route, json.dumps(body).encode(),
+                {'Authorization': f'Bearer {tokens[token]}', 'Content-Type': 'application/json'})
+            try:
+                with urllib.request.urlopen(request, timeout=60) as response:
+                    got, data = response.status, json.load(response)
+            except urllib.error.HTTPError as error:
+                got, data = error.code, json.load(error)
+            assert got == status, (body.get('args') or body.get('method'), got, data)
+            return data
+
+        def command(*args, secrets=None, **kwargs):
+            body = {'args': list(args)}
+            if secrets is not None:
+                body['secrets'] = secrets
+            return post('/v1/commands?wait=30', body, **kwargs)
+
+        secrets = {'username': 'fixture', 'password': 'api-secret'}
+        result = command('nas', 'add', 'webdav', 'API', url, '--test', secrets=secrets)
+        nas = result['data']['result']['data']
+        assert nas['hasPassword'] and 'api-secret' not in json.dumps(result)
+        result = command('webdav', 'set', url + '/api-sync', secrets=secrets)
+        assert result['data']['result']['data']['hasPassword']
+        call = post('/mcp', {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {
+            'name': 'venera_command', 'arguments': {'args': ['nas', 'update', nas['id'], '--name', 'MCP'],
+                'secrets': {'password': 'mcp-secret'}}}})
+        assert not call['result']['isError'] and 'mcp-secret' not in json.dumps(call), call
+        listed = command('settings', 'list', token='read')['data']['result']['data']['settings']
+        assert any(item['key'] == 'proxy' for item in listed)
+        assert command('nas', 'get', nas['id'], token='read')['data']['result']['data']['name'] == 'MCP'
+        for args in (['settings', 'set', 'sni', 'false'], ['nas', 'remove', nas['id'], '--yes'],
+                     ['webdav', 'clear', '--yes']):
+            command(*args, token='read', status=403)
+        result = command('nas', 'remove', nas['id'], '--yes')
+        assert result['data']['state'] == 'completed'
+        stored = (path / 'appdata.json').read_text()
+        assert 'api-secret' in stored  # the new WebDAV account
+        for name in ('service_requests.json', 'jobs.json'):
+            journal = path / name
+            text = journal.read_text() if journal.exists() else ''
+            assert 'api-secret' not in text and 'mcp-secret' not in text, name
+    finally:
+        for process in (gateway, worker):
+            if process is not None:
+                process.terminate()
+                process.wait(timeout=15)
 
 
 def main():
@@ -367,6 +475,8 @@ def main():
             assert [s['key'] for s in run(managed, 'sources', 'list')['data']['sources']] == ['fixture']
             assert run(managed, 'favorites', 'find', 'listed', 'book')['data']['favorited']
             passed.append('Source install, failed and good update, removal, page images and favorites')
+            check_settings(executable, scratch / 'settings', profile, run, port)
+            passed.append('NAS, WebDAV, app and source settings from the CLI, HTTP API and MCP')
             # Keep stdout unbuffered when mixing readline() and communicate().
             # TextIOWrapper may prefetch subsequent JSON lines, which
             # communicate() then bypasses while reading the pipe directly.

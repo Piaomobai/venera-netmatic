@@ -205,6 +205,11 @@ class ServiceQueue {
     'downloads stop',
     'downloads resume',
     'nas list',
+    'nas get',
+    'webdav get',
+    'webdav test',
+    'settings list',
+    'settings get',
     'nas test',
     'nas library',
     'nas lock',
@@ -254,6 +259,7 @@ class ServiceQueue {
     'nas lock',
     'nas unlock',
     'webdav up',
+    'webdav test',
   };
   static const _transferWrites = {
     'downloads add',

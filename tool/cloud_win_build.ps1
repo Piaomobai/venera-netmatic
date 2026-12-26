@@ -75,7 +75,7 @@ $release = 'build\windows\x64\runner\Release'
 $headless = "$release\headless"
 New-Item -ItemType Directory -Force $headless, cloud-dist | Out-Null
 Copy-Item docker/api_server.py, docker/ipc_client.py, docker/headless_client.py, docker/ai_filter.py, docker/mcp_tools.py, docker/mcp_server.py, docker/ai-tags.env.example, docker/ai-profiles.example.json -Destination $headless
-Copy-Item doc/headless_doc.md, doc/docker_headless.md, doc/headless_auth.md, doc/headless_ai.md, doc/headless_manage.md, doc/task_notify.md, doc/headless_doc.en.md, doc/docker_headless.en.md, doc/headless_auth.en.md, doc/headless_ai.en.md, doc/headless_manage.en.md, doc/task_notify.en.md, doc/headless_account.md, doc/headless_account.en.md -Destination $headless
+Copy-Item doc/headless_doc.md, doc/docker_headless.md, doc/headless_auth.md, doc/headless_ai.md, doc/headless_manage.md, doc/task_notify.md, doc/headless_doc.en.md, doc/docker_headless.en.md, doc/headless_auth.en.md, doc/headless_ai.en.md, doc/headless_manage.en.md, doc/task_notify.en.md, doc/headless_account.md, doc/headless_account.en.md, doc/headless_settings.md, doc/headless_settings.en.md -Destination $headless
 
 $name = "venera-netmatic-v$version-windows-x64.zip"
 Remove-Item cloud-dist\*-windows-x64.zip -ErrorAction SilentlyContinue

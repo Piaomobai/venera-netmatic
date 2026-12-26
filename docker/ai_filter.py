@@ -19,6 +19,7 @@ READ_COMMANDS = frozenset({
     'network-favorites folders', 'network-favorites list', 'comments list',
     'data status',
     'downloads list', 'downloads status', 'nas list', 'nas library', 'nas lock',
+    'nas get', 'webdav get', 'settings list', 'settings get',
     'libraries list',
     'scheduler list', 'scheduler types', 'scheduler history',
     'sources available', 'explore list', 'explore get', 'comic pages',
@@ -47,6 +48,8 @@ WRITE_COMMANDS = frozenset({
     'network-favorites create-folder', 'network-favorites delete-folder',
     'comments send', 'comments like', 'comments unlike', 'comments vote',
     'comic like', 'comic unlike', 'comic rate',
+    'nas add', 'nas update', 'nas remove', 'nas default', 'webdav set',
+    'webdav test', 'webdav clear', 'settings set', 'settings reset',
 })
 
 
