@@ -100,6 +100,8 @@ class CliRequest {
     'no-fuzzy',
     'partial',
     'with-description',
+    'create-folder',
+    'only-new',
   };
   // Options that collect several source pages through the local tag filter.
   static const _scanOptions = {'filter', ...filterScanOptions};
@@ -121,6 +123,12 @@ class CliRequest {
     'sources logout': (1, 1, {}),
     'sources verify': (1, 1, {}),
     'sources reauth': (1, 1, {}),
+    'sources available': (0, 0, {'query', 'offset', 'limit'}),
+    'sources install': (0, 1, {'url'}),
+    'sources update': (1, 1, {}),
+    'sources remove': (1, 1, {}),
+    'explore list': (1, 1, {}),
+    'explore get': (2, 2, {'page', 'cursor', 'with-description'}),
     'search': (
       2,
       2,
@@ -163,9 +171,37 @@ class CliRequest {
     ),
     'comic get': (2, 2, {'with-description'}),
     'comic chapters': (2, 2, {}),
+    'comic pages': (2, 2, {'chapter'}),
+    'comic image': (2, 2, {'chapter', 'page', 'max-width', 'output'}),
     'library list': (0, 0, {'query', 'offset', 'limit'}),
     'favorites list': (0, 0, {'folder', 'query', 'offset', 'limit'}),
+    'favorites add': (2, 2, {'folder', 'create-folder'}),
+    'favorites remove': (2, 2, {'folder'}),
+    'favorites move': (2, 2, {'folder', 'to'}),
+    'favorites find': (2, 2, {}),
+    'favorites create-folder': (1, 1, {}),
+    'favorites delete-folder': (1, 1, {}),
+    'favorites rename-folder': (2, 2, {}),
     'history list': (0, 0, {'query', 'offset', 'limit'}),
+    'history remove': (2, 2, {}),
+    'network-favorites folders': (1, 1, {'comic'}),
+    'network-favorites list': (
+      1,
+      1,
+      {'folder', 'page', 'cursor', 'with-description'},
+    ),
+    'network-favorites add': (2, 2, {'folder'}),
+    'network-favorites remove': (2, 2, {'folder', 'favorite-id'}),
+    'network-favorites create-folder': (2, 2, {}),
+    'network-favorites delete-folder': (2, 2, {'yes'}),
+    'comments list': (2, 2, {'chapter', 'sub-id', 'reply-to', 'page'}),
+    'comments send': (3, 3, {'chapter', 'sub-id', 'reply-to'}),
+    'comments like': (3, 3, {'chapter', 'sub-id'}),
+    'comments unlike': (3, 3, {'chapter', 'sub-id'}),
+    'comments vote': (4, 4, {'chapter', 'sub-id'}),
+    'comic like': (2, 2, {}),
+    'comic unlike': (2, 2, {}),
+    'comic rate': (3, 3, {}),
     'jobs list': (0, 0, {}),
     'jobs get': (1, 1, {}),
     'downloads list': (0, 0, {'offset', 'limit'}),
@@ -203,6 +239,20 @@ class CliRequest {
     'data dismiss': (1, 1, {}),
     'updatescript all': (0, 0, {}),
     'updatesubscribe': (0, 2, {'folder'}),
+    'updates status': (
+      0,
+      0,
+      {'folder', 'only-new', 'query', 'offset', 'limit'},
+    ),
+    'updates mark-read': (0, 2, {'folder'}),
+    'notify get': (0, 0, {}),
+    'notify set': (
+      0,
+      0,
+      {'webhook', 'format', 'chat-id', 'events', 'disabled'},
+    ),
+    'notify test': (0, 0, {}),
+    'notify clear': (0, 0, {}),
     'scheduler list': (0, 0, {}),
     'scheduler types': (0, 0, {}),
     'scheduler run': (1, 1, {}),
@@ -327,7 +377,8 @@ class CliRequest {
     }
     if (positional.length < spec.$1 ||
         positional.length > spec.$2 ||
-        (command == 'updatesubscribe' && positional.length == 1)) {
+        (['updatesubscribe', 'updates mark-read'].contains(command) &&
+            positional.length == 1)) {
       throw CliException(
         'invalid_arguments',
         'Invalid arguments for $command. Use --headless help.',
@@ -351,6 +402,16 @@ class CliRequest {
     result.integer('pages', 1, min: 1, max: 3);
     result.integer('scan-pages', 1, min: 1, max: 100);
     result.integer('scan-budget', 240, min: 1, max: 3600);
+    result.integer('max-width', 1600, min: 64, max: 8192);
+    for (final key in ['output', 'url', 'chapter', 'to', 'webhook']) {
+      if (options[key]?.trim().isEmpty == true) {
+        throw CliException(
+          'invalid_arguments',
+          '--$key must not be empty.',
+          exitCode: 2,
+        );
+      }
+    }
     if (options.containsKey('start')) {
       final allowed = command == 'multi-search'
           ? const ['auto', 'input']
@@ -389,6 +450,7 @@ class CliRequest {
       'sources',
       'synonyms',
       'filter',
+      'events',
     ]) {
       if (options.containsKey(key)) result.strings(key);
     }

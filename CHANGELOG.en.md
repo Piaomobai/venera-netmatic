@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+### Headless account features
+
+- Scripts, the HTTP API and MCP can read and change account content on comic source websites: network favorites and their folders (`network-favorites`), comic and chapter comments (`comments`), comic likes and ratings (`comic like` / `unlike` / `rate`). `sources list` shows what each source supports. See [Headless account features](doc/headless_account.en.md).
+- Write commands are never retried automatically; an unclear result returns `outcome_unknown`, so a comment is not posted twice.
+
 ### Fixes
 
 - **Damaged databases**: with a damaged reading history, favorites, or local library list, the home page showed only a database error, and an emptied one was opened as brand-new data. The original is now renamed and kept, the app stays usable, and the home page offers to restore from WebDAV, restore local downloads, import a backup, or save the original.
@@ -28,6 +33,14 @@
 ### New
 
 - Headless commands `data status` and `data dismiss`; see [Damaged data and recovery](doc/data_recovery.en.md).
+- **Headless management commands**, available in the CLI, HTTP API, MCP, and Docker; see [Headless management commands](doc/headless_manage.en.md):
+  - Favorites: `favorites add/remove/move/find` and `favorites create-folder/delete-folder/rename-folder` change the same local favorites as the app.
+  - Reading history: `history remove`.
+  - Comic sources: `sources available` shows the source list with installed and update state; `sources install/update/remove` work by key. The HTTP API and MCP accept only keys from the list; `--url` is limited to the one-shot CLI.
+  - Explore pages: `explore list/get`.
+  - Comic pages: `comic pages` lists a chapter's images, and `comic image` returns one page, resized when too large; downloaded chapters are read from local files. The MCP tool `venera_comic_image` returns the picture itself, so AI models with vision can look at it.
+  - Follow updates: `updates status` sums up comics with new chapters, never checked, due, or without their source; `updates mark-read` clears update marks; the `updatesubscribe` result now has `failures`, the comics that could not be checked.
+- **Result notifications**: when a scheduled task fails or finishes, or follow updates find new chapters, a message can go to ntfy, Telegram, Bark, or a generic webhook. Set it at the top right of the scheduled task page on every platform, or with `notify get/set/test/clear` in Headless and Docker; the setting is not synced over WebDAV. See [Result notifications](doc/task_notify.en.md).
 
 ## 2.8.10+37 — 2026-12-25
 

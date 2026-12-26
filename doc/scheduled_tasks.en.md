@@ -13,6 +13,7 @@ Scheduled tasks automatically scan the ranking lists of comic sources, download 
 | Run now, edit, run history, delete | The menu on the right of a task |
 | Stop the running task | The stop button at the top right of the task list |
 | File management | The "Storage" card on the home page, for disk usage and deleting comics or chapters |
+| Send task results to a phone or elsewhere | The bell button at the top right of the task list; see [Result notifications](task_notify.en.md) |
 
 ## Task types
 

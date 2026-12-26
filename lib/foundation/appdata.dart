@@ -188,6 +188,7 @@ class Appdata with Init {
     "opdsServer",
     "disableSyncFields",
     "deviceId",
+    "taskNotifyWebhook",
   ];
 
   /// Sync data from another device. Reader settings kept for this device

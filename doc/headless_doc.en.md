@@ -20,7 +20,7 @@ On macOS, running Headless does not open a window, steal the foreground, or show
 
 On Windows the executable is `venera-netmatic.exe`. In PowerShell, run `.\venera-netmatic.exe --headless --json help` from the extracted directory. In the standalone CLI examples below, substitute the executable path for your platform. The resident worker uses a Unix socket on Linux/macOS and local TCP on Windows; see [Unified service entry point](#unified-service-entry-point).
 
-To let an AI assistant use Headless over MCP or HTTP, see [Connecting AI to Headless](headless_ai.en.md).
+To let an AI assistant use Headless over MCP or HTTP, see [Connecting AI to Headless](headless_ai.en.md). For favorites, reading history, installing sources from the list, explore pages, page images, and the follow-update overview, see [Headless management commands](headless_manage.en.md); for sending scheduled task results, see [Result notifications](task_notify.en.md).
 
 ## Output, states, and exit codes
 
@@ -142,9 +142,15 @@ For endpoints, authentication, error codes, and deployment examples, see [Docker
 | `tags search <sourceKey> <namespace> <tag>` | Queries comics directly by the source's rule for tapping a tag in the app. Supports `--page/--cursor/--options`, and `--filter '["tag"]'` for additional tag filtering (can scan several pages in a row); `--with-description` returns descriptions |
 | `comic get <sourceKey> <comicId>` | Comic details. Descriptions are omitted by default; `--with-description` returns them |
 | `comic chapters <sourceKey> <comicId>` | Chapter list |
+| `comic pages <sourceKey> <comicId>` | Images of a chapter, `--chapter ID`; downloaded chapters are read from local files. See [Page images](headless_manage.en.md#page-images-letting-ai-look-at-a-page) |
+| `comic image <sourceKey> <comicId>` | Reads one page image (base64), `--chapter ID --page N --max-width PX` |
+| `explore list <sourceKey>` / `explore get <sourceKey> <title>` | Explore pages of a source; see [Explore pages](headless_manage.en.md#explore-pages) |
+| `sources available` | Sources in the source list with their update state; see [Installing or updating from the source list](headless_manage.en.md#installing-or-updating-from-the-source-list) |
 | `library list` | Local library |
 | `favorites list` | List of favorite folders; pass `--folder NAME` for the comics in one folder |
+| `favorites find <sourceKey> <comicId>` | The favorite folders that contain this comic |
 | `history list` | Reading history and progress |
+| `updates status` | Follow-update overview: new chapters, never checked, due, source missing. See [Follow-update overview](headless_manage.en.md#follow-update-overview) |
 | `nas list` | NAS IDs, names, protocols, and the default connection flag, without user names or passwords |
 | `nas library <connectionId>` | NAS library index |
 | `nas lock <connectionId>` | NAS write lock state and the device holding it |
@@ -374,6 +380,21 @@ After starting, serve sends a `state: ready` progress event, continuously checks
 
 On SIGINT/SIGTERM it cancels cooperatively: downloads pause and are saved, and NAS work stops after the current file operation finishes safely. There may be a gap between progress output and the final result. Use `jobs get` to check the original job and `scheduler history` to check the scheduling result; they record the transfer job and the scheduled run respectively.
 
+## Management commands
+
+Write commands for favorites, history, comic source installation, and update marks:
+
+| Command | What it does |
+|---|---|
+| `favorites add/remove/move <sourceKey> <comicId>` | Adds to, removes from, or moves between local favorites; `--folder`, `--to`, `--create-folder` |
+| `favorites create-folder/delete-folder/rename-folder` | Manages favorite folders |
+| `history remove <sourceKey> <comicId>` | Removes one reading history entry |
+| `sources install/update/remove <sourceKey>` | Installs, updates, or removes a source from the source list |
+| `updates mark-read [<sourceKey> <comicId>]` | Clears the "has updates" mark |
+| `notify get/set/test/clear` | Sends scheduled task results to a webhook; see [Result notifications](task_notify.en.md) |
+
+For details, see [Headless management commands](headless_manage.en.md).
+
 ## Update commands
 
 ```bash
@@ -382,4 +403,4 @@ On SIGINT/SIGTERM it cancels cooperatively: downloads pause and are saved, and N
 ./venera_netmatic --headless --json updatesubscribe --update-comic-by-id-type comic-id mysource
 ```
 
-A batch update with failed items returns a non-zero exit code. The subscription command returns the number checked, updated, and failed, and the list of updated comics.
+A batch update with failed items returns a non-zero exit code. The subscription command returns the number checked, updated, and failed, the comics that could not be checked (`failures`), and the list of updated comics. When it finds new chapters and [result notifications](task_notify.en.md) are set up, it sends an `updatesFound` notification.

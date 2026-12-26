@@ -16,10 +16,13 @@ READ_COMMANDS = frozenset({
     'ranking options', 'ranking get', 'categories list', 'categories options',
     'categories get', 'tags resolve', 'tags search', 'comic get', 'comic chapters',
     'library list', 'favorites list', 'history list', 'jobs list', 'jobs get',
+    'network-favorites folders', 'network-favorites list', 'comments list',
     'data status',
     'downloads list', 'downloads status', 'nas list', 'nas library', 'nas lock',
     'libraries list',
     'scheduler list', 'scheduler types', 'scheduler history',
+    'sources available', 'explore list', 'explore get', 'comic pages',
+    'comic image', 'favorites find', 'updates status', 'notify get',
 })
 
 # Keys whose string values are identifiers or URLs and are never redacted.
@@ -29,7 +32,9 @@ _ID_KEYS = frozenset({
     'command', 'origin', 'priority', 'kind', 'role', 'pagination', 'subId',
     'favoriteId', 'createdAt', 'updatedAt', 'startedAt', 'queueDeadlineAt',
     'executionDeadlineAt', 'stopReason', 'strategy', 'reason', 'language',
-    'uploadTime', 'updateTime', 'lastErrorAt',
+    'uploadTime', 'updateTime', 'lastErrorAt', 'base64', 'mimeType',
+    'imageKey', 'listUrl', 'lastCheckTime',
+    'commentId', 'replyTo', 'chapter', 'favorited', 'avatar',
 })
 
 # Fields kept on every comic when a field whitelist is active.

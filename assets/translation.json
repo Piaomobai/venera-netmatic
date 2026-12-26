@@ -987,7 +987,19 @@
     "Fuller previews for rare combinations, more likely to be rate limited": "冷门组合的预览更完整，但更容易被限流",
     "Preview pages per source": "每个漫画源的预览页数",
     "For searches across several sources. Request counts are for two tags; Auto start adds up to @q requests per extra tag. Opening a source continues the scan": "同时搜索多个漫画源时生效。请求数按两个标签计算；自动起点时每多一个标签最多再加 @q 个请求。点进某个源后会接着扫描",
-    "@p pages, up to @n requests per source": "@p 页，每个源最多约 @n 个请求"
+    "@p pages, up to @n requests per source": "@p 页，每个源最多约 @n 个请求",
+    "Result notifications": "结果推送",
+    "Send scheduled task results and new chapters to a webhook. Leave the address empty to turn it off.": "把定时任务结果和追更新章节推送到 Webhook。地址留空即关闭。",
+    "Webhook address": "Webhook 地址",
+    "Format": "格式",
+    "Generic JSON": "通用 JSON",
+    "Telegram chat ID": "Telegram 聊天 ID",
+    "Task failed": "任务失败",
+    "Task succeeded": "任务成功",
+    "New chapters found": "发现新章节",
+    "Test": "测试",
+    "Test sent": "测试通知已发送",
+    "Webhook test": "Webhook 测试"
   },
   "zh_TW": {
     "Comic source @a is not installed. The task resumes after it is installed again.": "漫畫源 @a 未安裝。重新安裝後任務會回到佇列。",
@@ -1977,6 +1989,18 @@
     "Fuller previews for rare combinations, more likely to be rate limited": "冷門組合的預覽更完整，但更容易被限流",
     "Preview pages per source": "每個漫畫源的預覽頁數",
     "For searches across several sources. Request counts are for two tags; Auto start adds up to @q requests per extra tag. Opening a source continues the scan": "同時搜尋多個漫畫源時生效。請求數按兩個標籤計算；自動起點時每多一個標籤最多再加 @q 個請求。點進某個源後會接著掃描",
-    "@p pages, up to @n requests per source": "@p 頁，每個源最多約 @n 個請求"
+    "@p pages, up to @n requests per source": "@p 頁，每個源最多約 @n 個請求",
+    "Result notifications": "結果推送",
+    "Send scheduled task results and new chapters to a webhook. Leave the address empty to turn it off.": "把定時任務結果和追更新章節推送到 Webhook。地址留空即關閉。",
+    "Webhook address": "Webhook 地址",
+    "Format": "格式",
+    "Generic JSON": "通用 JSON",
+    "Telegram chat ID": "Telegram 聊天 ID",
+    "Task failed": "任務失敗",
+    "Task succeeded": "任務成功",
+    "New chapters found": "發現新章節",
+    "Test": "測試",
+    "Test sent": "測試通知已發送",
+    "Webhook test": "Webhook 測試"
   }
 }

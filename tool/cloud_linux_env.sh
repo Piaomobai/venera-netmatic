@@ -58,8 +58,9 @@ copy_headless() {
   mkdir -p "$1"
   cp docker/api_server.py docker/ipc_client.py docker/headless_client.py docker/ai_filter.py \
     docker/mcp_tools.py docker/mcp_server.py docker/ai-tags.env.example docker/ai-profiles.example.json \
-    doc/headless_doc.md doc/docker_headless.md doc/headless_auth.md doc/headless_ai.md \
-    doc/headless_doc.en.md doc/docker_headless.en.md doc/headless_auth.en.md doc/headless_ai.en.md \
+    doc/headless_doc.md doc/docker_headless.md doc/headless_auth.md doc/headless_ai.md doc/headless_manage.md doc/task_notify.md \
+    doc/headless_doc.en.md doc/docker_headless.en.md doc/headless_auth.en.md doc/headless_ai.en.md doc/headless_manage.en.md doc/task_notify.en.md \
+    doc/headless_account.md doc/headless_account.en.md \
     "$1/"
 }
 

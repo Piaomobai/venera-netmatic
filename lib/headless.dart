@@ -8,12 +8,14 @@ import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/data_recovery.dart';
 import 'package:venera_netmatic/foundation/log.dart';
+import 'package:venera_netmatic/foundation/notify/webhook_notifier.dart';
 import 'package:venera_netmatic/foundation/process_lock.dart';
 import 'package:venera_netmatic/foundation/scheduler/engine.dart';
 import 'package:venera_netmatic/init.dart';
 import 'package:venera_netmatic/utils/io.dart' show overrideIO;
 import 'headless/cli.dart';
 import 'headless/help.dart';
+import 'headless/account_commands.dart';
 import 'headless/commands.dart';
 import 'headless/jobs.dart';
 import 'headless/service.dart';
@@ -214,6 +216,7 @@ Future<void> runHeadlessMode(List<String> args) async {
   Timer? timeout;
   final signals = <StreamSubscription<ProcessSignal>>[];
   var ready = false;
+  var command = '';
   void emit(Map<String, dynamic> data) {
     final encoded = jsonEncode(data);
     final line = json ? encoded : '[CLI PRINT] $encoded';
@@ -231,6 +234,7 @@ Future<void> runHeadlessMode(List<String> args) async {
         linuxOutput = _LinuxProtocolOutput.create();
       }
       final request = CliRequest.parse(args);
+      command = request.command;
       if (request.command == 'help') {
         final executable = switch (Platform.operatingSystem) {
           'linux' => './venera_netmatic',
@@ -242,7 +246,8 @@ Future<void> runHeadlessMode(List<String> args) async {
           return CliResult(helpData(request, service: false));
         }
         return CliResult({
-          'usage': '$executable --headless [--json] <command> [arguments] [options]',
+          'usage':
+              '$executable --headless [--json] <command> [arguments] [options]',
           'commandHelp': 'help <command> describes arguments and options.',
           'commands':
               Map.fromEntries(
@@ -358,6 +363,7 @@ Future<void> runHeadlessMode(List<String> args) async {
       if (ready) {
         try {
           await App.local.flushDownloadingTasks();
+          await WebhookNotifier.flush();
           await appdata.flushPendingData();
           for (final source in ComicSource.all()) {
             await source.flushPendingData();
@@ -370,6 +376,9 @@ Future<void> runHeadlessMode(List<String> args) async {
         }
       }
       if (result.code == 'persistence_failed') return result;
+      if (keepsAnswerWhenStopped(command, result.code, result.exitCode)) {
+        return result;
+      }
       control.check();
       return result;
     });

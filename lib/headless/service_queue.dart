@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:uuid/uuid.dart';
+import 'account_commands.dart'
+    show accountWriteCommands, keepsAnswerWhenStopped;
 import 'cli.dart';
 import 'jobs.dart';
 import 'policy.dart';
@@ -67,7 +69,8 @@ class ServiceRequest {
       isRead &&
       !isEnqueueOnly &&
       !request.command.startsWith('downloads ') &&
-      !request.command.startsWith('sources ');
+      (!request.command.startsWith('sources ') ||
+          request.command == 'sources available');
 
   /// Identical requests of these commands share one execution.
   bool get isCacheable =>
@@ -186,6 +189,9 @@ class ServiceQueue {
     'library list',
     'favorites list',
     'history list',
+    'network-favorites folders',
+    'network-favorites list',
+    'comments list',
     'data status',
     'jobs list',
     'jobs get',
@@ -203,6 +209,14 @@ class ServiceQueue {
     'scheduler list',
     'scheduler types',
     'scheduler history',
+    'sources available',
+    'explore list',
+    'explore get',
+    'comic pages',
+    'comic image',
+    'favorites find',
+    'updates status',
+    'notify get',
   };
   static const _cacheable = {
     'search',
@@ -216,6 +230,17 @@ class ServiceQueue {
     'tags search',
     'comic get',
     'comic chapters',
+    'explore list',
+    'explore get',
+    'comic pages',
+  };
+
+  /// Account commands carry credentials that are never journaled.
+  static const _accountCommands = {
+    'sources login',
+    'sources logout',
+    'sources verify',
+    'sources reauth',
   };
   static const _background = {
     'nas upload',
@@ -234,6 +259,17 @@ class ServiceQueue {
     'nas download',
     'scheduler run',
     'scheduler rundue',
+    // Short favorite/history edits may run beside queries: each database
+    // change is a single synchronous step in the worker isolate.
+    'favorites add',
+    'favorites remove',
+    'favorites move',
+    'favorites create-folder',
+    'favorites rename-folder',
+    'favorites delete-folder',
+    'history remove',
+    'updates mark-read',
+    'notify test',
   };
 
   static CliRequest validate(
@@ -272,6 +308,10 @@ class ServiceQueue {
             'ignore-disheadless-log',
             'credentials-file',
             'credentials-stdin',
+            // Local file output and installing scripts from arbitrary URLs
+            // are one-shot CLI features only.
+            'output',
+            'url',
           ].contains(k),
         ) ||
         optionTokens.any((a) => a == '--headless' || a == '--help')) {
@@ -426,8 +466,7 @@ class ServiceQueue {
       r.resultExpired = true;
       r.exitCodeWithoutResult = map['exitCode'] as int?;
     }
-    if (r.request.command.startsWith('sources ') &&
-        !['sources list', 'sources status'].contains(r.request.command) &&
+    if (_accountCommands.contains(r.request.command) &&
         ['queued', 'interrupted'].contains(r.state)) {
       r.state = 'interrupted';
       r.result = const CliResult(
@@ -436,6 +475,17 @@ class ServiceQueue {
         code: 'interrupted',
         message:
             'Account operation interrupted. Check source status and explicitly resubmit; credentials are never journaled.',
+        exitCode: 1,
+      );
+    }
+    if (map['state'] == 'running' &&
+        accountWriteCommands.contains(r.request.command)) {
+      r.result = const CliResult(
+        null,
+        status: 'error',
+        code: 'outcome_unknown',
+        message:
+            'The worker stopped while this change was being sent. Read the current state before sending it again.',
         exitCode: 1,
       );
     }
@@ -810,7 +860,13 @@ class ServiceQueue {
         r.progress = progress;
         r.updatedAt = DateTime.now().toUtc().toIso8601String();
       });
-      r.control.check();
+      if (!keepsAnswerWhenStopped(
+        r.request.command,
+        outcome.code,
+        outcome.exitCode,
+      )) {
+        r.control.check();
+      }
       if (utf8.encode(jsonEncode(outcome.toJson())).length > 1024 * 1024) {
         throw const CliException(
           'result_too_large',
@@ -825,6 +881,13 @@ class ServiceQueue {
     final completed = result;
     result = await cliGuard(() async {
       if (completed.code == 'persistence_failed') return completed;
+      if (keepsAnswerWhenStopped(
+        r.request.command,
+        completed.code,
+        completed.exitCode,
+      )) {
+        return completed;
+      }
       r.control.check();
       return completed;
     });
