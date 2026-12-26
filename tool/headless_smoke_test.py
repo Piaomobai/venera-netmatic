@@ -36,18 +36,16 @@ class Fixture extends ComicSource {
   async init() { await new Promise(resolve => setTimeout(resolve, 30)); this.ready = true; }
   search = { load: async (query, options, page) => {
     if (!this.ready) throw "not initialized";
-    return {comics: [{id: "book", title: query, cover: "http://127.0.0.1:PORT/image.png", tags: [], description: "fixture"}],
-      maxPage: query === "unknown pages" ? undefined / 10 : 3};
+    return {comics: [{id: "book", title: query, cover: "http://127.0.0.1:PORT/image.png", tags: [], description: "fixture"}], maxPage: 3};
   }};
   comic = {
     loadInfo: async (id) => {
       if (!this.ready) throw "not initialized";
       if (id === "missing") throw "not found";
-      return {title: id === "locale" ? APP.locale : "Fixture book", subTitle: "Fixture author", cover: "http://127.0.0.1:PORT/image.png",
+      return {title: "Fixture book", subTitle: "Fixture author", cover: "http://127.0.0.1:PORT/image.png",
         description: "local fixture", tags: {author: ["Fixture author"]}, chapters: {one: "One"}};
     },
-    loadEp: async (id, ep) => ({images: id === "large" ? ["http://127.0.0.1:PORT/large.png", "http://127.0.0.1:PORT/page.avif"]
-      : ["http://127.0.0.1:PORT/image.png?1", "http://127.0.0.1:PORT/image.png?2"]})
+    loadEp: async (id, ep) => ({images: ["http://127.0.0.1:PORT/image.png?1", "http://127.0.0.1:PORT/image.png?2"]})
   };
   settings = {
     quality: {title: "Quality", type: "select", default: "high",
@@ -56,6 +54,14 @@ class Fixture extends ComicSource {
   }
 }
 '''
+# The other smoke tests replace lines of SOURCE, so what only this one needs is added here.
+SMOKE_SOURCE = SOURCE
+for _old, _new in (
+        ('title: "Fixture book"', 'title: id === "locale" ? APP.locale : "Fixture book"'),
+        ('maxPage: 3}', 'maxPage: query === "unknown pages" ? undefined / 10 : 3}'),
+        ('({images: [', '({images: id === "large" ? ["http://127.0.0.1:PORT/large.png", "http://127.0.0.1:PORT/page.avif"] : [')):
+    assert SMOKE_SOURCE.count(_old) == 1, _old
+    SMOKE_SOURCE = SMOKE_SOURCE.replace(_old, _new)
 
 def noise_png(side):
     """A PNG that does not compress: about 3 * side * side bytes."""
@@ -309,7 +315,7 @@ def main():
         def profile(name):
             path = scratch / name
             (path / 'comic_source').mkdir(parents=True)
-            (path / 'comic_source' / 'fixture.js').write_text(SOURCE.replace('PORT', str(port)))
+            (path / 'comic_source' / 'fixture.js').write_text(SMOKE_SOURCE.replace('PORT', str(port)))
             settings = {'webdav': [f'http://127.0.0.1:{port}', 'fixture', 'fixture-password'],
                 'nasConnections': [{'id': 'nas', 'name': 'Fixture NAS', 'protocol': 'webdav',
                     'host': f'http://127.0.0.1:{port}', 'username': 'fixture', 'password': 'fixture-password',
