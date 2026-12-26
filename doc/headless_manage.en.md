@@ -33,6 +33,8 @@ For the command format, output structure, exit codes, and other general rules, s
 
 A `sourceKey` of `local` means a comic imported on this device (the same `sourceKey` as in `library list`); `comic get`, `comic chapters`, `comic pages` and `comic image` then read the local library. `help <command>` also describes the arguments, for example `help favorites add`.
 
+`comic image` returns the format the source serves. MCP returns image content for JPEG, PNG, GIF and WebP; for other formats, such as AVIF, MCP returns a text note, and `--output FILE` on the command line saves the page.
+
 ## Favorites and folders
 
 ```bash

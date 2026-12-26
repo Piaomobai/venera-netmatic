@@ -1064,6 +1064,14 @@ class McpArgsTest(unittest.TestCase):
                          {'type': 'image', 'data': 'iVBORw0KGgo=', 'mimeType': 'image/png'})
         self.assertEqual(json.loads(result['content'][1]['text']), {'page': 1})
 
+    def test_unviewable_images_are_reported_instead_of_sent(self):
+        result = mcp_tools.tool_result({'state': 'completed', 'result': {
+            'status': 'success', 'data': {'page': 1, 'image': {
+                'mimeType': 'image/avif', 'base64': 'AAAA'}}}})
+        self.assertTrue(result['isError'])
+        self.assertEqual([c['type'] for c in result['content']], ['text'])
+        self.assertIn('image/avif', result['content'][0]['text'])
+
     def test_read_only_tokens_keep_image_tools(self):
         names = {t['name'] for t in mcp_tools.visible_tools(read_only=True)}
         self.assertTrue({'venera_comic_image', 'venera_comic_pages', 'venera_explore',

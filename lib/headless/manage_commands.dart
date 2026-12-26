@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
-import 'package:mime/mime.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/comic_type.dart';
@@ -18,6 +17,7 @@ import 'package:venera_netmatic/utils/request_throttle.dart';
 import 'cli.dart';
 import 'commands.dart';
 import 'credentials.dart';
+import 'package:venera_netmatic/utils/file_type.dart';
 
 /// 收藏、漫画源安装、探索页、章节图片和追更总览等管理命令。
 ///
@@ -601,10 +601,8 @@ extension HeadlessManageCommands on HeadlessCommands {
         ? request.integer('max-width', 1600, min: 64, max: 8192)
         : null;
     var (data, width, height, resized) = await _fitImage(bytes, maxWidth);
-    final mimeType = resized
-        ? 'image/png'
-        : lookupMimeType('', headerBytes: data);
-    if (mimeType == null || !mimeType.startsWith('image/')) {
+    final mimeType = resized ? 'image/png' : detectFileType(data).mime;
+    if (!mimeType.startsWith('image/')) {
       throw const CliException(
         'source_error',
         'The page is not a recognizable image.',

@@ -293,6 +293,26 @@ void main() {
       );
     });
 
+    test('a page count that is not a number counts as unknown', () async {
+      await sourceFile('a.js').writeAsString(
+        script(
+          'a',
+          body:
+              'search = {load: () => ({comics: [], maxPage: 0 / 0}), '
+              'optionList: []}',
+        ),
+      );
+      await manager.reload();
+      final res = await ComicSource.find('a')!.searchPageData!.loadPage!(
+        'x',
+        1,
+        const [],
+      );
+      expect(res.error, isFalse, reason: res.errorMessage);
+      // Headless encodes this value as JSON, which has no NaN.
+      expect(res.subData, isNull);
+    });
+
     test('an element node converts to an element', () {
       expect(
         JsEngine().runCode('''

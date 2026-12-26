@@ -33,6 +33,8 @@
 
 `sourceKey` 为 `local` 时表示本地导入的漫画（与 `library list` 中的 `sourceKey` 相同），`comic get`、`comic chapters`、`comic pages` 和 `comic image` 直接读本地书库。参数说明也可以用 `help <命令>` 查看，例如 `help favorites add`。
 
+`comic image` 返回漫画源提供的原格式。格式是 JPEG、PNG、GIF 或 WebP 时，MCP 返回图片内容；其他格式（例如 AVIF）MCP 返回文字说明，可以用命令行的 `--output FILE` 保存。
+
 ## 收藏与收藏夹
 
 ```bash

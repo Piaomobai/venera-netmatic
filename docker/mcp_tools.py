@@ -728,6 +728,9 @@ def secrets_of(name, p):
     return _typed('secrets', p['secrets'], schema)
 
 
+_VIEWABLE_IMAGES = {'image/jpeg', 'image/png', 'image/gif', 'image/webp'}
+
+
 def tool_result(item):
     """Convert a request record into an MCP tool result."""
     state = item.get('state')
@@ -754,6 +757,11 @@ def tool_result(item):
             and isinstance(image.get('mimeType'), str)):
         # Return the page as MCP image content so the model can see it.
         info = {k: v for k, v in data.items() if k != 'image'}
+        if image['mimeType'] not in _VIEWABLE_IMAGES:
+            # A client rejects the whole conversation turn on other types.
+            info['note'] = (f"The page is {image['mimeType']}, which cannot be shown here. "
+                            'Save it with `comic image ... --output` on the command line.')
+            return {'content': [{'type': 'text', 'text': _text(info)}], 'isError': True}
         return {'content': [
             {'type': 'image', 'data': image['base64'], 'mimeType': image['mimeType']},
             {'type': 'text', 'text': _text(info)},
