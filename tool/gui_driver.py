@@ -67,9 +67,18 @@ class App:
         self.started = time.monotonic()
 
     def ended(self):
-        """GTK 或系统库让 App 结束时，原因只会写在标准错误输出里。"""
+        """App 自己结束时要写进报告的现场。
+
+        GTK 与显示服务器断线时会以 1 结束，什么都不输出（KNOWN_BUGS 的 F2），所以另外记下显示服务器还在不在、
+        当时有哪些程序在跑。
+        """
+        screen = subprocess.run(['xdotool', 'getdisplaygeometry'], capture_output=True).returncode == 0
+        running = subprocess.run(['ps', '-eo', 'pid,ppid,etimes,args', '--sort', 'etimes'],
+                                 capture_output=True, text=True).stdout
+        (self.home / 'processes.txt').write_text(running)
         tail = (self.home / 'stdout.log').read_text(errors='replace').splitlines()[-15:]
-        return GuiError(f'App 自己结束了，结束码 {self.process.returncode}；最后的输出：\n' + '\n'.join(tail))
+        return GuiError(f'App 自己结束了，结束码 {self.process.returncode}；'
+                        f'显示服务器{"还在" if screen else "不在了"}；最后的输出：\n' + '\n'.join(tail))
 
     # --- 读画面 -----------------------------------------------------------
 
