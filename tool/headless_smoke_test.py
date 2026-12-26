@@ -155,7 +155,7 @@ class Dav(http.server.BaseHTTPRequestHandler):
         self.reply(207, body, {'Content-Type': 'application/xml; charset=utf-8'})
 
 
-def check_settings(executable, root, profile, run, port):
+def check_settings(executable, root, profile, run, port, api_script):
     """Configure a profile that starts with no NAS and no WebDAV."""
     path = profile(root.name)
     (path / 'appdata.json').write_text(json.dumps({'settings': {}, 'searchHistory': []}))
@@ -190,7 +190,6 @@ def check_settings(executable, root, profile, run, port):
     run(path, 'settings', 'reset', 'quality', '--source', 'fixture')
     assert run(path, 'settings', 'get', 'quality', '--source', 'fixture')['data']['value'] == 'high'
 
-    docker = pathlib.Path(__file__).resolve().parent.parent / 'docker'
     tokens = {'write': 'w' * 40, 'read': 'r' * 40}
     for name, token in tokens.items():
         (path.parent / f'{name}-token').write_text(token)
@@ -203,7 +202,7 @@ def check_settings(executable, root, profile, run, port):
     gateway = None
     try:
         assert json.loads(worker.stdout.readline())['data']['state'] == 'ready'
-        gateway = subprocess.Popen([sys.executable, str(docker / 'api_server.py'), '--socket', socket_path,
+        gateway = subprocess.Popen([sys.executable, api_script, '--socket', socket_path,
             '--token-file', str(path.parent / 'write-token'), '--config-file', str(config),
             '--port', '0'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         base = f"http://127.0.0.1:{json.loads(gateway.stdout.readline())['port']}"
@@ -260,6 +259,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--executable', required=True)
     parser.add_argument('--profile-root', required=True)
+    parser.add_argument('--api-script', default=str(
+        pathlib.Path(__file__).resolve().parent.parent / 'docker' / 'api_server.py'))
     options = parser.parse_args()
     executable = str(pathlib.Path(options.executable).resolve())
     root = pathlib.Path(options.profile_root)
@@ -475,7 +476,8 @@ def main():
             assert [s['key'] for s in run(managed, 'sources', 'list')['data']['sources']] == ['fixture']
             assert run(managed, 'favorites', 'find', 'listed', 'book')['data']['favorited']
             passed.append('Source install, failed and good update, removal, page images and favorites')
-            check_settings(executable, scratch / 'settings', profile, run, port)
+            check_settings(executable, scratch / 'settings', profile, run, port,
+                           options.api_script)
             passed.append('NAS, WebDAV, app and source settings from the CLI, HTTP API and MCP')
             # Keep stdout unbuffered when mixing readline() and communicate().
             # TextIOWrapper may prefetch subsequent JSON lines, which

@@ -63,7 +63,8 @@ def main():
         executable = os.environ['VENERA_EXECUTABLE']
         args = sys.argv[1:]
         if args == ['--self-test']:
-            command = ['python3', '/opt/venera/tests/headless_smoke_test.py', '--executable', executable, '--profile-root', '/tmp']
+            command = ['python3', '/opt/venera/tests/headless_smoke_test.py', '--executable', executable,
+                       '--profile-root', '/tmp', '--api-script', '/opt/venera/api_server.py']
         elif args == ['--service-self-test']:
             command = ['python3', '/opt/venera/tests/headless_service_smoke.py', '--executable', executable,
                        '--profile-root', '/tmp', '--api-script', '/opt/venera/api_server.py']
