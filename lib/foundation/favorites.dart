@@ -9,6 +9,7 @@ import 'package:venera_netmatic/foundation/data_recovery.dart';
 import 'package:venera_netmatic/foundation/image_provider/local_favorite_image.dart';
 import 'package:venera_netmatic/foundation/local.dart';
 import 'package:venera_netmatic/foundation/log.dart';
+import 'package:venera_netmatic/utils/translations.dart';
 import 'package:venera_netmatic/pages/follow_updates_page.dart';
 import 'package:venera_netmatic/utils/init.dart';
 import 'package:venera_netmatic/utils/tags_translation.dart';
@@ -80,8 +81,8 @@ class FavoriteItem implements Comic {
   String get description {
     var time = this.time.substring(0, 10);
     return appdata.settings['comicDisplayMode'] == 'detailed'
-        ? "$time | ${type == ComicType.local ? 'local' : type.comicSource?.name ?? "Unknown"}"
-        : "${type.comicSource?.name ?? "Unknown"} | $time";
+        ? "$time | ${type == ComicType.local ? 'local' : type.comicSource?.name ?? "Unknown".tl}"
+        : "${type.comicSource?.name ?? "Unknown".tl} | $time";
   }
 
   @override
@@ -185,8 +186,8 @@ class FavoriteItemWithUpdateInfo extends FavoriteItem {
 
   @override
   String get description {
-    var updateTime = this.updateTime ?? "Unknown";
-    var sourceName = type.comicSource?.name ?? "Unknown";
+    var updateTime = this.updateTime ?? "Unknown".tl;
+    var sourceName = type.comicSource?.name ?? "Unknown".tl;
     return "$updateTime | $sourceName";
   }
 
@@ -246,23 +247,26 @@ class LocalFavoritesManager with ChangeNotifier, Init {
     );
     _db = opened.db;
     _location = opened.location;
-    final folderNames = _getFolderNamesWithDB();
     try {
       await appdata.ensureInit();
     } catch (e, s) {
       // Unreadable settings leave the defaults, which is enough to go on.
       Log.error('Favorites', 'Settings are not loaded: $e', s);
     }
-    // Make sure the follow updates folder is ready
+    prepareFollowUpdatesFolder();
+    initCounts();
+  }
+
+  /// Makes sure the follow updates folder is ready.
+  void prepareFollowUpdatesFolder() {
     var followUpdateFolder = appdata.settings['followUpdatesFolder'];
     if (followUpdateFolder is String &&
-        folderNames.contains(followUpdateFolder)) {
+        _getFolderNamesWithDB().contains(followUpdateFolder)) {
       prepareTableForFollowUpdates(followUpdateFolder, false);
     } else if (!DataRecovery.instance.holds('local_favorite.db')) {
       // While the database is not in use the folder may well still be there.
       appdata.settings['followUpdatesFolder'] = null;
     }
-    initCounts();
   }
 
   void _prepare() {

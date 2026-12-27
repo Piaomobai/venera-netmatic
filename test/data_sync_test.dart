@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -6,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
+import 'package:venera_netmatic/foundation/favorites.dart';
 import 'package:venera_netmatic/foundation/history.dart';
 import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/foundation/scheduler/engine.dart';
@@ -274,6 +276,47 @@ void main() {
       );
     },
   );
+
+  test('pages can read the databases at any moment of a restore', () async {
+    App.isInitialized = true;
+    addTearDown(() => App.isInitialized = false);
+    await appdata.init();
+    await HistoryManager().init();
+    await LocalFavoritesManager().init();
+    addTearDown(LocalFavoritesManager().close);
+    HistoryManager().addHistory(_item(7));
+    if (!LocalFavoritesManager().existsFolder('updates')) {
+      LocalFavoritesManager().createFolder('updates');
+    }
+    appdata.settings['followUpdatesFolder'] = 'updates';
+    addTearDown(() => appdata.settings['followUpdatesFolder'] = null);
+    final backup = await exportAppData(false);
+    LocalFavoritesManager().deleteFolder('updates');
+    appdata.settings['followUpdatesFolder'] = null;
+
+    // Stands for the frames drawn meanwhile. A page that fails to build
+    // leaves the interface dead until the next start.
+    var reads = 0;
+    final failures = <Object>[];
+    final frames = Timer.periodic(Duration.zero, (_) {
+      try {
+        HistoryManager().count();
+        HistoryManager().getRecent();
+        LocalFavoritesManager().folderNames;
+        reads++;
+      } catch (e) {
+        failures.add(e);
+      }
+    });
+    await importAppData(backup);
+    frames.cancel();
+
+    expect(reads, greaterThan(0));
+    expect(failures, isEmpty);
+    // The folder comes with the backup, its name with the settings.
+    expect(appdata.settings['followUpdatesFolder'], 'updates');
+    expect(LocalFavoritesManager().countUpdates('updates'), 0);
+  });
 
   test('restoring an old backup does not rewind the sync version', () async {
     appdata.settings['dataVersion'] = 3;

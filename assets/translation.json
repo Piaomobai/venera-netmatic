@@ -1,5 +1,7 @@
 {
   "zh_CN": {
+    "Loading": "加载中",
+    "Unknown": "未知",
     "Comic source @a is not installed. The task resumes after it is installed again.": "漫画源 @a 未安装。重新安装后任务会回到队列。",
     "Home": "主页",
     "Favorites": "收藏",
@@ -530,7 +532,7 @@
     "Options": "选项",
     "Pages per ranking option": "每个排行榜选项的页数",
     "Maximum new comics per run": "每次运行最多处理的新漫画数",
-    "Detected comics beyond this limit are not processed further.": "超出此上限的漫画不会再被处理。",
+    "Comics beyond this limit are processed in the next runs.": "超出此上限的漫画会在之后的运行中继续处理。",
     "Delay between requests (ms)": "请求间隔(毫秒)",
     "Forget ids after (days, 0 = never)": "过期天数(0 表示永不)",
     "Follow-up actions": "后续操作",
@@ -1012,6 +1014,8 @@
     "Webhook test": "Webhook 测试"
   },
   "zh_TW": {
+    "Loading": "載入中",
+    "Unknown": "未知",
     "Comic source @a is not installed. The task resumes after it is installed again.": "漫畫源 @a 未安裝。重新安裝後任務會回到佇列。",
     "Home": "首頁",
     "Favorites": "收藏",
@@ -1542,7 +1546,7 @@
     "Options": "選項",
     "Pages per ranking option": "每個排行榜選項的頁數",
     "Maximum new comics per run": "每次執行最多處理的新漫畫數",
-    "Detected comics beyond this limit are not processed further.": "超出此上限的漫畫不會再被處理。",
+    "Comics beyond this limit are processed in the next runs.": "超出此上限的漫畫會在之後的執行中繼續處理。",
     "Delay between requests (ms)": "請求間隔(毫秒)",
     "Forget ids after (days, 0 = never)": "過期天數(0 表示永不)",
     "Follow-up actions": "後續操作",

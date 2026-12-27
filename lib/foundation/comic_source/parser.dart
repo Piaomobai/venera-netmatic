@@ -88,6 +88,27 @@ const List<JmPromotedRanking> jmPromotedRankings = <JmPromotedRanking>[
 Object? _pageCount(Object? value) =>
     value is double && !value.isFinite ? null : value;
 
+/// Reads the options of a source, each written as `value-text`.
+///
+/// Several options that start with `-` would all have the empty value and only
+/// the last would be left. Their value then begins with the dash, as in
+/// `-views-Most viewed`.
+LinkedHashMap<String, String> parseSourceOptions(List? options) {
+  final texts = [
+    for (final option in options ?? const [])
+      if (option is String && option.contains('-')) option,
+  ];
+  final signed = texts.where((e) => e.startsWith('-')).length > 1;
+  // ignore: prefer_collection_literals
+  final map = LinkedHashMap<String, String>();
+  for (final text in texts) {
+    var split = text.indexOf('-', signed && text.startsWith('-') ? 1 : 0);
+    if (split < 0) split = 0;
+    map[text.substring(0, split)] = text.substring(split + 1);
+  }
+  return map;
+}
+
 class ComicSourceParser {
   /// comic source key
   String? _key;
@@ -638,16 +659,7 @@ class ComicSourceParser {
     if (_checkExists("categoryComics.optionList")) {
       options = <CategoryComicsOptions>[];
       for (var element in _getValue("categoryComics.optionList") ?? []) {
-        LinkedHashMap<String, String> map = LinkedHashMap<String, String>();
-        for (var option in element["options"]) {
-          if (option.isEmpty || !option.contains("-")) {
-            continue;
-          }
-          var split = option.split("-");
-          var key = split.removeAt(0);
-          var value = split.join("-");
-          map[key] = value;
-        }
+        final map = parseSourceOptions(element["options"]);
         options.add(
           CategoryComicsOptions(
             element["label"] ?? "",
@@ -682,16 +694,7 @@ class ComicSourceParser {
                 "Invalid option data:\nExpected: Map\nGot: ${element.runtimeType}",
               );
             }
-            LinkedHashMap<String, String> map = LinkedHashMap<String, String>();
-            for (var option in element["options"] ?? []) {
-              if (option.isEmpty || !option.contains("-")) {
-                continue;
-              }
-              var split = option.split("-");
-              var key = split.removeAt(0);
-              var value = split.join("-");
-              map[key] = value;
-            }
+            final map = parseSourceOptions(element["options"] ?? []);
             options.add(
               CategoryComicsOptions(
                 element["label"] ?? "",
@@ -713,16 +716,9 @@ class ComicSourceParser {
 
     RankingData? rankingData;
     if (_checkExists("categoryComics.ranking")) {
-      var options = <String, String>{};
-      for (var option in _getValue("categoryComics.ranking.options")) {
-        if (option.isEmpty || !option.contains("-")) {
-          continue;
-        }
-        var split = option.split("-");
-        var key = split.removeAt(0);
-        var value = split.join("-");
-        options[key] = value;
-      }
+      final options = parseSourceOptions(
+        _getValue("categoryComics.ranking.options"),
+      );
       Future<Res<List<Comic>>> Function(String option, int page)? load;
       Future<Res<List<Comic>>> Function(String option, String? next)?
       loadWithNext;
@@ -892,16 +888,7 @@ class ComicSourceParser {
     if (!_checkExists("search")) return null;
     var options = <SearchOptions>[];
     for (var element in _getValue("search.optionList") ?? []) {
-      LinkedHashMap<String, String> map = LinkedHashMap<String, String>();
-      for (var option in element["options"]) {
-        if (option.isEmpty || !option.contains("-")) {
-          continue;
-        }
-        var split = option.split("-");
-        var key = split.removeAt(0);
-        var value = split.join("-");
-        map[key] = value;
-      }
+      final map = parseSourceOptions(element["options"]);
       options.add(
         SearchOptions(
           map,

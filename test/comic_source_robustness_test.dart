@@ -94,6 +94,20 @@ ComicSource accountSource(LoginFunction? login, Object? account) {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('source options keep every value', () {
+    expect(parseSourceOptions(['-All', 'a-A-1', 'none', '']), {
+      '': 'All',
+      'a': 'A-1',
+    });
+    // "-views" sorts descending. Read as an empty value, only the last stays.
+    expect(parseSourceOptions(['-update-New', '-views-Hot', 'views-Cold']), {
+      '-update': 'New',
+      '-views': 'Hot',
+      'views': 'Cold',
+    });
+    expect(parseSourceOptions(null), isEmpty);
+  });
+
   group('versions from scripts and source lists', () {
     test('short, prefixed or empty versions do not throw', () {
       expect(compareSemVer('1.1', '1.0.0'), isTrue);

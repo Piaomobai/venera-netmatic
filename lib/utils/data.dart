@@ -303,6 +303,17 @@ Future<ImportResult> importAppData(
       for (final db in databases.entries) {
         db.value.copySync(FilePath.join(App.dataPath, db.key));
       }
+      // Pages read these databases while they build. Everything since they
+      // were closed is synchronous, so no frame is drawn in between: one that
+      // is would break the whole interface until the next start.
+      await openDatabases();
+      if (tasks != null) {
+        engine.restoreTasks(
+          tasks,
+          databasePath: schedulerPath,
+          onlyIfEmpty: checkVersion,
+        );
+      }
       if (sources.isNotEmpty) {
         final target = Directory(FilePath.join(App.dataPath, 'comic_source'));
         target.createSync();
@@ -324,14 +335,10 @@ Future<ImportResult> importAppData(
           }
         }
         await appdata.syncData(data, restore: !checkVersion);
-      }
-      await openDatabases();
-      if (tasks != null) {
-        engine.restoreTasks(
-          tasks,
-          databasePath: schedulerPath,
-          onlyIfEmpty: checkVersion,
-        );
+        // The settings name the folder, so it is only known from here on.
+        if (LocalFavoritesManager().isInitialized) {
+          LocalFavoritesManager().prepareFollowUpdatesFolder();
+        }
       }
       if (sources.isNotEmpty) {
         reloadingSources = true;

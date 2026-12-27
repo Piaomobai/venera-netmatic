@@ -138,9 +138,9 @@ class _FollowUpdatesPageState extends AutomaticGlobalState<FollowUpdatesPage> {
       if (a.updateTime == null && b.updateTime == null) {
         return 0;
       } else if (a.updateTime == null) {
-        return -1;
-      } else if (b.updateTime == null) {
         return 1;
+      } else if (b.updateTime == null) {
+        return -1;
       }
       try {
         var aNums = a.updateTime!.split('-').map(int.parse).toList();
