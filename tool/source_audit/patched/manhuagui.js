@@ -687,7 +687,7 @@ class ManHuaGui extends ComicSource {
        * @returns {Promise<{comics: Comic[], maxPage: number}>}
        */
       load: async (option, page) => {
-        let url = `${this.baseUrl}/list/${option}_p${page}.html`;
+        let url = `${this.baseUrl}/list/${option || "index"}_p${page}.html`;
         let document = await this.getHtml(url);
         let maxPage = document
           .querySelector(".result-count")

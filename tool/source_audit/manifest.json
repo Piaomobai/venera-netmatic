@@ -103,7 +103,7 @@
    "also": [
     "patched"
    ],
-   "sha256": "a3751fde26e85f82e4d4c9125150596134bba4037ed324fc644c70a6615e27d8",
+   "sha256": "ebd61dc917f0826cf62d615cc00de1052b64357f2ec0848a7e20ce9bdb3d8d84",
    "url": null,
    "upstream": {
     "repo": "venera-app/venera-configs",
