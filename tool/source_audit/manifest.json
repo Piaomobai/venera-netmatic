@@ -30,7 +30,15 @@
     "venera-app"
    ],
    "sha256": "af49a7c9f107242466a72670e049f81ffbbbd226d7f6627eb47ef91fe3cbe68a",
-   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/komiic.js"
+   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/komiic.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "komiic.js",
+    "version": "1.0.3",
+    "sha256": "a467325b6be833afc676099e66563a9af849641ef9e548d1f2304cd2d883d1e8",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/komiic.js"
+   }
   },
   {
    "repo": "AXmishell/venera-configs",
@@ -96,7 +104,15 @@
     "patched"
    ],
    "sha256": "a3751fde26e85f82e4d4c9125150596134bba4037ed324fc644c70a6615e27d8",
-   "url": null
+   "url": null,
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "manhuagui.js",
+    "version": "1.2.1",
+    "sha256": "a5bf6c633e0ce728361dded097424b829134d618128f72b571e42525e8950128",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/manhuagui.js"
+   }
   },
   {
    "repo": "qianqi32/venera-configs",
@@ -118,7 +134,15 @@
     "venera-app"
    ],
    "sha256": "8d2e69c5f0aa64e3c1b1ec19161c54de872c41a229041dc6f0b1994a1ba5a78a",
-   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/manhuagui.js"
+   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/manhuagui.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "manhuagui.js",
+    "version": "1.2.1",
+    "sha256": "a5bf6c633e0ce728361dded097424b829134d618128f72b571e42525e8950128",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/manhuagui.js"
+   }
   },
   {
    "repo": "Souitou-iop/venerax-configs-enhanced",
@@ -276,7 +300,15 @@
     "venera-app"
    ],
    "sha256": "ba1520f9cad1d0d960d8c0d5520c5db02d874e809e1e59c7fe41f43c474c7ccf",
-   "url": "https://raw.githubusercontent.com/saber1008611/venera-configs/2b3e8fa3074dfe29eb68ba2a90209fa571926190/verified/baihehui.js"
+   "url": "https://raw.githubusercontent.com/saber1008611/venera-configs/2b3e8fa3074dfe29eb68ba2a90209fa571926190/verified/baihehui.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "baihehui.js",
+    "version": "1.0.0",
+    "sha256": "ba1520f9cad1d0d960d8c0d5520c5db02d874e809e1e59c7fe41f43c474c7ccf",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/baihehui.js"
+   }
   },
   {
    "repo": "AXmishell/venera-configs",
@@ -361,7 +393,15 @@
     "venera-app"
    ],
    "sha256": "4f1d6fbb28f77002357a4a926bf99ba4b7854984bbb23ce61409d8ffc872b7a4",
-   "url": "https://raw.githubusercontent.com/miludeshiji/venera-configs/b4a7d96712c7a91f9ebbd66101f8f6e56a768315/baozi.js"
+   "url": "https://raw.githubusercontent.com/miludeshiji/venera-configs/b4a7d96712c7a91f9ebbd66101f8f6e56a768315/baozi.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "baozi.js",
+    "version": "1.1.6",
+    "sha256": "6ccb52e7734e54c6dfcfcb9729adb46409f1e5c9d83bbda54313b066013e4255",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/baozi.js"
+   }
   },
   {
    "repo": "qianqi32/venera-configs",
@@ -557,7 +597,15 @@
     "venera-app"
    ],
    "sha256": "1f20047c57036ca999a73d44565cf117b540be3fe8d905b90296ffe3e434379d",
-   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/ccc.js"
+   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/ccc.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "ccc.js",
+    "version": "1.0.1",
+    "sha256": "d7db634cd6a66782fb69787d8f0209a39f47e814a1abba7c9ebdb5e4fca3fde9",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/ccc.js"
+   }
   },
   {
    "repo": "Souitou-iop/venerax-configs-enhanced",
@@ -609,7 +657,15 @@
     "patched"
    ],
    "sha256": "fb203e191e0170bfae5a97462309c95c7a5a09944ddd1a939662ab9c34507c41",
-   "url": null
+   "url": null,
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "comic_walker.js",
+    "version": "1.0.1",
+    "sha256": "d039289f0aacda36990f090f93779bf54116e4d0e20c626c7ac29c73ec1e3513",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/comic_walker.js"
+   }
   },
   {
    "repo": "Enhe12138/venera-configs",
@@ -624,7 +680,15 @@
     "venera-app"
    ],
    "sha256": "d039289f0aacda36990f090f93779bf54116e4d0e20c626c7ac29c73ec1e3513",
-   "url": "https://raw.githubusercontent.com/Enhe12138/venera-configs/6b7ead6a8afb830dd1cabb41f25d4ee989aacdd8/comic_walker.js"
+   "url": "https://raw.githubusercontent.com/Enhe12138/venera-configs/6b7ead6a8afb830dd1cabb41f25d4ee989aacdd8/comic_walker.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "comic_walker.js",
+    "version": "1.0.1",
+    "sha256": "d039289f0aacda36990f090f93779bf54116e4d0e20c626c7ac29c73ec1e3513",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/comic_walker.js"
+   }
   },
   {
    "repo": "Souitou-iop/venerax-configs-enhanced",
@@ -684,7 +748,15 @@
     "venera-app"
    ],
    "sha256": "8e775b2381419d6cc8f912abb11158ee8ab5fb216b68441c6ea18e7bab135562",
-   "url": "https://raw.githubusercontent.com/saber1008611/venera-configs/2b3e8fa3074dfe29eb68ba2a90209fa571926190/verified/comick.js"
+   "url": "https://raw.githubusercontent.com/saber1008611/venera-configs/2b3e8fa3074dfe29eb68ba2a90209fa571926190/verified/comick.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "comick.js",
+    "version": "1.2.0",
+    "sha256": "8e775b2381419d6cc8f912abb11158ee8ab5fb216b68441c6ea18e7bab135562",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/comick.js"
+   }
   },
   {
    "repo": "Souitou-iop/venerax-configs-enhanced",
@@ -737,7 +809,15 @@
     "venera-app"
    ],
    "sha256": "5012ce0782dc0410a1dbef7be84e17652875b3b82bdd46c0099097f076364ac5",
-   "url": "https://raw.githubusercontent.com/Enhe12138/venera-configs/6b7ead6a8afb830dd1cabb41f25d4ee989aacdd8/copy_manga.js"
+   "url": "https://raw.githubusercontent.com/Enhe12138/venera-configs/6b7ead6a8afb830dd1cabb41f25d4ee989aacdd8/copy_manga.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "copy_manga.js",
+    "version": "1.4.3",
+    "sha256": "5012ce0782dc0410a1dbef7be84e17652875b3b82bdd46c0099097f076364ac5",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/copy_manga.js"
+   }
   },
   {
    "repo": "Souitou-iop/venerax-configs-enhanced",
@@ -806,7 +886,15 @@
     "venera-app"
    ],
    "sha256": "1d8d8f855fed67ab34b6b349001731795abeae8c41ef008a2557fc8aadaf4859",
-   "url": "https://raw.githubusercontent.com/Enhe12138/venera-configs/6b7ead6a8afb830dd1cabb41f25d4ee989aacdd8/copy_manga_multi_accounts.js"
+   "url": "https://raw.githubusercontent.com/Enhe12138/venera-configs/6b7ead6a8afb830dd1cabb41f25d4ee989aacdd8/copy_manga_multi_accounts.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "copy_manga_multi_accounts.js",
+    "version": "1.4.1",
+    "sha256": "1d8d8f855fed67ab34b6b349001731795abeae8c41ef008a2557fc8aadaf4859",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/copy_manga_multi_accounts.js"
+   }
   },
   {
    "repo": "gallhall/venerav-configs",
@@ -1187,7 +1275,15 @@
     "venera-app"
    ],
    "sha256": "eb683ac7da2b818f088f6bac6d9673601744c43424c32432715c479c6898f5a5",
-   "url": "https://raw.githubusercontent.com/miludeshiji/venera-configs/b4a7d96712c7a91f9ebbd66101f8f6e56a768315/ehentai.js"
+   "url": "https://raw.githubusercontent.com/miludeshiji/venera-configs/b4a7d96712c7a91f9ebbd66101f8f6e56a768315/ehentai.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "ehentai.js",
+    "version": "1.2.0",
+    "sha256": "ef15f80d8090cb9ec1fcb18b502017a47694484e81d51c85e6b06ea162c58e4a",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/ehentai.js"
+   }
   },
   {
    "repo": "Souitou-iop/venerax-configs-enhanced",
@@ -1299,7 +1395,15 @@
     "venera-app"
    ],
    "sha256": "b174dcc9447aeb2fd71275b9526b5a6a59ad6cc0d66503e191bcfc46a0a8f158",
-   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/goda.js"
+   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/goda.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "goda.js",
+    "version": "1.2.1",
+    "sha256": "dc94b8d5074e342633b2f1c4ca74e9d7cfa3a6952890ab9a56f5c675a1a16fc5",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/goda.js"
+   }
   },
   {
    "repo": "AXmishell/venera-configs",
@@ -1497,7 +1601,15 @@
     "venera-app"
    ],
    "sha256": "4721fb2abd6e09f655c53dd12ad698da2f6ded00b393b963ba297b6697a7e596",
-   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/happy.js"
+   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/happy.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "happy.js",
+    "version": "1.0.0",
+    "sha256": "656f038a7b134135bca51e1eaca1c3e1ba761d2daa8d89e26d085b1bd8950180",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/happy.js"
+   }
   },
   {
    "repo": "haukuen/venera-configs",
@@ -1542,7 +1654,15 @@
     "venera-app"
    ],
    "sha256": "ee94b90075279db74c10f9df5186f2596ff2d0fe06d6dd4635774895319d1191",
-   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/hcomic.js"
+   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/hcomic.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "hcomic.js",
+    "version": "1.0.0",
+    "sha256": "0490859b636ca796a8a16b044724fed556bcfcfcdefae02e6b1e81fd6d8393d2",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/hcomic.js"
+   }
   },
   {
    "repo": "hea784/venera-configs",
@@ -1670,7 +1790,15 @@
     "venera-app"
    ],
    "sha256": "a389324aa47e74625082a0080a9e2844a08ba10a7f0fa762c55d18d2562dc2fb",
-   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/hitomi.js"
+   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/hitomi.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "hitomi.js",
+    "version": "1.1.2",
+    "sha256": "af174079e017718268c1e55b4c955228aab80e97813fe5da15798050840c5d92",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/hitomi.js"
+   }
   },
   {
    "repo": "Souitou-iop/venerax-configs-enhanced",
@@ -1728,7 +1856,15 @@
     "venera-app"
    ],
    "sha256": "5a5a7324b7695642c8f4b22090e85b1ea94bff601dac8e6e3b5e22f37469c93e",
-   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/hot_manga.js"
+   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/hot_manga.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "hot_manga.js",
+    "version": "1.0.0",
+    "sha256": "d5f440d1a2e5d41e53189eb8d3e7ba19864c43b1d6592e20eb65ef326a410fd4",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/hot_manga.js"
+   }
   },
   {
    "repo": "Souitou-iop/venerax-configs-enhanced",
@@ -1797,7 +1933,15 @@
     "venera-app"
    ],
    "sha256": "062238918b9ec2d1ab75f43e643edc9ea8a94fc5a9839785dea881bcc0b1f0dc",
-   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/ikmmh.js"
+   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/ikmmh.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "ikmmh.js",
+    "version": "1.0.6",
+    "sha256": "a5382a807db16123c5dec210552ab3abde1f842fb4ac2027813773d62c53dd7a",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/ikmmh.js"
+   }
   },
   {
    "repo": "Souitou-iop/venerax-configs-enhanced",
@@ -1911,7 +2055,15 @@
     "patched"
    ],
    "sha256": "acc7feffe3b43b08ebf5ba3eeab3627bd68b2f993f40d210e566f7768cea34c0",
-   "url": null
+   "url": null,
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "jcomic.js",
+    "version": "1.0.0",
+    "sha256": "afd7dc75ac1216eec39350ca7a7228d836183b9ec61751f3064dcc53a97422b1",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/jcomic.js"
+   }
   },
   {
    "repo": "Junkrat9527/venera-sources",
@@ -1929,7 +2081,15 @@
     "venera-app"
    ],
    "sha256": "afd7dc75ac1216eec39350ca7a7228d836183b9ec61751f3064dcc53a97422b1",
-   "url": "https://raw.githubusercontent.com/Junkrat9527/venera-sources/9a82f61848daa18d2bcf4ffbc907e4a19e1a8e29/jcomic.js"
+   "url": "https://raw.githubusercontent.com/Junkrat9527/venera-sources/9a82f61848daa18d2bcf4ffbc907e4a19e1a8e29/jcomic.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "jcomic.js",
+    "version": "1.0.0",
+    "sha256": "afd7dc75ac1216eec39350ca7a7228d836183b9ec61751f3064dcc53a97422b1",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/jcomic.js"
+   }
   },
   {
    "repo": "AXmishell/venera-configs",
@@ -1996,7 +2156,15 @@
     "venera-app"
    ],
    "sha256": "f99a1d356a213cd7ebe31bd0c4838111418774d95bbfa4c476685bd690db3fd2",
-   "url": "https://raw.githubusercontent.com/miludeshiji/venera-configs/b4a7d96712c7a91f9ebbd66101f8f6e56a768315/jm.js"
+   "url": "https://raw.githubusercontent.com/miludeshiji/venera-configs/b4a7d96712c7a91f9ebbd66101f8f6e56a768315/jm.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "jm.js",
+    "version": "1.4.0",
+    "sha256": "a91bc8cc8b1a69eda20cdf2a04deea3fe0522baf2de84caa0c851211cb5f78ad",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/jm.js"
+   }
   },
   {
    "repo": "Souitou-iop/venerax-configs-enhanced",
@@ -2329,7 +2497,15 @@
     "patched"
    ],
    "sha256": "bf14bc4ad46ae80beb1efc3d5e0785c6ff6321287b9bfd48a1103655e14307ed",
-   "url": null
+   "url": null,
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "manga_dex.js",
+    "version": "1.2.0",
+    "sha256": "c8beb84262da8fa3922ff0392fc2f79f03ee36ae08933d10571172ef6c8ce21d",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/manga_dex.js"
+   }
   },
   {
    "repo": "qianqi32/venera-configs",
@@ -2347,7 +2523,15 @@
     "venera-app"
    ],
    "sha256": "a7003da596e916973a777ee49931b2c502bf0c438fdada92df6cf7cf4507bf01",
-   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/manga_dex.js"
+   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/manga_dex.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "manga_dex.js",
+    "version": "1.2.0",
+    "sha256": "c8beb84262da8fa3922ff0392fc2f79f03ee36ae08933d10571172ef6c8ce21d",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/manga_dex.js"
+   }
   },
   {
    "repo": "Souitou-iop/venerax-configs-enhanced",
@@ -2551,7 +2735,15 @@
     "venera-app"
    ],
    "sha256": "ef7d57117c86da0b6a9b7c584c6414974359687b2e640686432f4e489f88a8db",
-   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/manhuaren.js"
+   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/manhuaren.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "manhuaren.js",
+    "version": "1.0.0",
+    "sha256": "6ec9b7ca3f843698625fed1291b25708638a506be486f6f113af71dcd71b3bf8",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/manhuaren.js"
+   }
   },
   {
    "repo": "AXmishell/venera-configs",
@@ -2732,7 +2924,15 @@
     "venera-app"
    ],
    "sha256": "6d85a9a18d2f44fb8b71ef598e6a74fb9de4b0ddd0260b3a6cb57fc05753f481",
-   "url": "https://raw.githubusercontent.com/Junkrat9527/venera-sources/9a82f61848daa18d2bcf4ffbc907e4a19e1a8e29/manwaba.js"
+   "url": "https://raw.githubusercontent.com/Junkrat9527/venera-sources/9a82f61848daa18d2bcf4ffbc907e4a19e1a8e29/manwaba.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "manwaba.js",
+    "version": "1.0.3",
+    "sha256": "6d85a9a18d2f44fb8b71ef598e6a74fb9de4b0ddd0260b3a6cb57fc05753f481",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/manwaba.js"
+   }
   },
   {
    "repo": "AXmishell/venera-configs",
@@ -2862,7 +3062,15 @@
     "venera-app"
    ],
    "sha256": "4769b0d2a1d7cbf02c4409e081fa29d31e6ce2511e1a849accce00e38cae31d7",
-   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/mh1234.js"
+   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/mh1234.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "mh1234.js",
+    "version": "1.0.0",
+    "sha256": "17d910952f7de6d47b10cca2302193e84b7ae1873219f91dfa927d0cc4e8897e",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/mh1234.js"
+   }
   },
   {
    "repo": "NONO-ChisaKotegawa/venera-sources",
@@ -2952,7 +3160,15 @@
     "venera-app"
    ],
    "sha256": "c327d7bd77867d6c662ecf82fd683c669255523fab6ad4066cf8dbffde2eb2d7",
-   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/mh18.js"
+   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/mh18.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "mh18.js",
+    "version": "1.0.0",
+    "sha256": "88ba802dbc33988702b9cc3b9e8d2b669acc46d3f76d2040fd91832504a637ee",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/mh18.js"
+   }
   },
   {
    "repo": "Y-Ymeow/venera-configs",
@@ -3205,7 +3421,15 @@
     "venera-app"
    ],
    "sha256": "e9272339cd709cef7dbee72e76413d52dd6728ef5dbe93340777af0dca273b29",
-   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/mxs.js"
+   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/mxs.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "mxs.js",
+    "version": "1.0.0",
+    "sha256": "da2c222eda825b77eb3b67ac09ec33b70bc2512cd5fc867fbe9b958df55037f8",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/mxs.js"
+   }
   },
   {
    "repo": "AXmishell/venera-configs",
@@ -3257,7 +3481,15 @@
     "patched"
    ],
    "sha256": "0f20233ad393d699dc0db9176c9f27970bf053b82e6dea4fb6cec65de82419ed",
-   "url": null
+   "url": null,
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "mycomic.js",
+    "version": "1.1.0",
+    "sha256": "85432d15a15e71a03192a27e73ee61b09cd68878561c9f5543ecb5dcb2933c67",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/mycomic.js"
+   }
   },
   {
    "repo": "qianqi32/venera-configs",
@@ -3277,7 +3509,15 @@
     "venera-app"
    ],
    "sha256": "3b5977e222bc471110d3dea80c086a372b3da9a8914d23bbeeedce8960200086",
-   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/mycomic.js"
+   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/mycomic.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "mycomic.js",
+    "version": "1.1.0",
+    "sha256": "85432d15a15e71a03192a27e73ee61b09cd68878561c9f5543ecb5dcb2933c67",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/mycomic.js"
+   }
   },
   {
    "repo": "Gandum2077/venera-configs",
@@ -3348,7 +3588,15 @@
     "venera-app"
    ],
    "sha256": "e0e9eacb8dc257fd105ba4868802c187f30208067c847aff9fc69874a9cba059",
-   "url": "https://raw.githubusercontent.com/Enhe12138/venera-configs/6b7ead6a8afb830dd1cabb41f25d4ee989aacdd8/nhentai.js"
+   "url": "https://raw.githubusercontent.com/Enhe12138/venera-configs/6b7ead6a8afb830dd1cabb41f25d4ee989aacdd8/nhentai.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "nhentai.js",
+    "version": "1.1.0",
+    "sha256": "0f68757f89d493926cbf4c039c256d34365d0639aaa6996acbcde7c162257982",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/nhentai.js"
+   }
   },
   {
    "repo": "qianqi32/venera-configs",
@@ -3554,7 +3802,15 @@
     "venera-app"
    ],
    "sha256": "bcbe8c96589a8a784b7a6fae3b002beec8eeca288280dc2c747295a08ce00123",
-   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/picacg.js"
+   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/picacg.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "picacg.js",
+    "version": "1.0.6",
+    "sha256": "a404719b7f3f338911dd0a8a77a73fc50c6aa22048cf6458413f7b5a5a9d152b",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/picacg.js"
+   }
   },
   {
    "repo": "Souitou-iop/venerax-configs-enhanced",
@@ -3944,7 +4200,15 @@
     "patched"
    ],
    "sha256": "5e881c39d8f573441eb0ee709ab24f7b3219192f966b4d3bca63f8fdcb82801e",
-   "url": null
+   "url": null,
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "shonen_jump_plus.js",
+    "version": "1.1.1",
+    "sha256": "a8a18249a4f30d907b82eec276d9bda0631c975118ae75dfcb252a6a9cdbe264",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/shonen_jump_plus.js"
+   }
   },
   {
    "repo": "Junkrat9527/venera-sources",
@@ -3961,7 +4225,15 @@
     "venera-app"
    ],
    "sha256": "a8a18249a4f30d907b82eec276d9bda0631c975118ae75dfcb252a6a9cdbe264",
-   "url": "https://raw.githubusercontent.com/Junkrat9527/venera-sources/9a82f61848daa18d2bcf4ffbc907e4a19e1a8e29/sources/shonen_jump_plus.js"
+   "url": "https://raw.githubusercontent.com/Junkrat9527/venera-sources/9a82f61848daa18d2bcf4ffbc907e4a19e1a8e29/sources/shonen_jump_plus.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "shonen_jump_plus.js",
+    "version": "1.1.1",
+    "sha256": "a8a18249a4f30d907b82eec276d9bda0631c975118ae75dfcb252a6a9cdbe264",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/shonen_jump_plus.js"
+   }
   },
   {
    "repo": "AXmishell/venera-configs",
@@ -4338,7 +4610,15 @@
     "venera-app"
    ],
    "sha256": "545a6d818d012c1e5799d6aaf7ecd09798969acb840166ee7c56de6d02201df0",
-   "url": "https://raw.githubusercontent.com/Junkrat9527/venera-sources/9a82f61848daa18d2bcf4ffbc907e4a19e1a8e29/wnacg.js"
+   "url": "https://raw.githubusercontent.com/Junkrat9527/venera-sources/9a82f61848daa18d2bcf4ffbc907e4a19e1a8e29/wnacg.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "wnacg.js",
+    "version": "1.0.6",
+    "sha256": "545a6d818d012c1e5799d6aaf7ecd09798969acb840166ee7c56de6d02201df0",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/wnacg.js"
+   }
   },
   {
    "repo": "dbc404/venera-configs",
@@ -4504,7 +4784,15 @@
     "venera-app"
    ],
    "sha256": "4aa2e9578cbb00e73eedc42620decbdd8cec86088869ab16d210daf202ea7cf3",
-   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/ykmh.js"
+   "url": "https://raw.githubusercontent.com/qianqi32/venera-configs/bdcef5af58641750b71731e8ee5a846379b94f40/ykmh.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "ykmh.js",
+    "version": "1.0.0",
+    "sha256": "c03ea3696420c3e71b0a638c9d8a3a3666d20ce0d0095e6b13970a27186fea4b",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/ykmh.js"
+   }
   },
   {
    "repo": "Souitou-iop/venerax-configs-enhanced",
@@ -4571,7 +4859,15 @@
     "venera-app"
    ],
    "sha256": "96b89df7bcdaa2f3c1a02d15ce19575c5fdffceb768083dff552c8afc5969f1b",
-   "url": "https://raw.githubusercontent.com/handahao666-boop/venera_comic_source/51678d65cc0a5682ff3b8f2f31383a13972e2048/zaimanhua.js"
+   "url": "https://raw.githubusercontent.com/handahao666-boop/venera_comic_source/51678d65cc0a5682ff3b8f2f31383a13972e2048/zaimanhua.js",
+   "upstream": {
+    "repo": "venera-app/venera-configs",
+    "commit": "a04e05591f7832f7166d6660546613c114d6738a",
+    "file": "zaimanhua.js",
+    "version": "1.0.2",
+    "sha256": "96b89df7bcdaa2f3c1a02d15ce19575c5fdffceb768083dff552c8afc5969f1b",
+    "url": "https://raw.githubusercontent.com/venera-app/venera-configs/a04e05591f7832f7166d6660546613c114d6738a/zaimanhua.js"
+   }
   },
   {
    "repo": "AXmishell/venera-configs",

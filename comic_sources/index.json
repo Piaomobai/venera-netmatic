@@ -88,14 +88,14 @@
   "fileName": "comick.js",
   "key": "comick",
   "version": "1.2.0",
-  "description": "saber1008611/venera-configs"
+  "description": "venera-app/venera-configs"
  },
  {
   "name": "拷贝漫画",
   "fileName": "copy_manga.js",
   "key": "copy_manga",
   "version": "1.4.3",
-  "description": "Enhe12138/venera-configs"
+  "description": "venera-app/venera-configs"
  },
  {
   "name": "拷贝热辣线路",
@@ -109,7 +109,7 @@
   "fileName": "copy_manga_multi_accounts.js",
   "key": "copy_manga_multi_accounts",
   "version": "1.4.1",
-  "description": "Enhe12138/venera-configs"
+  "description": "venera-app/venera-configs"
  },
  {
   "name": "CxC",
@@ -178,8 +178,8 @@
   "name": "ehentai",
   "fileName": "ehentai.js",
   "key": "ehentai",
-  "version": "1.2.1",
-  "description": "18+ | miludeshiji/venera-configs"
+  "version": "1.2.0",
+  "description": "18+ | venera-app/venera-configs"
  },
  {
   "name": "飞翔漫画",
@@ -193,7 +193,7 @@
   "fileName": "goda.js",
   "key": "goda",
   "version": "1.2.1",
-  "description": "qianqi32/venera-configs"
+  "description": "venera-app/venera-configs"
  },
  {
   "name": "瓜子漫画",
@@ -235,7 +235,7 @@
   "fileName": "hcomic.js",
   "key": "hcomic",
   "version": "1.0.0",
-  "description": "18+ | qianqi32/venera-configs"
+  "description": "18+ | venera-app/venera-configs"
  },
  {
   "name": "HentaiFox 系列 · Vensrc MOD",
@@ -256,14 +256,14 @@
   "fileName": "hitomi.js",
   "key": "hitomi",
   "version": "1.1.2",
-  "description": "18+ | qianqi32/venera-configs"
+  "description": "18+ | venera-app/venera-configs"
  },
  {
   "name": "热辣漫画",
   "fileName": "hot_manga.js",
   "key": "hot_manga",
   "version": "1.0.0",
-  "description": "qianqi32/venera-configs"
+  "description": "venera-app/venera-configs"
  },
  {
   "name": "爱看漫",
@@ -284,14 +284,14 @@
   "fileName": "jcomic.js",
   "key": "jcomic",
   "version": "1.0.1",
-  "description": "Junkrat9527/venera-sources (patched)"
+  "description": "venera-app/venera-configs (patched)"
  },
  {
   "name": "禁漫天堂",
   "fileName": "jm.js",
   "key": "jm",
-  "version": "1.4.1",
-  "description": "18+ | miludeshiji/venera-configs"
+  "version": "1.4.0",
+  "description": "18+ | venera-app/venera-configs"
  },
  {
   "name": "禁漫天堂X",
@@ -312,7 +312,7 @@
   "fileName": "Komiic.js",
   "key": "Komiic",
   "version": "1.0.3",
-  "description": "qianqi32/venera-configs"
+  "description": "venera-app/venera-configs"
  },
  {
   "name": "Komiic",
@@ -361,7 +361,7 @@
   "fileName": "manga_dex.js",
   "key": "manga_dex",
   "version": "1.2.1",
-  "description": "qianqi32/venera-configs (patched)"
+  "description": "venera-app/venera-configs (patched)"
  },
  {
   "name": "Manga District",
@@ -396,7 +396,7 @@
   "fileName": "ManHuaGui.js",
   "key": "ManHuaGui",
   "version": "1.2.2",
-  "description": "Y-Ymeow/venera-configs (patched)"
+  "description": "venera-app/venera-configs (patched)"
  },
  {
   "name": "漫画柜",
@@ -515,21 +515,21 @@
   "fileName": "mxs.js",
   "key": "mxs",
   "version": "1.0.0",
-  "description": "qianqi32/venera-configs"
+  "description": "venera-app/venera-configs"
  },
  {
   "name": "MYCOMIC",
   "fileName": "mycomic.js",
   "key": "mycomic",
   "version": "1.1.1",
-  "description": "qianqi32/venera-configs (patched)"
+  "description": "venera-app/venera-configs (patched)"
  },
  {
   "name": "nhentai",
   "fileName": "nhentai.js",
   "key": "nhentai",
-  "version": "1.1.1",
-  "description": "18+ | Enhe12138/venera-configs"
+  "version": "1.1.0",
+  "description": "18+ | venera-app/venera-configs"
  },
  {
   "name": "鸟鸟韩漫",
@@ -571,7 +571,7 @@
   "fileName": "picacg.js",
   "key": "picacg",
   "version": "1.0.6",
-  "description": "18+ | qianqi32/venera-configs"
+  "description": "18+ | venera-app/venera-configs"
  },
  {
   "name": "Pixiv",
@@ -711,7 +711,7 @@
   "fileName": "wnacg.js",
   "key": "wnacg",
   "version": "1.0.6",
-  "description": "18+ | Junkrat9527/venera-sources"
+  "description": "18+ | venera-app/venera-configs"
  },
  {
   "name": "X漫画",
@@ -739,7 +739,7 @@
   "fileName": "ykmh.js",
   "key": "ykmh",
   "version": "1.0.0",
-  "description": "qianqi32/venera-configs"
+  "description": "venera-app/venera-configs"
  },
  {
   "name": "YY漫画",

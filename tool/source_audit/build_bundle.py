@@ -8,7 +8,6 @@ it came from.
   build_bundle.py --results results.json --cache <dir of <sha256>.js> --out ../../comic_sources
 """
 import argparse
-import difflib
 import json
 import os
 import shutil
@@ -28,19 +27,6 @@ LICENSES = {
     'NONO-ChisaKotegawa/venera-sources': 'MIT',
     'mythic3011/venera-configs': 'Other',
 }
-
-
-def body_of(item, cache):
-    return run_sources.fetch(item, cache).decode('utf-8', 'replace')
-
-
-def patch_base(item, candidates, cache):
-    """The pinned upstream script a locally patched file was made from."""
-    own = body_of(item, cache).splitlines()
-    best = max((c for c in candidates if c['url']),
-               key=lambda c: difflib.SequenceMatcher(None, own, body_of(c, cache).splitlines()).ratio(),
-               default=None)
-    return best
 
 
 def main():
@@ -79,26 +65,27 @@ def main():
             number += 1
             file_name = '%s_%d.js' % (stem, number)
         used.add(file_name.lower())
-        with open(os.path.join(args.out, file_name), 'wb') as f:
-            f.write(run_sources.fetch(item, args.cache))
         note_zh = note_en = ''
-        origin = item
+        # A script that only differs from upstream in its version or update
+        # address is credited to upstream, and upstream's own file is shipped.
+        origin = item.get('upstream', item)
+        shipped = origin
         if item['url'] is None:
-            origin = patch_base(item, candidates, args.cache)
+            shipped = item
             note_zh, note_en = '（本项目修补）', ' (patched by this project)'
+        with open(os.path.join(args.out, file_name), 'wb') as f:
+            f.write(run_sources.fetch(shipped, args.cache))
         repo = origin['repo']
-        if 'venera-app' in origin.get('also', []):
-            note_zh += '（与上游相同）'
-            note_en += ' (same as upstream)'
+        version = result['version'] if shipped is item else shipped['version']
         # The commit that was downloaded is the one that can be checked.
         link = 'https://github.com/%s/blob/%s/%s' % (origin['repo'], origin['commit'], origin['file'])
         adult = result['key'] in run_sources.NO_IMAGE_KEYS
         index.append({
-            'name': result['name'], 'fileName': file_name, 'key': key, 'version': str(result['version']),
+            'name': result['name'], 'fileName': file_name, 'key': key, 'version': str(version),
             'description': ('18+ | ' if adult else '') + repo + (' (patched)' if item['url'] is None else ''),
         })
         rows.append({'verdict': result['verdict'], 'key': key, 'name': result['name'],
-                     'version': result['version'], 'file': file_name, 'repo': repo, 'link': link,
+                     'version': version, 'file': file_name, 'repo': repo, 'link': link,
                      'licence': LICENSES.get(origin['repo']), 'zh': note_zh, 'en': note_en})
 
     licences = os.path.join(run_sources.HERE, 'licenses')

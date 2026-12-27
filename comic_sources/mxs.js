@@ -4,7 +4,7 @@ class MXS extends ComicSource {
     key = "mxs";
     version = "1.0.0";
     minAppVersion = "1.5.0";
-    url = "https://cdn.jsdelivr.net/gh/qianqi32/venera-configs@main/mxs.js";
+    url = "https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main/mxs.js";
 
     // 漫画源设置项
     settings = {
