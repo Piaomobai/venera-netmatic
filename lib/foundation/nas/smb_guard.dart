@@ -3,10 +3,11 @@ import 'dart:async';
 /// Puts a time limit on every call of a connection, and stops using one that
 /// exceeded it.
 ///
-/// dart_smb2 can wait forever for a server that silently disappeared, such as
-/// after leaving the home network with a phone: the timeout of libsmb2 does not
-/// fire. Without a limit here an upload never ends, and every later NAS task
-/// waits behind it until the app is restarted.
+/// dart_smb2 waits forever for a server that silently disappeared, such as
+/// after leaving the home network with a phone. The timeout of libsmb2 cannot
+/// be used: when it fires, the library frees memory twice and the app crashes.
+/// Without a limit here an upload never ends, and every later NAS task waits
+/// behind it until the app is restarted.
 class NasCallGuard<C> {
   NasCallGuard(
     this._connect,
