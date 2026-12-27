@@ -1,0 +1,772 @@
+[
+ {
+  "name": "51漫画",
+  "fileName": "acg51.js",
+  "key": "acg51",
+  "version": "1.0.0",
+  "description": "18+ | 137syh/venera-syh"
+ },
+ {
+  "name": "爱漫岛",
+  "fileName": "aiman.js",
+  "key": "aiman",
+  "version": "2.3.6",
+  "description": "Junkrat9527/venera-sources"
+ },
+ {
+  "name": "A漫",
+  "fileName": "aman8.js",
+  "key": "aman8",
+  "version": "1.0.0",
+  "description": "Junkrat9527/venera-sources"
+ },
+ {
+  "name": "A漫",
+  "fileName": "aman92.js",
+  "key": "aman92",
+  "version": "1.0.0",
+  "description": "AXmishell/venera-configs"
+ },
+ {
+  "name": "Asuratoons",
+  "fileName": "asuratoons.js",
+  "key": "asuratoons",
+  "version": "1.1.0",
+  "description": "meaninglesslyy/venera-config"
+ },
+ {
+  "name": "香蕉漫画",
+  "fileName": "banana.js",
+  "key": "banana",
+  "version": "1.0.4",
+  "description": "Junkrat9527/venera-sources"
+ },
+ {
+  "name": "包子漫画",
+  "fileName": "baozi.js",
+  "key": "baozi",
+  "version": "1.1.8",
+  "description": "qianqi32/venera-configs"
+ },
+ {
+  "name": "包子漫画（修订版）",
+  "fileName": "baozi_fixed.js",
+  "key": "baozi_fixed",
+  "version": "1.2.1",
+  "description": "JunQianNuo/venera-sources"
+ },
+ {
+  "name": "包子漫画Plus",
+  "fileName": "baozimanhuaplus.js",
+  "key": "baozimanhuaplus",
+  "version": "1.0.0",
+  "description": "Y-Ymeow/venera-configs"
+ },
+ {
+  "name": "B里漫画",
+  "fileName": "blmh3.js",
+  "key": "blmh3",
+  "version": "1.0.0",
+  "description": "137syh/venera-syh"
+ },
+ {
+  "name": "Buon Dua",
+  "fileName": "buondua.js",
+  "key": "buondua",
+  "version": "1.2.0",
+  "description": "18+ | meaninglesslyy/venera-config"
+ },
+ {
+  "name": "CCC追漫台",
+  "fileName": "ccc.js",
+  "key": "ccc",
+  "version": "1.1.1",
+  "description": "Souitou-iop/venerax-configs-enhanced"
+ },
+ {
+  "name": "comick",
+  "fileName": "comick.js",
+  "key": "comick",
+  "version": "1.2.0",
+  "description": "saber1008611/venera-configs"
+ },
+ {
+  "name": "拷贝漫画",
+  "fileName": "copy_manga.js",
+  "key": "copy_manga",
+  "version": "1.4.3",
+  "description": "Enhe12138/venera-configs"
+ },
+ {
+  "name": "拷贝热辣线路",
+  "fileName": "copy_manga_hot.js",
+  "key": "copy_manga_hot",
+  "version": "1.6.2",
+  "description": "saber1008611/venera-configs"
+ },
+ {
+  "name": "拷贝漫画M",
+  "fileName": "copy_manga_multi_accounts.js",
+  "key": "copy_manga_multi_accounts",
+  "version": "1.4.1",
+  "description": "Enhe12138/venera-configs"
+ },
+ {
+  "name": "CxC",
+  "fileName": "cxc.js",
+  "key": "cxc",
+  "version": "1.0.3",
+  "description": "saber1008611/venera-configs"
+ },
+ {
+  "name": "次元漫画",
+  "fileName": "cycomic.js",
+  "key": "cycomic",
+  "version": "1.0.3",
+  "description": "Junkrat9527/venera-sources"
+ },
+ {
+  "name": "顶漫画",
+  "fileName": "dingmanhua.js",
+  "key": "dingmanhua",
+  "version": "1.8.2",
+  "description": "LX7kM9/venera-configs"
+ },
+ {
+  "name": "漫畫狗",
+  "fileName": "dogemanga.js",
+  "key": "dogemanga",
+  "version": "1.0.0",
+  "description": "AXmishell/venera-configs"
+ },
+ {
+  "name": "咚漫",
+  "fileName": "dongman.js",
+  "key": "dongman",
+  "version": "1.0.8",
+  "description": "Junkrat9527/venera-sources"
+ },
+ {
+  "name": "动漫啦",
+  "fileName": "dongman_la.js",
+  "key": "dongman_la",
+  "version": "1.0.5",
+  "description": "saber1008611/venera-configs"
+ },
+ {
+  "name": "动漫啦",
+  "fileName": "dongmanla.js",
+  "key": "dongmanla",
+  "version": "1.0.2",
+  "description": "AXmishell/venera-configs"
+ },
+ {
+  "name": "咚漫",
+  "fileName": "dongmanmanhua.js",
+  "key": "dongmanmanhua",
+  "version": "1.0.6",
+  "description": "saber1008611/venera-configs"
+ },
+ {
+  "name": "读漫屋",
+  "fileName": "dumanwu.js",
+  "key": "dumanwu",
+  "version": "17.0.0",
+  "description": "LX7kM9/venera-configs"
+ },
+ {
+  "name": "ehentai",
+  "fileName": "ehentai.js",
+  "key": "ehentai",
+  "version": "1.2.1",
+  "description": "18+ | miludeshiji/venera-configs"
+ },
+ {
+  "name": "飞翔漫画",
+  "fileName": "ffppt.js",
+  "key": "ffppt",
+  "version": "1.0.8",
+  "description": "saber1008611/venera-configs"
+ },
+ {
+  "name": "GoDa漫画",
+  "fileName": "goda.js",
+  "key": "goda",
+  "version": "1.2.1",
+  "description": "qianqi32/venera-configs"
+ },
+ {
+  "name": "瓜子漫画",
+  "fileName": "guazimanhua.js",
+  "key": "guazimanhua",
+  "version": "1.0.4",
+  "description": "saber1008611/venera-configs"
+ },
+ {
+  "name": "闺秀网 · Vensrc MOD",
+  "fileName": "guixiu_pic.js",
+  "key": "guixiu_pic",
+  "version": "1.2.1",
+  "description": "laincat/vensrc"
+ },
+ {
+  "name": "花火漫画",
+  "fileName": "hanabi.js",
+  "key": "hanabi",
+  "version": "1.1.0",
+  "description": "NONO-ChisaKotegawa/venera-sources"
+ },
+ {
+  "name": "Hanime1 H漫画",
+  "fileName": "hanime1_comics.js",
+  "key": "hanime1_comics",
+  "version": "1.2.2",
+  "description": "18+ | gallhall/venerav-configs"
+ },
+ {
+  "name": "好看漫画",
+  "fileName": "haokan_txt.js",
+  "key": "haokan_txt",
+  "version": "1.0.4",
+  "description": "Junkrat9527/venera-sources"
+ },
+ {
+  "name": "H-Comic",
+  "fileName": "hcomic.js",
+  "key": "hcomic",
+  "version": "1.0.0",
+  "description": "18+ | qianqi32/venera-configs"
+ },
+ {
+  "name": "HentaiFox 系列 · Vensrc MOD",
+  "fileName": "hentaifox.js",
+  "key": "hentaifox",
+  "version": "1.0.1",
+  "description": "18+ | laincat/vensrc"
+ },
+ {
+  "name": "嬉皮漫画",
+  "fileName": "hipmh.js",
+  "key": "hipmh",
+  "version": "1.0.1",
+  "description": "AXmishell/venera-configs"
+ },
+ {
+  "name": "hitomi.la",
+  "fileName": "hitomi.js",
+  "key": "hitomi",
+  "version": "1.1.2",
+  "description": "18+ | qianqi32/venera-configs"
+ },
+ {
+  "name": "热辣漫画",
+  "fileName": "hot_manga.js",
+  "key": "hot_manga",
+  "version": "1.0.0",
+  "description": "qianqi32/venera-configs"
+ },
+ {
+  "name": "爱看漫",
+  "fileName": "ikmmh.js",
+  "key": "ikmmh",
+  "version": "1.0.9",
+  "description": "Souitou-iop/venerax-configs-enhanced"
+ },
+ {
+  "name": "爱飒漫画 · Vensrc MOD",
+  "fileName": "isamanhua.js",
+  "key": "isamanhua",
+  "version": "1.0.1",
+  "description": "laincat/vensrc"
+ },
+ {
+  "name": "jcomic.net",
+  "fileName": "jcomic.js",
+  "key": "jcomic",
+  "version": "1.0.1",
+  "description": "Junkrat9527/venera-sources (patched)"
+ },
+ {
+  "name": "禁漫天堂",
+  "fileName": "jm.js",
+  "key": "jm",
+  "version": "1.4.1",
+  "description": "18+ | miludeshiji/venera-configs"
+ },
+ {
+  "name": "禁漫天堂X",
+  "fileName": "jmx.js",
+  "key": "jmx",
+  "version": "2.2.0",
+  "description": "18+ | 137syh/venera-syh"
+ },
+ {
+  "name": "看漫画",
+  "fileName": "kanman.js",
+  "key": "kanman",
+  "version": "1.0.0",
+  "description": "AXmishell/venera-configs"
+ },
+ {
+  "name": "Komiic",
+  "fileName": "Komiic.js",
+  "key": "Komiic",
+  "version": "1.0.3",
+  "description": "qianqi32/venera-configs"
+ },
+ {
+  "name": "Komiic",
+  "fileName": "komiic_2.js",
+  "key": "komiic",
+  "version": "1.0.1",
+  "description": "saber1008611/venera-configs"
+ },
+ {
+  "name": "KomiicH",
+  "fileName": "KomiicH.js",
+  "key": "KomiicH",
+  "version": "1.2.2",
+  "description": "18+ | miludeshiji/venera-configs"
+ },
+ {
+  "name": "快看漫画",
+  "fileName": "kuaikan.js",
+  "key": "kuaikan",
+  "version": "1.0.0",
+  "description": "AXmishell/venera-configs"
+ },
+ {
+  "name": "开心看漫画",
+  "fileName": "kxkmh.js",
+  "key": "kxkmh",
+  "version": "1.0.0",
+  "description": "AXmishell/venera-configs"
+ },
+ {
+  "name": "栗子漫画",
+  "fileName": "lizimh.js",
+  "key": "lizimh",
+  "version": "1.0.1",
+  "description": "AXmishell/venera-configs"
+ },
+ {
+  "name": "Manga18FX",
+  "fileName": "manga18fx.js",
+  "key": "manga18fx",
+  "version": "1.0.2",
+  "description": "AXmishell/venera-configs"
+ },
+ {
+  "name": "MangaDex",
+  "fileName": "manga_dex.js",
+  "key": "manga_dex",
+  "version": "1.2.1",
+  "description": "qianqi32/venera-configs (patched)"
+ },
+ {
+  "name": "Manga District",
+  "fileName": "manga_district.js",
+  "key": "manga_district",
+  "version": "1.0.4",
+  "description": "Y-Ymeow/venera-configs"
+ },
+ {
+  "name": "MangaForFree",
+  "fileName": "mangaforfree.js",
+  "key": "mangaforfree",
+  "version": "1.0.0",
+  "description": "meaninglesslyy/venera-config"
+ },
+ {
+  "name": "MangaRaw",
+  "fileName": "mangaraw.js",
+  "key": "mangaraw",
+  "version": "1.0.0",
+  "description": "LX7kM9/venera-configs"
+ },
+ {
+  "name": "MangaRead",
+  "fileName": "mangaread.js",
+  "key": "mangaread",
+  "version": "1.0.0",
+  "description": "AXmishell/venera-configs"
+ },
+ {
+  "name": "漫画柜",
+  "fileName": "ManHuaGui.js",
+  "key": "ManHuaGui",
+  "version": "1.2.2",
+  "description": "Y-Ymeow/venera-configs (patched)"
+ },
+ {
+  "name": "漫画柜",
+  "fileName": "manhuagui_2.js",
+  "key": "manhuagui",
+  "version": "1.2.2",
+  "description": "Junkrat9527/venera-sources"
+ },
+ {
+  "name": "漫画皮",
+  "fileName": "manhuapi.js",
+  "key": "manhuapi",
+  "version": "1.0.0",
+  "description": "AXmishell/venera-configs"
+ },
+ {
+  "name": "香蕉漫画",
+  "fileName": "manhuauo_banana_v2.js",
+  "key": "manhuauo_banana_v2",
+  "version": "1.0.3",
+  "description": "saber1008611/venera-configs"
+ },
+ {
+  "name": "Manhwa18cc",
+  "fileName": "manhwa18cc.js",
+  "key": "manhwa18cc",
+  "version": "1.0.10",
+  "description": "Y-Ymeow/venera-configs"
+ },
+ {
+  "name": "漫蛙漫画",
+  "fileName": "manwaba.js",
+  "key": "manwaba",
+  "version": "2.0.5",
+  "description": "AXmishell/venera-configs"
+ },
+ {
+  "name": "Mengteen",
+  "fileName": "mengteen.js",
+  "key": "mengteen",
+  "version": "1.0.0",
+  "description": "LX7kM9/venera-configs"
+ },
+ {
+  "name": "漫画1234",
+  "fileName": "mh1234.js",
+  "key": "mh1234",
+  "version": "1.4.3",
+  "description": "Junkrat9527/venera-sources"
+ },
+ {
+  "name": "漫画1234（新版网站）",
+  "fileName": "mh1234_fixed.js",
+  "key": "mh1234_fixed",
+  "version": "1.3.0",
+  "description": "JunQianNuo/venera-sources"
+ },
+ {
+  "name": "漫画160",
+  "fileName": "mh160.js",
+  "key": "mh160",
+  "version": "1.3.0",
+  "description": "NONO-ChisaKotegawa/venera-sources"
+ },
+ {
+  "name": "92漫画",
+  "fileName": "mh92.js",
+  "key": "mh92",
+  "version": "2.3.0",
+  "description": "LX7kM9/venera-configs"
+ },
+ {
+  "name": "漫画家",
+  "fileName": "mhjia.js",
+  "key": "mhjia",
+  "version": "1.0.0",
+  "description": "AXmishell/venera-configs"
+ },
+ {
+  "name": "漫画看",
+  "fileName": "mhkan.js",
+  "key": "mhkan",
+  "version": "1.0.1",
+  "description": "AXmishell/venera-configs"
+ },
+ {
+  "name": "漫客栈",
+  "fileName": "mkzhan.js",
+  "key": "mkzhan",
+  "version": "1.0.1",
+  "description": "AXmishell/venera-configs"
+ },
+ {
+  "name": "MOJOIN",
+  "fileName": "mojoin.js",
+  "key": "mojoin",
+  "version": "1.0.8",
+  "description": "Junkrat9527/venera-sources"
+ },
+ {
+  "name": "MOJOIN",
+  "fileName": "mojoin_v2.js",
+  "key": "mojoin_v2",
+  "version": "1.0.7",
+  "description": "saber1008611/venera-configs"
+ },
+ {
+  "name": "摸摸漫画",
+  "fileName": "momomh.js",
+  "key": "momomh",
+  "version": "1.0.0",
+  "description": "137syh/venera-syh"
+ },
+ {
+  "name": "漫小肆",
+  "fileName": "mxs.js",
+  "key": "mxs",
+  "version": "1.0.0",
+  "description": "qianqi32/venera-configs"
+ },
+ {
+  "name": "MYCOMIC",
+  "fileName": "mycomic.js",
+  "key": "mycomic",
+  "version": "1.1.1",
+  "description": "qianqi32/venera-configs (patched)"
+ },
+ {
+  "name": "nhentai",
+  "fileName": "nhentai.js",
+  "key": "nhentai",
+  "version": "1.1.1",
+  "description": "18+ | Enhe12138/venera-configs"
+ },
+ {
+  "name": "鸟鸟韩漫",
+  "fileName": "nnhanman.js",
+  "key": "nnhanman",
+  "version": "1.0.0",
+  "description": "AXmishell/venera-configs"
+ },
+ {
+  "name": "鸟鸟韩漫",
+  "fileName": "nnhm.js",
+  "key": "nnhm",
+  "version": "1.3.0",
+  "description": "Junkrat9527/venera-sources"
+ },
+ {
+  "name": "NonHentai",
+  "fileName": "nonhentai.js",
+  "key": "nonhentai",
+  "version": "1.4.0",
+  "description": "18+ | LX7kM9/venera-configs"
+ },
+ {
+  "name": "Non禁天堂",
+  "fileName": "nonjm.js",
+  "key": "nonjm",
+  "version": "1.9.6",
+  "description": "18+ | LX7kM9/venera-configs"
+ },
+ {
+  "name": "PandaToons",
+  "fileName": "pandatoons.js",
+  "key": "pandatoons",
+  "version": "1.0.0",
+  "description": "Y-Ymeow/venera-configs"
+ },
+ {
+  "name": "Picacg",
+  "fileName": "picacg.js",
+  "key": "picacg",
+  "version": "1.0.6",
+  "description": "18+ | qianqi32/venera-configs"
+ },
+ {
+  "name": "Pixiv",
+  "fileName": "pixiv_token.js",
+  "key": "pixiv_token",
+  "version": "0.3.55",
+  "description": "18+ | gallhall/venerav-configs"
+ },
+ {
+  "name": "腾讯动漫（正版）",
+  "fileName": "qq_comic_official.js",
+  "key": "qq_comic_official",
+  "version": "2.1.0",
+  "description": "LX7kM9/venera-configs"
+ },
+ {
+  "name": "腾讯动漫（正版）",
+  "fileName": "qq_comic_official_v1.js",
+  "key": "qq_comic_official_v1",
+  "version": "1.0.3",
+  "description": "saber1008611/venera-configs"
+ },
+ {
+  "name": "Rawdevart",
+  "fileName": "rawdevart.js",
+  "key": "rawdevart",
+  "version": "1.1.3",
+  "description": "laincat/vensrc"
+ },
+ {
+  "name": "热门漫画",
+  "fileName": "remenmanhua.js",
+  "key": "remenmanhua",
+  "version": "1.0.0",
+  "description": "AXmishell/venera-configs"
+ },
+ {
+  "name": "肉漫屋",
+  "fileName": "roum27.js",
+  "key": "roum27",
+  "version": "1.1.1",
+  "description": "AXmishell/venera-configs"
+ },
+ {
+  "name": "如漫画",
+  "fileName": "rumanhua.js",
+  "key": "rumanhua",
+  "version": "2.0.0",
+  "description": "AXmishell/venera-configs"
+ },
+ {
+  "name": "如漫画",
+  "fileName": "rumanhua2.js",
+  "key": "rumanhua2",
+  "version": "1.0.2",
+  "description": "AXmishell/venera-configs"
+ },
+ {
+  "name": "如漫画",
+  "fileName": "rumanhua_fixed_v15.js",
+  "key": "rumanhua_fixed_v15",
+  "version": "1.2.8",
+  "description": "saber1008611/venera-configs"
+ },
+ {
+  "name": "神奇漫画",
+  "fileName": "shenqimanhua.js",
+  "key": "shenqimanhua",
+  "version": "1.0.0",
+  "description": "qianqi32/venera-configs"
+ },
+ {
+  "name": "少年ジャンプ＋",
+  "fileName": "shonen_jump_plus.js",
+  "key": "shonen_jump_plus",
+  "version": "1.1.2",
+  "description": "gallhall/venerav-configs"
+ },
+ {
+  "name": "思思漫画",
+  "fileName": "sisimanhua.js",
+  "key": "sisimanhua",
+  "version": "1.0.3",
+  "description": "Souitou-iop/venerax-configs-enhanced"
+ },
+ {
+  "name": "サンデーうぇぶり",
+  "fileName": "sunday_webry.js",
+  "key": "sunday_webry",
+  "version": "1.0.0",
+  "description": "saber1008611/venera-configs"
+ },
+ {
+  "name": "腾讯动漫",
+  "fileName": "tencent_comics.js",
+  "key": "tencent_comics",
+  "version": "1.1.3",
+  "description": "Junkrat9527/venera-sources"
+ },
+ {
+  "name": "图库漫画",
+  "fileName": "tuku_cc.js",
+  "key": "tuku_cc",
+  "version": "1.0.1",
+  "description": "saber1008611/venera-configs"
+ },
+ {
+  "name": "WEBTOON",
+  "fileName": "webtoon.js",
+  "key": "webtoon",
+  "version": "1.0.0",
+  "description": "AXmishell/venera-configs"
+ },
+ {
+  "name": "WeebCentral",
+  "fileName": "weebcentral.js",
+  "key": "weebcentral",
+  "version": "1.0.0",
+  "description": "AXmishell/venera-configs"
+ },
+ {
+  "name": "W漫画",
+  "fileName": "wmanhua.js",
+  "key": "wmanhua",
+  "version": "1.0.5",
+  "description": "AXmishell/venera-configs"
+ },
+ {
+  "name": "污漫天堂",
+  "fileName": "wmtt5.js",
+  "key": "wmtt5",
+  "version": "1.0.0",
+  "description": "18+ | AXmishell/venera-configs"
+ },
+ {
+  "name": "紳士漫畫",
+  "fileName": "wnacg.js",
+  "key": "wnacg",
+  "version": "1.0.6",
+  "description": "18+ | Junkrat9527/venera-sources"
+ },
+ {
+  "name": "X漫画",
+  "fileName": "xmanhua.js",
+  "key": "xmanhua",
+  "version": "1.0.0",
+  "description": "AXmishell/venera-configs"
+ },
+ {
+  "name": "Yaimer",
+  "fileName": "yaimer.js",
+  "key": "yaimer",
+  "version": "1.1.0",
+  "description": "NONO-ChisaKotegawa/venera-sources"
+ },
+ {
+  "name": "野蛮漫画",
+  "fileName": "yemancomic.js",
+  "key": "yemancomic",
+  "version": "0.1.2",
+  "description": "hea784/venera-configs"
+ },
+ {
+  "name": "优酷漫画",
+  "fileName": "ykmh.js",
+  "key": "ykmh",
+  "version": "1.0.0",
+  "description": "qianqi32/venera-configs"
+ },
+ {
+  "name": "YY漫画",
+  "fileName": "yymanhua.js",
+  "key": "yymanhua",
+  "version": "1.0.1",
+  "description": "NONO-ChisaKotegawa/venera-sources"
+ },
+ {
+  "name": "zero搬运网",
+  "fileName": "zerobyw.js",
+  "key": "zerobyw",
+  "version": "1.2.0",
+  "description": "Junkrat9527/venera-sources"
+ },
+ {
+  "name": "zero搬运网",
+  "fileName": "zerobyw33.js",
+  "key": "zerobyw33",
+  "version": "1.2.0",
+  "description": "AXmishell/venera-configs"
+ },
+ {
+  "name": "知音漫客",
+  "fileName": "zymk.js",
+  "key": "zymk",
+  "version": "1.0.0",
+  "description": "AXmishell/venera-configs"
+ }
+]

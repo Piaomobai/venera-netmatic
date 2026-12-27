@@ -98,6 +98,7 @@ Android 的 release 构建产出未签名的 APK，需要用自己的密钥签�
 每份文档都有简体中文版和英文版，可用页面开头的链接切换。漫画源开发、漫画导入、Headless 等文档主要继承自原项目 Venera 及社区衍生版本。发现错误或需要补充，请在 [Issues](https://github.com/Piaomobai/venera-netmatic/issues) 中提出。
 
 - [漫画源开发文档](doc/comic_source.md)
+- [漫画源合集](doc/comic_source_collection.md)（[列表与来源](comic_sources/README.md)）
 - [漫画源 JavaScript API](doc/js_api.md)
 - [多设备同步与故障恢复](doc/webdav_sync.md)
 - [定时任务文档](doc/scheduled_tasks.md)

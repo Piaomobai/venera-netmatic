@@ -25,6 +25,13 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOCK = threading.Lock()
 KEYWORDS = ['恋', 'love']
+# Adult doujin / gallery sources: the first hit cannot be controlled, so stop at
+# the page list, download no pictures and keep no titles.
+NO_IMAGE_KEYS = {
+    'ehentai', 'nhentai', 'hitomi', 'jm', 'jmx', 'picacg', 'wnacg', 'hcomic', 'hentaiera',
+    'hentaifox', 'hanime1', 'hanime1_comics', 'nonhentai', 'nonjm', 'noymanga', 'KomiicH',
+    'wmtt5', 'pixiv', 'pixiv_token', 'acg51', 'buondua',
+}
 
 
 class Cli:
@@ -149,12 +156,12 @@ def chapter_ids(chapters):
     return out
 
 
-def read_comic(cli, key, comic, data_dir, result):
+def read_comic(cli, key, comic, data_dir, result, pages_only=False):
     cid = str(comic['id'])
     ok, detail = cli.run('comic', 'get', key, cid)
     if not ok:
         return err('detail', detail)
-    result['comic'] = {'id': cid, 'title': str(detail.get('title'))[:80],
+    result['comic'] = {'id': cid, 'title': '' if pages_only else str(detail.get('title'))[:80],
                        'updateTime': str(detail.get('updateTime'))[:60]}
     ids = chapter_ids(detail.get('chapters'))
     result['chapterCount'] = len(ids)
@@ -172,6 +179,9 @@ def read_comic(cli, key, comic, data_dir, result):
         if not total:
             failure = {'step': 'pages', 'code': 'empty', 'message': 'no pages'}
             continue
+        if pages_only:
+            result['images'] = 'not_downloaded'
+            return None
         images, bad = [], None
         for number in sorted({1, (total + 1) // 2, total}):
             target = os.path.join(data_dir, 'page-%d.bin' % number)
@@ -244,7 +254,7 @@ def test_script(args, key, index, item):
             return result
         failure = None
         for comic in comics[:2]:
-            failure = read_comic(cli, real_key, comic, data, result)
+            failure = read_comic(cli, real_key, comic, data, result, key in NO_IMAGE_KEYS)
             if failure is None or failure.get('code') == 'authentication_required':
                 break
         if failure:
@@ -263,6 +273,8 @@ def test_script(args, key, index, item):
 def verdict(r):
     failure = r.get('failure')
     if failure is None:
+        if r.get('images') == 'not_downloaded':
+            return 'ok_pages_only'
         return 'ok' if r.get('search') in ('ok', 'none') else 'ok_without_search'
     if failure.get('code') == 'authentication_required':
         return 'needs_login'
@@ -283,7 +295,7 @@ def test_key(args, key, items, results):
                 os.replace(tmp, args.results)
                 print('%-28s #%d %-18s %-4ss %s' % (key, index, r['verdict'], r['seconds'],
                       json.dumps(r.get('failure'), ensure_ascii=False)[:150] if r.get('failure') else ''), flush=True)
-        if r['verdict'] in ('ok', 'needs_login'):
+        if r['verdict'] in ('ok', 'ok_pages_only', 'needs_login'):
             break
 
 
@@ -316,7 +328,7 @@ def main():
     counts = {}
     for k in manifest:
         best = [results[x]['verdict'] for x in results if x.rsplit('#', 1)[0] == k]
-        top = next((v for v in ('ok', 'ok_without_search', 'needs_login') if v in best), 'fail')
+        top = next((v for v in ('ok', 'ok_pages_only', 'ok_without_search', 'needs_login') if v in best), 'fail')
         counts[top] = counts.get(top, 0) + 1
     print('DONE', json.dumps(counts))
 

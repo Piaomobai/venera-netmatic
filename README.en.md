@@ -98,6 +98,7 @@ Android release builds produce unsigned APKs. Sign them with your own key (for e
 Every document has a Simplified Chinese and an English version; use the link at the top of each page to switch. The documents on comic source development, importing comics, Headless mode, and so on are mostly inherited from the original Venera project and community derivatives. If you find an error or want something added, please open an [issue](https://github.com/Piaomobai/venera-netmatic/issues).
 
 - [Comic source development](doc/comic_source.en.md)
+- [Comic source collection](doc/comic_source_collection.en.md) ([list and origins](comic_sources/README.en.md))
 - [Comic source JavaScript API](doc/js_api.en.md)
 - [Multi-device sync and recovery](doc/webdav_sync.en.md)
 - [Scheduled tasks](doc/scheduled_tasks.en.md)
