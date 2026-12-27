@@ -141,6 +141,7 @@ Future<ImportResult> importAppData(
   String? expectedRevision,
   bool Function()? allowed,
   Set<String> only = const {},
+  Future<void> Function()? beforeReplace,
 ]) async {
   // Replacing a file that another program holds, or a full disk keeps from
   // being written, could lose it.
@@ -232,6 +233,7 @@ Future<ImportResult> importAppData(
     for (final source in ComicSource.all()) {
       await source.flushPendingData();
     }
+    await beforeReplace?.call();
     if (allowed != null && !allowed()) return ImportResult.cancelled;
     final engine = SchedulerEngine();
     if (appdata.restoring || engine.isBusy) {
