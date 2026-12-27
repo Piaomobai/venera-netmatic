@@ -2,6 +2,7 @@
 import http.server
 import json
 import re
+import socket
 import struct
 import threading
 import time
@@ -282,6 +283,19 @@ class World:
         path = app.data / 'implicitData.json'
         path.write_text(json.dumps(json.loads(path.read_text()) | {'webdavAutoSync': auto_sync}))
         app.extra_env['no_proxy'] = '127.0.0.1'
+
+    def unreachable(self):
+        """一个网址，向它连线永远没有回应：等候接受的连线已经占满。"""
+        listener = socket.socket()
+        listener.bind(('127.0.0.1', 0))
+        listener.listen(0)
+        self.pending = [listener]
+        for _ in range(4):
+            client = socket.socket()
+            client.setblocking(False)
+            client.connect_ex(listener.getsockname())
+            self.pending.append(client)
+        return f'http://127.0.0.1:{listener.getsockname()[1]}'
 
     def second(self, version='1.0.0'):
         """第二个漫画源的脚本，指定版本。"""

@@ -4,6 +4,7 @@
 不能只看画面，否则 App 送错收藏夹、选项或章节时也会通过。
 """
 import json
+import shutil
 import re
 import subprocess
 import time
@@ -644,6 +645,31 @@ def detail_page(app, _):
     asked(app, world, '/api/info/c301')
 
 
+@scenario('联网：在详情页评分；看漫画时读章节评论、发送')
+def rating_and_chapter_comments(app, _):
+    world = site(app)
+    detail(app)
+    app.click_at(110, 518)  # 星星
+    app.wait_for('提交')
+    app.settle()
+    app.tap('提交')
+    asked(app, world, '/api/rate/c1/1')  # 没有动过时送出画面上的分数
+    app.wait_until(lambda: not app.find('提交'), '评分窗口关掉')
+    scroll_to(app, 'Ch 2')
+    app.tap('Ch 2')
+    expect_colour(app, 20, 'Ch 2 第 1 页')
+    app.click_at(450, 300)
+    time.sleep(1)
+    app.click_at(842, 75)
+    app.wait_for('User 3')
+    asked(app, world, '/api/comments/c1/e2/null/1')
+    app.click_at(600, 582)
+    app.type('nice')
+    app.click_at(868, 582)
+    asked(app, world, '/api/send/c1/e2/null/nice')
+    app.wait_until(lambda: world.requests.count('/api/comments/c1/e2/null/1') == 2, '发送后重新读章节评论')
+
+
 @scenario('联网：缩略图读不到时能重试，按缩略图从那一页开始看')
 def thumbnails(app, _):
     world = site(app)
@@ -756,6 +782,38 @@ def resume_download(app, _):
     expect_colour(app, 20, '下载的漫画读不到')
 
 
+@scenario('联网：追更发现新章节，看过后不再算更新；网站读不到时原有记录不变')
+def follow_updates(app, _):
+    world = site(app)
+
+    def record():
+        return query(app, 'local_favorite.db', "select last_update_time, has_new_update from 追更 where id = 'net-1'")
+
+    app.tap('追更')
+    app.wait_for('立即检查')
+    time.sleep(5)  # 启动时检查过一次，5 秒内同一个网址用缓存
+    world.faults['info/net-1'] = 500
+    before = record()
+    app.tap('立即检查')
+    asked(app, world, '/api/info/net-1', 2)
+    time.sleep(1)
+    check(record() == before, f'网站读不到时记录变成 {record()}')
+    world.faults.clear()
+    # 有的漫画源在日期后面加上章节和语言。
+    world.updates['net-1'] = '2025-03-03|e9|zh'
+    world.added['net-1'] = {'e4': 'Ch 4'}
+    go(app, '主页')
+    app.tap('追更')
+    app.wait_until(lambda: app.find('立即检查'), '上一次检查结束', 30)
+    app.tap('立即检查')
+    app.wait_until(lambda: record() == [('2025-3-3', 1)], '记下新的更新日期', 30, lambda: str(record()))
+    shows(app, '2025-3-3 | ' + SOURCE)
+    app.click_at(330, 380)
+    app.wait_for('描述')
+    read_to(app, 'Ch 4', 1)
+    app.wait_until(lambda: record()[0][1] == 0, '看过后不再算更新', detail=lambda: str(record()))
+
+
 # --- 漫画源管理 -----------------------------------------------------------------
 
 @scenario('联网：从列表安装漫画源，更新后登录、设置和收藏都在')
@@ -782,6 +840,71 @@ def install_and_update(app, _):
     app.wait_for('Comic 1')
     search_everywhere = json.loads((app.data / 'appdata.json').read_text())['settings']['searchSources']
     check('second_source' in search_everywhere, '新装的漫画源没有加入搜索')
+
+
+@scenario('联网：漫画源的设置保存后，重开仍在')
+def source_settings(app, _):
+    site(app)
+    data = app.data / 'comic_source/upgrade_fixture.data'
+
+    def saved(key):
+        return json.loads(data.read_text())['settings'].get(key)
+
+    sources(app)
+    app.click_at(845, 347)
+    app.tap('o2')
+    app.wait_until(lambda: saved('select') == 'o2', '保存选项')
+    app.click_at(855, 394)
+    app.wait_until(lambda: saved('toggle') is False, '保存开关')
+    app.click_at(865, 451)
+    app.wait_for('确认')
+    app.settle()
+    app.click_at(450, 300)
+    app.type('123')
+    app.tap('确认')
+    app.wait_until(lambda: saved('input') == '123', '保存文字')
+    restart(app)
+    sources(app)
+    app.wait_for('S select')
+    shows(app, 'o2')
+    shows(app, '123')
+
+
+@scenario('联网：新装置第一次从 WebDAV 同步后，画面可用，仍对应原漫画、帐号和进度')
+def second_device(app, _):
+    world = site(app)
+    convert(app)
+    local_folder(app)
+    app.tap('Comic 1')
+    app.wait_for('描述')
+    read_to(app, 'Ch 2', 3)
+    go(app, '设置')
+    app.tap('应用')
+    app.tap('数据同步')
+    app.wait_for('自动同步数据')
+    app.click_at(436, 414)  # 单选“上传”
+    app.tap('继续')
+    app.wait_until(lambda: any(name.endswith('.venera') for name in world.files), '上传到 WebDAV', 30)
+    time.sleep(1)
+    app.kill()
+    shutil.rmtree(app.data)
+    shutil.rmtree(app.cache, ignore_errors=True)
+    app.data.mkdir(parents=True)
+    webdav = [world.url + '/', 'user', 'secret']
+    (app.data / 'appdata.json').write_text(json.dumps({'settings': {'language': 'zh-CN', 'webdav': webdav}, 'searchHistory': []}))
+    opened(app)
+    app.wait_until(lambda: (app.data / 'comic_source/upgrade_fixture.js').exists(), '下载到漫画源', 30)
+    time.sleep(2)
+    go(app, '收藏')  # 同步时画面曾经卡死，要重开才能用
+    check(not app.errors(), f'同步时出错：{app.errors()}')
+    app.tap('Folder 1')
+    app.tap('Comic 1')
+    app.wait_for('上次阅读: Ch 2 P4')
+    app.tap('继续')
+    expect_colour(app, 80, '另一台装置没有接着看第 4 页')
+    leave_reader(app)
+    network_folder(app)  # 帐号也同步了
+    app.wait_for('Comic 3')
 
 
 # --- 网站出问题 ------------------------------------------------------------------
@@ -834,3 +957,23 @@ def silent_site(app, _):
     world.faults.clear()
     app.tap('重试')
     app.wait_for('描述')
+
+
+@scenario('联网：网址连不上（没有回应连线）时说明原因，App 不能结束')
+def unreachable_site(app, _):
+    unpack(app)
+    world = World()
+    world.install(app)
+    script = app.data / 'comic_source/upgrade_fixture.js'
+    script.write_text(script.read_text().replace(world.url + '/api/', world.unreachable() + '/api/'))
+    opened(app)
+    go(app, '发现')
+    for _ in range(2):
+        app.wait_for('错误', timeout=40)
+        time.sleep(2)
+        check(app.process.poll() is None, f'App 结束了，结束码 {app.process.poll()}')
+        app.wait_for('重试')
+        app.tap('重试')
+        time.sleep(1)
+    go(app, '主页')
+    app.wait_for('历史')

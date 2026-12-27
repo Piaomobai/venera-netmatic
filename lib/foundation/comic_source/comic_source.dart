@@ -14,6 +14,7 @@ import 'package:venera_netmatic/foundation/comic_type.dart';
 import 'package:venera_netmatic/foundation/history.dart';
 import 'package:venera_netmatic/foundation/remote_library/remote_library.dart';
 import 'package:venera_netmatic/foundation/res.dart';
+import 'package:venera_netmatic/network/cache.dart';
 import 'package:venera_netmatic/pages/category_comics_page.dart';
 import 'package:venera_netmatic/pages/search_result_page.dart';
 import 'package:venera_netmatic/utils/data_sync.dart';
