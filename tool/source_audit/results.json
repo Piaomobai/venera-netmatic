@@ -3096,35 +3096,6 @@
   "seconds": 24,
   "verdict": "fail"
  },
- "ikmmh#0": {
-  "key": "ikmmh",
-  "index": 0,
-  "repo": "qianqi32/venera-configs",
-  "commit": "bdcef5af58641750b71731e8ee5a846379b94f40",
-  "file": "ikmmh.js",
-  "version": "1.0.6",
-  "realKey": "ikmmh",
-  "name": "爱看漫",
-  "capabilities": [
-   "categories",
-   "categoryComics",
-   "details",
-   "pages",
-   "search"
-  ],
-  "search": "ok",
-  "keyword": "恋",
-  "ranking": "none",
-  "explore": "empty",
-  "failure": {
-   "step": "detail",
-   "code": "source_error",
-   "message": "Error: 章节接口返回的不是 JSON：空响应\n    at parseJsonResponse (Ikm:109:15)\n    at loadInfo (Ikm:1159:38)\n"
-  },
-  "calls": 6,
-  "seconds": 39,
-  "verdict": "fail"
- },
  "jcomic#0": {
   "key": "jcomic",
   "index": 0,
@@ -5516,67 +5487,6 @@
   "seconds": 25,
   "verdict": "ok"
  },
- "mycomic#0": {
-  "key": "mycomic",
-  "index": 0,
-  "repo": "patched",
-  "commit": null,
-  "file": "mycomic.js",
-  "version": "1.1.1",
-  "realKey": "mycomic",
-  "name": "MYCOMIC",
-  "capabilities": [
-   "categories",
-   "categoryComics",
-   "details",
-   "pages",
-   "ranking",
-   "search",
-   "tagTargets"
-  ],
-  "search": "ok",
-  "keyword": "恋",
-  "rankingOptions": {
-   "views": "历史排行",
-   "week": "週排行",
-   "month": "月排行"
-  },
-  "ranking": "empty",
-  "explore": "ok",
-  "comic": {
-   "id": "33",
-   "title": "艾玛",
-   "updateTime": "None"
-  },
-  "chapterCount": 10,
-  "totalPages": 227,
-  "images": [
-   {
-    "page": 1,
-    "width": 1960,
-    "height": 811,
-    "originalBytes": 306817,
-    "mimeType": "image/jpeg"
-   },
-   {
-    "page": 114,
-    "width": 980,
-    "height": 1466,
-    "originalBytes": 209186,
-    "mimeType": "image/webp"
-   },
-   {
-    "page": 227,
-    "width": 1017,
-    "height": 681,
-    "originalBytes": 54834,
-    "mimeType": "image/webp"
-   }
-  ],
-  "calls": 11,
-  "seconds": 15,
-  "verdict": "ok"
- },
  "mynos#0": {
   "key": "mynos",
   "index": 0,
@@ -6809,60 +6719,6 @@
   "seconds": 47,
   "verdict": "fail"
  },
- "shenqimanhua#0": {
-  "key": "shenqimanhua",
-  "index": 0,
-  "repo": "AXmishell/venera-configs",
-  "commit": "0c00e8e179292376c7e80c2e096b78c0b74e0baf",
-  "file": "shenqimanhua.js",
-  "version": "1.1.1",
-  "realKey": "shenqimanhua",
-  "name": "神奇漫画",
-  "capabilities": [
-   "categories",
-   "categoryComics",
-   "details",
-   "pages",
-   "search"
-  ],
-  "search": "no_output",
-  "searchMessage": "exit -6 napshotText\n  13: _kDartSnapshotText\n  14: _kDartSnapshotText\n  15: _kDartSnapshotText\n  16: _kDartSnapshotText\n  17: _kDartSnapshotText\n  18: _kDartSnapshotText\n  19: _kDartSnapshotText\n  20: _kDartSnapshotText\nnote: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.\n",
-  "ranking": "none",
-  "explore": "ok",
-  "comic": {
-   "id": "cmizt65ta7h181rr3ou7mlsdy",
-   "title": "社团学姊",
-   "updateTime": "连载中(更新于2025-12-07)"
-  },
-  "chapterCount": 222,
-  "totalPages": 42,
-  "images": [
-   {
-    "page": 1,
-    "width": 720,
-    "height": 244,
-    "originalBytes": 390,
-    "mimeType": "image/webp"
-   },
-   {
-    "page": 21,
-    "width": 720,
-    "height": 4200,
-    "originalBytes": 208312,
-    "mimeType": "image/webp"
-   },
-   {
-    "page": 42,
-    "width": 720,
-    "height": 3391,
-    "originalBytes": 123186,
-    "mimeType": "image/webp"
-   }
-  ],
-  "calls": 9,
-  "seconds": 42,
-  "verdict": "ok_without_search"
- },
  "sfacg_manhua#1": {
   "key": "sfacg_manhua",
   "index": 1,
@@ -6925,60 +6781,6 @@
   "calls": 4,
   "seconds": 4,
   "verdict": "fail"
- },
- "shenqimanhua#1": {
-  "key": "shenqimanhua",
-  "index": 1,
-  "repo": "qianqi32/venera-configs",
-  "commit": "bdcef5af58641750b71731e8ee5a846379b94f40",
-  "file": "shenqimanhua.js",
-  "version": "1.0.0",
-  "realKey": "shenqimanhua",
-  "name": "神奇漫画",
-  "capabilities": [
-   "categories",
-   "categoryComics",
-   "details",
-   "pages",
-   "search"
-  ],
-  "search": "ok",
-  "keyword": "恋",
-  "ranking": "none",
-  "explore": "ok",
-  "comic": {
-   "id": "https://shenqimanhua.net/comic/cmwnofrvcc0ygj2pniperwr3x",
-   "title": "李小姐明天也要上班",
-   "updateTime": "None"
-  },
-  "chapterCount": 140,
-  "totalPages": 60,
-  "images": [
-   {
-    "page": 1,
-    "width": 720,
-    "height": 680,
-    "originalBytes": 17844,
-    "mimeType": "image/webp"
-   },
-   {
-    "page": 30,
-    "width": 720,
-    "height": 946,
-    "originalBytes": 27960,
-    "mimeType": "image/webp"
-   },
-   {
-    "page": 60,
-    "width": 720,
-    "height": 898,
-    "originalBytes": 12240,
-    "mimeType": "image/webp"
-   }
-  ],
-  "calls": 9,
-  "seconds": 17,
-  "verdict": "ok"
  },
  "shonen_jump_plus#1": {
   "key": "shonen_jump_plus",
@@ -8782,40 +8584,6 @@
   "seconds": 33,
   "verdict": "fail"
  },
- "copy_manga_next#0": {
-  "key": "copy_manga_next",
-  "index": 0,
-  "repo": "miludeshiji/venera-configs",
-  "commit": "b4a7d96712c7a91f9ebbd66101f8f6e56a768315",
-  "file": "copy_manga_next.js",
-  "version": "1.0.0",
-  "realKey": "copy_manga_next",
-  "name": "拷贝漫画 Next",
-  "capabilities": [
-   "categories",
-   "categoryComics",
-   "chapterComments",
-   "comments",
-   "details",
-   "pages",
-   "search",
-   "sendChapterComment",
-   "sendComment",
-   "tagTargets"
-  ],
-  "search": "ok",
-  "keyword": "恋",
-  "ranking": "none",
-  "explore": "ok",
-  "failure": {
-   "step": "detail",
-   "code": "no_output",
-   "message": "exit -6: the app crashed (flutter_rust_bridge dart_fn panic)"
-  },
-  "calls": 6,
-  "seconds": 35,
-  "verdict": "fail"
- },
  "baihehui#1": {
   "key": "baihehui",
   "index": 1,
@@ -9173,60 +8941,6 @@
   "seconds": 99,
   "verdict": "fail"
  },
- "ikmmh#1": {
-  "key": "ikmmh",
-  "index": 1,
-  "repo": "Souitou-iop/venerax-configs-enhanced",
-  "commit": "e02fc782e98aabdeaad3c3b188a55c853f65f2d7",
-  "file": "ikmmh.js",
-  "version": "1.0.9",
-  "realKey": "ikmmh",
-  "name": "爱看漫",
-  "capabilities": [
-   "categories",
-   "categoryComics",
-   "details",
-   "pages",
-   "search"
-  ],
-  "search": "no_output",
-  "searchMessage": "exit -6 napshotText\n  13: _kDartSnapshotText\n  14: _kDartSnapshotText\n  15: _kDartSnapshotText\n  16: _kDartSnapshotText\n  17: _kDartSnapshotText\n  18: _kDartSnapshotText\n  19: _kDartSnapshotText\n  20: _kDartSnapshotText\nnote: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.\n",
-  "ranking": "none",
-  "explore": "ok",
-  "comic": {
-   "id": "https://www.ikmmh.com/book/73331/",
-   "title": "初恋陷阱/첫사랑 트랩",
-   "updateTime": "None"
-  },
-  "chapterCount": 15,
-  "totalPages": 100,
-  "images": [
-   {
-    "page": 1,
-    "width": 600,
-    "height": 779,
-    "originalBytes": 75512,
-    "mimeType": "image/webp"
-   },
-   {
-    "page": 50,
-    "width": 690,
-    "height": 1600,
-    "originalBytes": 89746,
-    "mimeType": "image/webp"
-   },
-   {
-    "page": 100,
-    "width": 690,
-    "height": 1056,
-    "originalBytes": 9736,
-    "mimeType": "image/webp"
-   }
-  ],
-  "calls": 9,
-  "seconds": 159,
-  "verdict": "ok_without_search"
- },
  "kxkmh#0": {
   "key": "kxkmh",
   "index": 0,
@@ -9278,64 +8992,6 @@
   "calls": 9,
   "seconds": 27,
   "verdict": "ok"
- },
- "ikmmh#2": {
-  "key": "ikmmh",
-  "index": 2,
-  "repo": "gallhall/venerav-configs",
-  "commit": "4800398fa32613c3b8c9d6aaf7c0b520baf42a3f",
-  "file": "ikmmh.js",
-  "version": "1.0.8",
-  "realKey": "ikmmh",
-  "name": "爱看漫",
-  "capabilities": [
-   "categories",
-   "categoryComics",
-   "details",
-   "pages",
-   "search"
-  ],
-  "search": "ok",
-  "keyword": "恋",
-  "ranking": "none",
-  "explore": "empty",
-  "failure": {
-   "step": "detail",
-   "code": "source_error",
-   "message": "Error: 章节接口返回的不是 JSON：空响应\n    at parseJsonResponse (Ikm:109:15)\n    at loadInfo (Ikm:1213:38)\n"
-  },
-  "calls": 6,
-  "seconds": 37,
-  "verdict": "fail"
- },
- "ikmmh#3": {
-  "key": "ikmmh",
-  "index": 3,
-  "repo": "NONO-ChisaKotegawa/venera-sources",
-  "commit": "0641a2795720cbac8c327690bc707914264f22ad",
-  "file": "ikmmh.js",
-  "version": "1.1.1",
-  "realKey": "ikmmh",
-  "name": "爱看漫",
-  "capabilities": [
-   "categories",
-   "categoryComics",
-   "details",
-   "pages",
-   "search"
-  ],
-  "search": "ok",
-  "keyword": "恋",
-  "ranking": "none",
-  "explore": "empty",
-  "failure": {
-   "step": "detail",
-   "code": "source_error",
-   "message": "TypeError: cannot read property 'text' of null\n    at loadInfo (Ikm:1228:9)\n"
-  },
-  "calls": 6,
-  "seconds": 40,
-  "verdict": "fail"
  },
  "manben#0": {
   "key": "manben",
@@ -9846,5 +9502,262 @@
   "calls": 14,
   "seconds": 120,
   "verdict": "fail"
+ },
+ "ikmmh#0": {
+  "key": "ikmmh",
+  "index": 0,
+  "repo": "qianqi32/venera-configs",
+  "commit": "bdcef5af58641750b71731e8ee5a846379b94f40",
+  "file": "ikmmh.js",
+  "version": "1.0.6",
+  "realKey": "ikmmh",
+  "name": "爱看漫",
+  "capabilities": [
+   "categories",
+   "categoryComics",
+   "details",
+   "pages",
+   "search"
+  ],
+  "search": "ok",
+  "keyword": "恋",
+  "ranking": "none",
+  "explore": "empty",
+  "failure": {
+   "step": "detail",
+   "code": "source_error",
+   "message": "Error: 章节接口返回的不是 JSON：空响应\n    at parseJsonResponse (Ikm:109:15)\n    at loadInfo (Ikm:1159:38)\n"
+  },
+  "calls": 6,
+  "seconds": 43,
+  "verdict": "fail"
+ },
+ "ikmmh#1": {
+  "key": "ikmmh",
+  "index": 1,
+  "repo": "Souitou-iop/venerax-configs-enhanced",
+  "commit": "e02fc782e98aabdeaad3c3b188a55c853f65f2d7",
+  "file": "ikmmh.js",
+  "version": "1.0.9",
+  "realKey": "ikmmh",
+  "name": "爱看漫",
+  "capabilities": [
+   "categories",
+   "categoryComics",
+   "details",
+   "pages",
+   "search"
+  ],
+  "search": "ok",
+  "keyword": "恋",
+  "ranking": "none",
+  "explore": "ok",
+  "comic": {
+   "id": "https://www.ikmmh.com/book/73331/",
+   "title": "初恋陷阱/첫사랑 트랩",
+   "updateTime": "None"
+  },
+  "chapterCount": 15,
+  "totalPages": 100,
+  "images": [
+   {
+    "page": 1,
+    "width": 600,
+    "height": 779,
+    "originalBytes": 75512,
+    "mimeType": "image/webp"
+   },
+   {
+    "page": 50,
+    "width": 690,
+    "height": 1600,
+    "originalBytes": 89746,
+    "mimeType": "image/webp"
+   },
+   {
+    "page": 100,
+    "width": 690,
+    "height": 1056,
+    "originalBytes": 9736,
+    "mimeType": "image/webp"
+   }
+  ],
+  "calls": 9,
+  "seconds": 124,
+  "verdict": "ok"
+ },
+ "shenqimanhua#0": {
+  "key": "shenqimanhua",
+  "index": 0,
+  "repo": "AXmishell/venera-configs",
+  "commit": "0c00e8e179292376c7e80c2e096b78c0b74e0baf",
+  "file": "shenqimanhua.js",
+  "version": "1.1.1",
+  "realKey": "shenqimanhua",
+  "name": "神奇漫画",
+  "capabilities": [
+   "categories",
+   "categoryComics",
+   "details",
+   "pages",
+   "search"
+  ],
+  "search": "ok",
+  "keyword": "恋",
+  "ranking": "none",
+  "explore": "ok",
+  "comic": {
+   "id": "cmwnofrvcc0ygj2pniperwr3x",
+   "title": "李小姐明天也要上班",
+   "updateTime": "已完结"
+  },
+  "chapterCount": 140,
+  "totalPages": 60,
+  "images": [
+   {
+    "page": 1,
+    "width": 720,
+    "height": 680,
+    "originalBytes": 17844,
+    "mimeType": "image/webp"
+   },
+   {
+    "page": 30,
+    "width": 720,
+    "height": 946,
+    "originalBytes": 27960,
+    "mimeType": "image/webp"
+   },
+   {
+    "page": 60,
+    "width": 720,
+    "height": 898,
+    "originalBytes": 12240,
+    "mimeType": "image/webp"
+   }
+  ],
+  "calls": 9,
+  "seconds": 17,
+  "verdict": "ok"
+ },
+ "copy_manga_next#0": {
+  "key": "copy_manga_next",
+  "index": 0,
+  "repo": "miludeshiji/venera-configs",
+  "commit": "b4a7d96712c7a91f9ebbd66101f8f6e56a768315",
+  "file": "copy_manga_next.js",
+  "version": "1.0.0",
+  "realKey": "copy_manga_next",
+  "name": "拷贝漫画 Next",
+  "capabilities": [
+   "categories",
+   "categoryComics",
+   "chapterComments",
+   "comments",
+   "details",
+   "pages",
+   "search",
+   "sendChapterComment",
+   "sendComment",
+   "tagTargets"
+  ],
+  "search": "ok",
+  "keyword": "恋",
+  "ranking": "none",
+  "explore": "ok",
+  "comic": {
+   "id": "feilian",
+   "title": "非戀",
+   "updateTime": "None"
+  },
+  "chapterCount": 30,
+  "totalPages": 39,
+  "images": [
+   {
+    "page": 1,
+    "width": 930,
+    "height": 1392,
+    "originalBytes": 52246,
+    "mimeType": "image/webp"
+   },
+   {
+    "page": 20,
+    "width": 930,
+    "height": 1392,
+    "originalBytes": 249732,
+    "mimeType": "image/webp"
+   },
+   {
+    "page": 39,
+    "width": 647,
+    "height": 910,
+    "originalBytes": 73004,
+    "mimeType": "image/webp"
+   }
+  ],
+  "calls": 9,
+  "seconds": 30,
+  "verdict": "ok"
+ },
+ "mycomic#0": {
+  "key": "mycomic",
+  "index": 0,
+  "repo": "patched",
+  "commit": null,
+  "file": "mycomic.js",
+  "version": "1.1.2",
+  "realKey": "mycomic",
+  "name": "MYCOMIC",
+  "capabilities": [
+   "categories",
+   "categoryComics",
+   "details",
+   "pages",
+   "ranking",
+   "search",
+   "tagTargets"
+  ],
+  "search": "ok",
+  "keyword": "恋",
+  "rankingOptions": {
+   "views": "历史排行",
+   "week": "週排行",
+   "month": "月排行"
+  },
+  "ranking": "ok",
+  "explore": "ok",
+  "comic": {
+   "id": "33",
+   "title": "艾玛",
+   "updateTime": "None"
+  },
+  "chapterCount": 10,
+  "totalPages": 227,
+  "images": [
+   {
+    "page": 1,
+    "width": 1960,
+    "height": 811,
+    "originalBytes": 305492,
+    "mimeType": "image/jpeg"
+   },
+   {
+    "page": 114,
+    "width": 980,
+    "height": 1466,
+    "originalBytes": 209186,
+    "mimeType": "image/webp"
+   },
+   {
+    "page": 227,
+    "width": 1017,
+    "height": 681,
+    "originalBytes": 54834,
+    "mimeType": "image/webp"
+   }
+  ],
+  "calls": 11,
+  "seconds": 13,
+  "verdict": "ok"
  }
 }

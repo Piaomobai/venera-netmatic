@@ -112,6 +112,13 @@
   "description": "venera-app/venera-configs"
  },
  {
+  "name": "拷贝漫画 Next",
+  "fileName": "copy_manga_next.js",
+  "key": "copy_manga_next",
+  "version": "1.0.0",
+  "description": "miludeshiji/venera-configs"
+ },
+ {
   "name": "CxC",
   "fileName": "cxc.js",
   "key": "cxc",
@@ -521,7 +528,7 @@
   "name": "MYCOMIC",
   "fileName": "mycomic.js",
   "key": "mycomic",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "venera-app/venera-configs (patched)"
  },
  {
@@ -640,8 +647,8 @@
   "name": "神奇漫画",
   "fileName": "shenqimanhua.js",
   "key": "shenqimanhua",
-  "version": "1.0.0",
-  "description": "qianqi32/venera-configs"
+  "version": "1.1.1",
+  "description": "AXmishell/venera-configs"
  },
  {
   "name": "少年ジャンプ＋",

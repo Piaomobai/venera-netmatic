@@ -4,9 +4,9 @@
 
 从上游 [venera-app/venera-configs](https://github.com/venera-app/venera-configs) 及各 fork 中挑出实测可用的脚本，原样收录（本项目修补过的另行标明）。脚本版权归原作者所有，来源见下表。用法见[使用说明](../doc/comic_source_collection.md)。
 
-共 110 个。
+共 111 个。
 
-## 可用（搜索或浏览、详情、页面、图片全部通过） (86)
+## 可用（搜索或浏览、详情、页面、图片全部通过） (88)
 
 | 名称 | key | 版本 | 来源 | 许可证 |
 |---|---|---|---|---|
@@ -23,6 +23,7 @@
 | 拷贝漫画 | [copy_manga](copy_manga.js) | 1.4.3 | [venera-app/venera-configs](https://github.com/venera-app/venera-configs/blob/a04e05591f7832f7166d6660546613c114d6738a/copy_manga.js) | 无许可证文件 |
 | 拷贝热辣线路 | [copy_manga_hot](copy_manga_hot.js) | 1.6.2 | [saber1008611/venera-configs](https://github.com/saber1008611/venera-configs/blob/2b3e8fa3074dfe29eb68ba2a90209fa571926190/copy_manga_hot.js) | 无许可证文件 |
 | 拷贝漫画M | [copy_manga_multi_accounts](copy_manga_multi_accounts.js) | 1.4.1 | [venera-app/venera-configs](https://github.com/venera-app/venera-configs/blob/a04e05591f7832f7166d6660546613c114d6738a/copy_manga_multi_accounts.js) | 无许可证文件 |
+| 拷贝漫画 Next | [copy_manga_next](copy_manga_next.js) | 1.0.0 | [miludeshiji/venera-configs](https://github.com/miludeshiji/venera-configs/blob/b4a7d96712c7a91f9ebbd66101f8f6e56a768315/copy_manga_next.js) | 无许可证文件 |
 | CxC | [cxc](cxc.js) | 1.0.3 | [saber1008611/venera-configs](https://github.com/saber1008611/venera-configs/blob/2b3e8fa3074dfe29eb68ba2a90209fa571926190/verified/cxc.js) | 无许可证文件 |
 | 次元漫画 | [cycomic](cycomic.js) | 1.0.3 | [Junkrat9527/venera-sources](https://github.com/Junkrat9527/venera-sources/blob/9a82f61848daa18d2bcf4ffbc907e4a19e1a8e29/cycomic.js) | 无许可证文件 |
 | 顶漫画 | [dingmanhua](dingmanhua.js) | 1.8.2 | [LX7kM9/venera-configs](https://github.com/LX7kM9/venera-configs/blob/9ce1be781d11347e2e6821facd2633f319ce2bc8/dingmanhua.js) | 无许可证文件 |
@@ -39,6 +40,7 @@
 | 花火漫画 | [hanabi](hanabi.js) | 1.1.0 | [NONO-ChisaKotegawa/venera-sources](https://github.com/NONO-ChisaKotegawa/venera-sources/blob/0641a2795720cbac8c327690bc707914264f22ad/hanabi.js) | MIT |
 | 嬉皮漫画 | [hipmh](hipmh.js) | 1.0.1 | [AXmishell/venera-configs](https://github.com/AXmishell/venera-configs/blob/0c00e8e179292376c7e80c2e096b78c0b74e0baf/hipmh.js) | 无许可证文件 |
 | 热辣漫画 | [hot_manga](hot_manga.js) | 1.0.0 | [venera-app/venera-configs](https://github.com/venera-app/venera-configs/blob/a04e05591f7832f7166d6660546613c114d6738a/hot_manga.js) | 无许可证文件 |
+| 爱看漫 | [ikmmh](ikmmh.js) | 1.0.9 | [Souitou-iop/venerax-configs-enhanced](https://github.com/Souitou-iop/venerax-configs-enhanced/blob/e02fc782e98aabdeaad3c3b188a55c853f65f2d7/ikmmh.js) | 无许可证文件 |
 | 爱飒漫画 · Vensrc MOD | [isamanhua](isamanhua.js) | 1.0.1 | [laincat/vensrc](https://github.com/laincat/vensrc/blob/2d942cf1a1d2e50c61890c96f5dc0c44b4982680/sources/isamanhua.js) | 无许可证文件 |
 | jcomic.net | [jcomic](jcomic.js) | 1.0.1 | [venera-app/venera-configs](https://github.com/venera-app/venera-configs/blob/a04e05591f7832f7166d6660546613c114d6738a/jcomic.js)（本项目修补） | 无许可证文件 |
 | 看漫画 | [kanman](kanman.js) | 1.0.0 | [AXmishell/venera-configs](https://github.com/AXmishell/venera-configs/blob/0c00e8e179292376c7e80c2e096b78c0b74e0baf/kanman.js) | 无许可证文件 |
@@ -70,7 +72,7 @@
 | MOJOIN | [mojoin_v2](mojoin_v2.js) | 1.0.7 | [saber1008611/venera-configs](https://github.com/saber1008611/venera-configs/blob/2b3e8fa3074dfe29eb68ba2a90209fa571926190/verified/mojoin_fixed_v107.js) | 无许可证文件 |
 | 摸摸漫画 | [momomh](momomh.js) | 1.0.0 | [137syh/venera-syh](https://github.com/137syh/venera-syh/blob/71ad55a442e9807bd2574d4f1b6b3913985092ca/momomh.js) | 无许可证文件 |
 | 漫小肆 | [mxs](mxs.js) | 1.0.0 | [venera-app/venera-configs](https://github.com/venera-app/venera-configs/blob/a04e05591f7832f7166d6660546613c114d6738a/mxs.js) | 无许可证文件 |
-| MYCOMIC | [mycomic](mycomic.js) | 1.1.1 | [venera-app/venera-configs](https://github.com/venera-app/venera-configs/blob/a04e05591f7832f7166d6660546613c114d6738a/mycomic.js)（本项目修补） | 无许可证文件 |
+| MYCOMIC | [mycomic](mycomic.js) | 1.1.2 | [venera-app/venera-configs](https://github.com/venera-app/venera-configs/blob/a04e05591f7832f7166d6660546613c114d6738a/mycomic.js)（本项目修补） | 无许可证文件 |
 | 鸟鸟韩漫 | [nnhanman](nnhanman.js) | 1.0.0 | [AXmishell/venera-configs](https://github.com/AXmishell/venera-configs/blob/0c00e8e179292376c7e80c2e096b78c0b74e0baf/nnhanman.js) | 无许可证文件 |
 | 鸟鸟韩漫 | [nnhm](nnhm.js) | 1.3.0 | [Junkrat9527/venera-sources](https://github.com/Junkrat9527/venera-sources/blob/9a82f61848daa18d2bcf4ffbc907e4a19e1a8e29/nnhm.js) | 无许可证文件 |
 | 腾讯动漫（正版） | [qq_comic_official](qq_comic_official.js) | 2.1.0 | [LX7kM9/venera-configs](https://github.com/LX7kM9/venera-configs/blob/9ce1be781d11347e2e6821facd2633f319ce2bc8/qq_comic_official.js) | 无许可证文件 |
@@ -79,7 +81,7 @@
 | 肉漫屋 | [roum27](roum27.js) | 1.1.1 | [AXmishell/venera-configs](https://github.com/AXmishell/venera-configs/blob/0c00e8e179292376c7e80c2e096b78c0b74e0baf/roum27.js) | 无许可证文件 |
 | 如漫画 | [rumanhua](rumanhua.js) | 2.0.0 | [AXmishell/venera-configs](https://github.com/AXmishell/venera-configs/blob/0c00e8e179292376c7e80c2e096b78c0b74e0baf/rumanhua.js) | 无许可证文件 |
 | 如漫画 | [rumanhua_fixed_v15](rumanhua_fixed_v15.js) | 1.2.8 | [saber1008611/venera-configs](https://github.com/saber1008611/venera-configs/blob/2b3e8fa3074dfe29eb68ba2a90209fa571926190/verified/rumanhua_fixed_v16.js) | 无许可证文件 |
-| 神奇漫画 | [shenqimanhua](shenqimanhua.js) | 1.0.0 | [qianqi32/venera-configs](https://github.com/qianqi32/venera-configs/blob/bdcef5af58641750b71731e8ee5a846379b94f40/shenqimanhua.js) | 无许可证文件 |
+| 神奇漫画 | [shenqimanhua](shenqimanhua.js) | 1.1.1 | [AXmishell/venera-configs](https://github.com/AXmishell/venera-configs/blob/0c00e8e179292376c7e80c2e096b78c0b74e0baf/shenqimanhua.js) | 无许可证文件 |
 | 少年ジャンプ＋ | [shonen_jump_plus](shonen_jump_plus.js) | 1.1.2 | [gallhall/venerav-configs](https://github.com/gallhall/venerav-configs/blob/4800398fa32613c3b8c9d6aaf7c0b520baf42a3f/shonen_jump_plus.js) | 无许可证文件 |
 | 思思漫画 | [sisimanhua](sisimanhua.js) | 1.0.3 | [Souitou-iop/venerax-configs-enhanced](https://github.com/Souitou-iop/venerax-configs-enhanced/blob/e02fc782e98aabdeaad3c3b188a55c853f65f2d7/sisimanhua.js) | 无许可证文件 |
 | サンデーうぇぶり | [sunday_webry](sunday_webry.js) | 1.0.0 | [saber1008611/venera-configs](https://github.com/saber1008611/venera-configs/blob/2b3e8fa3074dfe29eb68ba2a90209fa571926190/verified/sunday_webry.js) | 无许可证文件 |
@@ -117,13 +119,12 @@
 | 污漫天堂 | [wmtt5](wmtt5.js) | 1.0.0 | [AXmishell/venera-configs](https://github.com/AXmishell/venera-configs/blob/0c00e8e179292376c7e80c2e096b78c0b74e0baf/wmtt5.js) | 无许可证文件 |
 | 紳士漫畫 | [wnacg](wnacg.js) | 1.0.6 | [venera-app/venera-configs](https://github.com/venera-app/venera-configs/blob/a04e05591f7832f7166d6660546613c114d6738a/wnacg.js) | 无许可证文件 |
 
-## 可阅读，但搜索不可用 (7)
+## 可阅读，但搜索不可用 (6)
 
 | 名称 | key | 版本 | 来源 | 许可证 |
 |---|---|---|---|---|
 | comick | [comick](comick.js) | 1.2.0 | [venera-app/venera-configs](https://github.com/venera-app/venera-configs/blob/a04e05591f7832f7166d6660546613c114d6738a/comick.js) | 无许可证文件 |
 | 好看漫画 | [haokan_txt](haokan_txt.js) | 1.0.4 | [Junkrat9527/venera-sources](https://github.com/Junkrat9527/venera-sources/blob/9a82f61848daa18d2bcf4ffbc907e4a19e1a8e29/haokan.js) | 无许可证文件 |
-| 爱看漫 | [ikmmh](ikmmh.js) | 1.0.9 | [Souitou-iop/venerax-configs-enhanced](https://github.com/Souitou-iop/venerax-configs-enhanced/blob/e02fc782e98aabdeaad3c3b188a55c853f65f2d7/ikmmh.js) | 无许可证文件 |
 | MangaRaw | [mangaraw](mangaraw.js) | 1.0.0 | [LX7kM9/venera-configs](https://github.com/LX7kM9/venera-configs/blob/9ce1be781d11347e2e6821facd2633f319ce2bc8/mangaraw.js) | 无许可证文件 |
 | PandaToons | [pandatoons](pandatoons.js) | 1.0.0 | [Y-Ymeow/venera-configs](https://github.com/Y-Ymeow/venera-configs/blob/010a3da0bc6a55b22be51653bc76dfed68aeef1a/pandatoons.js) | 无许可证文件 |
 | 热门漫画 | [remenmanhua](remenmanhua.js) | 1.0.0 | [AXmishell/venera-configs](https://github.com/AXmishell/venera-configs/blob/0c00e8e179292376c7e80c2e096b78c0b74e0baf/remenmanhua.js) | 无许可证文件 |

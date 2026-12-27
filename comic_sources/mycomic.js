@@ -136,6 +136,39 @@ function parseComicList(doc) {
 }
 
 /**
+ * Parse the /rank page. It is a table of titles without cover images, so
+ * parseComicList finds nothing there. The covers' file names carry a hash that
+ * cannot be derived from the id, so the site logo stands in.
+ * @param {HtmlDocument} doc
+ * @returns {Comic[]}
+ */
+function parseRankTable(doc) {
+    const comics = [];
+    const seen = new Set();
+
+    doc.querySelectorAll("tr").forEach((row) => {
+        const link = row.querySelector("a[href*='/cn/comics/']");
+        if (!link) return;
+        const match = /\/cn\/comics\/(\d+)/.exec(link.attributes["href"] || "");
+        if (!match || seen.has(match[1])) return;
+
+        const chapter = row.querySelector("a[href*='/cn/chapters/']");
+        seen.add(match[1]);
+        comics.push(
+            new Comic({
+                id: match[1],
+                title: link.text.trim() || match[1],
+                cover: CDN_URL + "/img/logo-square.png",
+                description: chapter ? chapter.text.trim() : "",
+                language: "zh-Hans",
+            })
+        );
+    });
+
+    return comics;
+}
+
+/**
  * Extract max page number from pagination links in raw HTML
  * @param {string} html
  * @returns {number}
@@ -177,7 +210,7 @@ class MyComic extends ComicSource {
 
     key = "mycomic";
 
-    version = "1.1.1";
+    version = "1.1.2";
 
     minAppVersion = "1.4.6";
 
@@ -453,7 +486,7 @@ class MyComic extends ComicSource {
                 if (resp.status !== 200) throw "HTTP " + resp.status;
 
                 const doc = new HtmlDocument(resp.body);
-                const comics = parseComicList(doc);
+                const comics = parseRankTable(doc);
                 const maxPage = parseMaxPage(resp.body);
 
                 return { comics, maxPage };
