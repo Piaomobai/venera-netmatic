@@ -38,13 +38,13 @@ docker compose ps
 
 密钥生成器只创建或保留 `.secrets/api-token`，不打印值，也不会覆盖已有密钥。父目录权限为 `0700`，文件为 `0444`，使 Compose 的非 root 文件密钥挂载可读。该目录和所有常见签名密钥已排除在 Git 和 Docker 构建上下文之外。不要把 `.secrets` 目录设为公共共享目录。
 
-默认 API 仅监听宿主机 `127.0.0.1:8080`。可设置 `VENERA_API_PORT` 更换宿主机端口，或设置 `VENERA_API_TOKEN_FILE` 指向其他密钥文件。远程接入需要自行在前端配置 TLS/访问控制；持有 token 的客户端可执行账号已有权限范围内的下载、删除队列及同步命令，请只交给可信调用方。
+默认 API 仅监听宿主机 `127.0.0.1:8080`。可设置 `VENERA_API_PORT` 更换宿主机端口、`VENERA_API_BIND` 更换监听地址，登录网页的地址用 `VENERA_LOGIN_URL` 设置（见[链接地址](headless_auth.md#链接地址)）。`VENERA_API_TOKEN_FILE` 可指向其他密钥文件。远程接入需要自行在前端配置 TLS/访问控制；持有 token 的客户端可执行账号已有权限范围内的下载、删除队列及同步命令，请只交给可信调用方。
 
 worker 使用容器默认 UTC 时区。每日、每周及 cron 计划按 worker 本地时区计算。需要北京时间时，在 Compose worker 中增加 `environment: {TZ: Asia/Shanghai}`；运行时镜像提供时区数据库。
 
 ## 配置漫画源和 NAS
 
-空数据卷可以查询状态，但没有漫画源、账号或 NAS 连接。将可信源脚本放入配置目录并重启 worker 后，可以使用专用 `/v1/source-auth` 接口完成登录、退出、换号和校验，详见 [Headless 登录流程](headless_auth.md)。API 不接受安装任意源脚本或读取本机凭据文件。NAS 配置仍可从已有 GUI 配置导入。
+空数据卷可以查询状态，但没有漫画源、账号或 NAS 连接。将可信源脚本放入配置目录并重启 worker 后，可以使用专用 `/v1/source-auth` 接口完成登录、退出、换号和校验，详见 [Headless 登录流程](headless_auth.md)。也可以在 `/v1/commands` 或 MCP 中用 [`secrets`](headless_ai.md#登录与需要密码的命令) 登录和添加需要密码的远程书库。API 不接受安装任意地址的源脚本或读取本机凭据文件，但可以按 key 从 App 设置的漫画源列表安装、更新或删除漫画源（`sources available`、`sources install <key>`），见 [Headless 管理命令](headless_manage.md#从漫画源列表安装或更新)。定时任务结果可推送到 ntfy、Telegram、Bark 或任意 Webhook，见 [任务结果推送](task_notify.md)。NAS 配置仍可从已有 GUI 配置导入。
 
 1. 在 GUI 中配置漫画源、登录及 NAS，然后关闭 GUI，备份数据目录。
 2. 对新的容器部署，在第一次正式运行前将所需配置副本放入 worker `/data`。可在 `docker compose create worker` 后用 `docker compose cp /absolute/profile/. worker:/data/` 复制，再用 `docker compose run --rm --no-deps --user 0 --entrypoint chown worker -R 10001:10001 /data` 修正命名卷权限。
@@ -74,6 +74,7 @@ docker compose -f compose.yaml -f compose.opds.yaml up -d --wait
 |---|---|
 | `GET /healthz` | 网关和 worker 连通性，返回 200 或 503，不返回账号数据 |
 | `POST /v1/source-auth` | 异步源账号操作；凭据只在内存转发，不进入请求日志 |
+| `POST /v1/login-links`、`GET /v1/login-links/<id>` | 生成、查询漫画源登录网页的一次性链接（见[登录网页](headless_auth.md#在网页上输入密码ai-请求登录)） |
 | `GET /v1/status` | worker PID、按优先级统计的排队数、运行请求、查询列表、调度进度、队列限制，以及各漫画源的请求节流状态 `sources` |
 | `POST /v1/commands` | `{"args":["search","source-key","关键词","--page","1"]}`，成功返回 202 和 request ID；加 `?wait=秒数`（0–60）时等待结束，结束则返回 200 及完整结果；可带 `Idempotency-Key` 请求头安全重试 |
 | `GET /v1/requests` | 当前请求和保留中的终态记录摘要，不返回命令参数 |

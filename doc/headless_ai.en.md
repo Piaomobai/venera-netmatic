@@ -98,11 +98,11 @@ In a Docker deployment, Compose already starts the worker and gateway; see [Dock
 }
 ```
 
-On Windows, replace `python3` with `python` and write paths as `C:\\...`. With `--read-only`, only read-only tools are exposed, and submitting a write command through `venera_command` or canceling a write request with `venera_request` also returns `read_only` (see "Read-only tokens" below). The system proxy is not used when the gateway address is a loopback address. You can also use the environment variables `VENERA_API_URL` and `VENERA_API_TOKEN_FILE` instead of the arguments.
+On Windows, replace `python3` with `python` and write paths as `C:\\...`. With `--read-only`, only read-only tools are exposed, and submitting a write command through `venera_command` or `venera_downloads`, or canceling a write request with `venera_request` also returns `read_only` (see "Read-only tokens" below). The system proxy is not used when the gateway address is a loopback address. You can also use the environment variables `VENERA_API_URL` and `VENERA_API_TOKEN_FILE` instead of the arguments.
 
 ### Step 2 (MCP HTTP): Use `/mcp`
 
-In clients that support Streamable HTTP, enter the address `http://127.0.0.1:8080/mcp` and add the header `Authorization: Bearer <token>`. The gateway responds with JSON (it does not use SSE), returns 202 for notification messages, and returns 405 for `GET /mcp`. Supported protocol versions are `2025-06-18`, `2025-03-26`, and `2024-11-05`.
+In clients that support Streamable HTTP, enter the address `http://127.0.0.1:8080/mcp` and add the header `Authorization: Bearer <token>`. The gateway responds with JSON (it does not use SSE), returns 202 for notification messages, and returns 405 for `GET /mcp`. Supported protocol versions are `2025-11-25`, `2025-06-18`, `2025-03-26`, and `2024-11-05`. When a client declares URL mode elicitation in a `2025-11-25` `initialize`, the response carries an `Mcp-Session-Id`; requests that send it back get that feature.
 
 For remote access, put a TLS reverse proxy in front. Do not expose the gateway directly to the internet.
 
@@ -110,7 +110,9 @@ For remote access, put a TLS reverse proxy in front. Do not expose the gateway d
 
 | Tool | Command | Notes |
 |---|---|---|
-| `venera_sources` | `sources list` | Installed comic sources, search options, and login state |
+| `venera_sources` | `sources list` / `sources available` | Installed comic sources, search options, and login state; `available: true` lists the sources that can be installed from the source list |
+| `venera_source_manage` | `sources install/update/remove` | Installs, updates, or removes a source from the source list (write) |
+| `venera_explore` | `explore list/get` | Explore pages of a source; lists the pages when `title` is omitted |
 | `venera_search` | `search` | Single-source search; supports `filter` scanning |
 | `venera_multi_search` | `multi-search` | Multi-tag fuzzy search; `searchId` pages through results and `resume` continues a search |
 | `venera_ranking` | `ranking options/get` | Lists the ranking periods when `option` is omitted |
@@ -118,13 +120,46 @@ For remote access, put a TLS reverse proxy in front. Do not expose the gateway d
 | `venera_category_comics` | `categories get` | Comics in a category; supports `filter` scanning |
 | `venera_tag_search` | `tags search` | Queries by the source's rule for detail tags; supports `filter` scanning |
 | `venera_comic` | `comic get/chapters` | Comic details; `chapters: true` returns the chapter list |
+| `venera_comic_pages` | `comic pages` | Number of pages and the image list of a chapter |
+| `venera_comic_image` | `comic image` | Returns one comic page as MCP image content, so models with vision can look at it; `maxWidth` makes it smaller |
 | `venera_library` | `library/favorites/history list` | Local library, favorites, and reading history |
+| `venera_updates` | `updates status` | Follow-update overview |
+| `venera_favorite` | `favorites add/remove/move` | Adds, removes, or moves a local favorite (write) |
+| `venera_favorite_folder` | `favorites create-folder/delete-folder/rename-folder` | Manages favorite folders (write) |
 | `venera_download` | `downloads add --enqueue-only` | Adds to the download queue (write) |
-| `venera_downloads` | `downloads list/status/start/stop/resume` | Download queue and managed download session. `list` and `status` accept `offset` and `limit` for paging. (A write tool; a read-only token cannot see it, but can submit `["downloads","list"]` or `["downloads","status"]` through `venera_command`) |
+| `venera_downloads` | `downloads list/status/start/stop/resume` | Download queue and managed download session. `list` and `status` accept `offset` and `limit` for paging (the only two actions a read-only token has) |
+| `venera_network_favorites` | `network-favorites folders/list` | Favorite folders and favorites on a source website (see [account features](headless_account.en.md)) |
+| `venera_network_favorite` | `network-favorites add/remove/create-folder/delete-folder` | Change network favorites (write) |
+| `venera_comments` | `comments list` | Comments of a comic or chapter |
+| `venera_comment` | `comments send/like/unlike/vote` | Post, like and vote on comments (write) |
+| `venera_comic_reaction` | `comic like/unlike/rate` | Like and rate a comic (write) |
+| `venera_source_login` | Login page | Creates a one-time web page where the user types a source password, and reports the result (see [Typing the password on a web page](headless_auth.en.md#typing-the-password-on-a-web-page-when-an-ai-asks-to-log-in)) |
 | `venera_request` | Query / cancel a request | Queries or cancels an earlier unfinished request |
-| `venera_command` | Any command | Submits a CLI command as an `args` array, for features without a dedicated tool |
+| `venera_command` | Any command | Submits a CLI command as an `args` array, for features without a dedicated tool. Commands that need a password or key also take `secrets` (a read-only token may only submit query commands) |
+
+For details of the management tools, see [Headless management commands](headless_manage.en.md).
 
 Each tool waits up to about 25 seconds. If it has not finished by then, it returns `state: running` and a `requestId`. Continue with `venera_request`; there is no need to submit again. Errors in results use the format in "Errors and retries" below, with `isError` set to true.
+
+### Logging in and other commands that need a password
+
+For comic source login, prefer `venera_source_login`: the user [types the password on a web page](headless_auth.en.md#typing-the-password-on-a-web-page-when-an-ai-asks-to-log-in) and it never passes through the AI. The `secrets` object below is for callers that already hold the credentials, and for the other commands that need a password.
+
+A command that needs a password or key takes it in a `secrets` object next to `args`, never inside `args`. The `secrets` field of `help <command>` says what each one accepts.
+
+| Command | `secrets` |
+|---|---|
+| `sources login <sourceKey>` | `{"username":"…","password":"…"}` or `{"cookies":["…"]}` (order given by `cookieFields` in `sources list`) |
+| `libraries add <opds\|komga\|kavita> <name> <address>` | `{"apiKey":"…"}` and/or `{"username":"…","password":"…"}`; omit it for a catalog without authentication |
+| `notify set` | `{"webhook":"https://…"}`; omit it when only changing events or pausing |
+
+Calling `venera_command` over MCP:
+
+```json
+{"args": ["sources", "login", "picacg"], "secrets": {"username": "account", "password": "password"}}
+```
+
+`POST /v1/commands` in the HTTP API takes the same body. `secrets` is passed to the worker in memory only, is never written to the request log, and is not part of any result. If the worker restarts before finishing, the request is marked `interrupted` and has to be resubmitted with its `secrets`. A request with `secrets` cannot also carry an `Idempotency-Key`. A password given to an AI client stays in that client's conversation history; to avoid this, use `venera_source_login`, [`/v1/source-auth`](headless_auth.en.md#resident-service-and-api), or the CLI.
 
 ## Waiting for results
 
@@ -167,7 +202,7 @@ A failed result contains the following in `result`:
 | `retryable` | Whether retrying unchanged after waiting may succeed |
 | `retryAfterMs` | Suggested wait in milliseconds (for source rate limits, busy states, and similar) |
 
-Retryable error codes are `network_error`, `timeout`, `queue_timeout`, `queue_full`, `rate_limited`, `auth_rate_limited`, `interrupted`, `stopping`, `busy`, `worker_unavailable`, `nas_locked` (another device is writing to the NAS; `retryAfterMs` is 60000), and `source_error` whose message indicates a timeout, connection error, or HTTP 429/5xx. For missing resources (404/410), invalid arguments, required login, or Cloudflare verification, `retryable` is false; correct the arguments or ask the user to act first.
+Retryable error codes are `network_error`, `timeout`, `queue_timeout`, `queue_full`, `rate_limited`, `auth_rate_limited`, `interrupted`, `stopping`, `busy`, `worker_unavailable`, `nas_locked` (another device is writing to the NAS; `retryAfterMs` is 60000), and `source_error` whose message indicates a timeout, connection error, or HTTP 429/5xx. For missing resources (404/410), invalid arguments, required login, or Cloudflare verification, `retryable` is false; correct the arguments or ask the user to act first. When a comic source cannot be reached, the `message` of `network_error` names the host and the reason, such as `The source could not be reached (api.example.com: DNS lookup failed).`
 
 When `retryable` is false, handle the common error codes as follows:
 
@@ -179,7 +214,11 @@ When `retryable` is false, handle the common error codes as follows:
 | `interaction_required` | A person must act, for example log in on a web page or pass a captcha |
 | `not_configured` | Configure the feature in the app first, for example WebDAV |
 | `service_required` | The command only works through a resident worker |
+| `data_unavailable` | A database is locked or storage is full. Resolve it and run again; see [Damaged data and recovery](data_recovery.en.md) |
+| `persistence_failed` | The data folder cannot be written, for example because storage is full. Resolve it and submit again |
 | `confirmation_required` | Confirm, then submit again with `--yes` |
+| `outcome_unknown` | A network favorite, comment, like or rating was sent but its result is unknown; read the current state before sending it again, see [account features](headless_account.en.md#errors-and-retries) |
+| `unsupported`, `conflict` | See [account features](headless_account.en.md#errors-and-retries) |
 | `result_too_large` | Return fewer items at a time with `--limit` |
 | `nas_unlock_required`, `nas_partial` | See [the NAS commands](headless_doc.en.md) |
 
@@ -192,7 +231,7 @@ HTTP status codes and the `Retry-After` header:
 | 403 | A write command submitted with a read-only token (`read_only`) |
 | 409 | `idempotency_conflict` |
 | 429 | The queue is full (`queue_full`), with `Retry-After: 5` |
-| 503 | The worker is unavailable (`Retry-After: 5`); the worker is stopping (`stopping`, `Retry-After: 5`) or its IPC connections are full (`busy`, `Retry-After: 2`); `overloaded` when the gateway is handling more than 32 connections (`Retry-After: 1`) |
+| 503 | The request could not be saved to the data folder (`persistence_failed`); the worker is unavailable (`Retry-After: 5`); the worker is stopping (`stopping`, `Retry-After: 5`) or its IPC connections are full (`busy`, `Retry-After: 2`); `overloaded` when the gateway is handling more than 32 connections (`Retry-After: 1`) |
 
 If the worker has accepted a command but the gateway loses its connection to the worker while waiting for the result, the response is still 202 with the request `id`. In that case, query it with `GET /v1/requests/<id>` (`venera_request` in MCP) instead of submitting again.
 
@@ -254,7 +293,7 @@ Matching ignores case, full-width/half-width differences, and leading and traili
 
 ### Read-only tokens
 
-A token with `readOnly` set to true can submit only query commands (search, details, library, queue status, jobs, and so on). Write commands return 403 `read_only`, and the token cannot cancel write requests either. MCP `tools/list` lists only read-only tools. This suits AI clients you do not fully trust.
+A token with `readOnly` set to true can submit only query commands (search, details, library, queue status, jobs, NAS and scheduled task lists, and so on). Write commands return 403 `read_only`, and the token cannot cancel write requests either. MCP `tools/list` lists the read-only tools, with `venera_downloads` limited to `list` and `status` and `venera_command` limited to query commands; `help` lists only those commands too. This suits AI clients you do not fully trust.
 
 ### Different rules for different clients
 
@@ -302,7 +341,10 @@ You can query comic sources and the local library through the venera tools.
   tell the user the reason.
 - When multi_search returns complete false, you can continue with resume. Use searchId
   and offset to page through results.
-- Confirm with the user before running downloads or other write operations.
+- Confirm with the user before write operations such as downloads, favorites, or installing
+  comic sources.
+- To look at a page, call venera_comic_image. Get the page count with venera_comic_pages
+  first, read only the pages you need, and use maxWidth to make them smaller if necessary.
 ```
 
 ## Platform support

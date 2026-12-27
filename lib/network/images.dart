@@ -4,8 +4,8 @@ import 'dart:typed_data';
 import 'package:flutter_qjs/flutter_qjs.dart';
 import 'package:venera_netmatic/foundation/cache_manager.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
-import 'package:venera_netmatic/foundation/consts.dart';
 import 'package:venera_netmatic/utils/image.dart';
+import 'package:venera_netmatic/network/user_agent.dart';
 
 import 'app_dio.dart';
 
@@ -16,6 +16,9 @@ abstract class ImageDownloader {
     String? cid,
     CancelToken? cancelToken,
   ]) async* {
+    // A comic, comment or avatar without a picture has an empty address. There
+    // is nothing to request.
+    if (url.trim().isEmpty) throw const NoImageUrlException();
     final cacheKey = "$url@$sourceKey${cid != null ? '@$cid' : ''}";
     final cache = await CacheManager().findCache(cacheKey);
 
@@ -37,7 +40,9 @@ abstract class ImageDownloader {
     configs['headers'] ??= {};
     if (configs['headers']['user-agent'] == null &&
         configs['headers']['User-Agent'] == null) {
-      configs['headers']['user-agent'] = webUA;
+      configs['headers']['user-agent'] = defaultUserAgent(
+        (configs['url'] as String?) ?? url,
+      );
     }
 
     if (((configs['url'] as String?) ?? url).startsWith('cover.') &&
@@ -266,7 +271,11 @@ abstract class ImageDownloader {
     var retryLimit = 5;
     while (true) {
       try {
-        configs['headers'] ??= {'user-agent': webUA};
+        configs['headers'] ??= {
+          'user-agent': defaultUserAgent(
+            (configs['url'] as String?) ?? imageKey,
+          ),
+        };
 
         if (configs['onLoadFailed'] is JSInvokable) {
           onLoadFailed = () async {
@@ -440,4 +449,11 @@ class ImageDownloadProgress {
     required this.totalBytes,
     this.imageBytes,
   });
+}
+
+class NoImageUrlException implements Exception {
+  const NoImageUrlException();
+
+  @override
+  String toString() => "Error: No image address.";
 }

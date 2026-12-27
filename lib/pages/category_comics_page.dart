@@ -74,12 +74,11 @@ class _CategoryComicsPageState extends State<CategoryComicsPage> {
             return true;
           }).toList();
         } else {
-          options = null;
+          // A source may offer neither options nor a way to load them.
+          options = data.optionsLoader == null ? [] : null;
         }
-        if (data.optionsLoader != null) {
-          optionsLoader = data.optionsLoader;
-          loadOptions();
-        }
+        optionsLoader = data.optionsLoader;
+        if (optionsLoader != null) loadOptions();
         resetOptionsValue();
         sourceKey = source.key;
         return;
@@ -136,9 +135,7 @@ class _CategoryComicsPageState extends State<CategoryComicsPage> {
 
     Widget body;
 
-    if (options == null) {
-      body = Center(child: CircularProgressIndicator());
-    } else if (error != null) {
+    if (error != null) {
       body = NetworkError(
         message: error!,
         retry: () {
@@ -148,6 +145,8 @@ class _CategoryComicsPageState extends State<CategoryComicsPage> {
           loadOptions();
         },
       );
+    } else if (options == null) {
+      body = Center(child: CircularProgressIndicator());
     } else if (tagFilter.active) {
       body = buildFiltered(topPadding);
     } else {

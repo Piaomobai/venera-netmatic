@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'package:sqlite3/sqlite3.dart';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
+import 'package:venera_netmatic/foundation/data_recovery.dart';
 import 'package:venera_netmatic/foundation/opds_server/opds_server.dart';
 import 'package:venera_netmatic/foundation/scheduler/engine.dart';
 import 'package:venera_netmatic/utils/io.dart' show overrideIO;
@@ -179,13 +181,21 @@ class HeadlessService {
         await socketFile.delete();
       }
     }
-    await engine.init(
-      databasePath: '${App.dataPath}/scheduler.db',
-      startTimer: false,
-      recoverRuns: true,
-      markRunOnStart: true,
-      strict: true,
-    );
+    try {
+      await engine.init(
+        databasePath: '${App.dataPath}/scheduler.db',
+        startTimer: false,
+        recoverRuns: true,
+        markRunOnStart: true,
+        strict: true,
+      );
+    } on SqliteException catch (e) {
+      throw CliException(
+        'data_unavailable',
+        DataUnavailableException.of('scheduler.db', e).toString(),
+        exitCode: 3,
+      );
+    }
     queue = ServiceQueue(
       directory: App.dataPath,
       policy: ServiceQueuePolicy.fromEnvironment(Platform.environment),
@@ -467,6 +477,14 @@ class HeadlessService {
         );
         await socket.flush();
       } catch (_) {}
+    } on FileSystemException {
+      // Not a bad request: the worker could not record it.
+      try {
+        socket.write(
+          '${jsonEncode({'ok': false, 'code': 'persistence_failed', 'message': 'Could not save to worker storage. Fix storage before retrying.'})}\n',
+        );
+        await socket.flush();
+      } catch (_) {}
     } catch (_) {
       try {
         socket.write(
@@ -531,6 +549,7 @@ class HeadlessService {
         }
         final item = await queue.submit(
           message['args'] as List,
+          secrets: message['secrets'],
           idempotencyKey: key as String?,
         );
         return {'ok': true, 'data': item.summary()};

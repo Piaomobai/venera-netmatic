@@ -5,9 +5,11 @@ import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
+import 'package:venera_netmatic/foundation/data_recovery.dart';
 import 'package:venera_netmatic/foundation/image_provider/local_favorite_image.dart';
 import 'package:venera_netmatic/foundation/local.dart';
 import 'package:venera_netmatic/foundation/log.dart';
+import 'package:venera_netmatic/utils/translations.dart';
 import 'package:venera_netmatic/pages/follow_updates_page.dart';
 import 'package:venera_netmatic/utils/init.dart';
 import 'package:venera_netmatic/utils/tags_translation.dart';
@@ -79,8 +81,8 @@ class FavoriteItem implements Comic {
   String get description {
     var time = this.time.substring(0, 10);
     return appdata.settings['comicDisplayMode'] == 'detailed'
-        ? "$time | ${type == ComicType.local ? 'local' : type.comicSource?.name ?? "Unknown"}"
-        : "${type.comicSource?.name ?? "Unknown"} | $time";
+        ? "$time | ${type == ComicType.local ? 'local' : type.comicSource?.name ?? "Unknown".tl}"
+        : "${type.comicSource?.name ?? "Unknown".tl} | $time";
   }
 
   @override
@@ -184,8 +186,8 @@ class FavoriteItemWithUpdateInfo extends FavoriteItem {
 
   @override
   String get description {
-    var updateTime = this.updateTime ?? "Unknown";
-    var sourceName = type.comicSource?.name ?? "Unknown";
+    var updateTime = this.updateTime ?? "Unknown".tl;
+    var sourceName = type.comicSource?.name ?? "Unknown".tl;
     return "$updateTime | $sourceName";
   }
 
@@ -210,7 +212,7 @@ class LocalFavoritesManager with ChangeNotifier, Init {
 
   static LocalFavoritesManager? cache;
 
-  late String _dbPath;
+  late DatabaseLocation _location;
 
   late Database _db;
 
@@ -232,12 +234,45 @@ class LocalFavoritesManager with ChangeNotifier, Init {
   Future<void> doInit() async {
     _generation++;
     counts = {};
-    _dbPath = "${App.dataPath}/local_favorite.db";
-    _db = sqlite3.open(_dbPath);
+    final opened = openUserDatabase(
+      "${App.dataPath}/local_favorite.db",
+      columns: const {
+        'folder_order': {'folder_name', 'order_value'},
+        'folder_sync': {'folder_name', 'source_key', 'source_folder'},
+      },
+      prepare: (db) {
+        _db = db;
+        _prepare();
+      },
+    );
+    _db = opened.db;
+    _location = opened.location;
+    try {
+      await appdata.ensureInit();
+    } catch (e, s) {
+      // Unreadable settings leave the defaults, which is enough to go on.
+      Log.error('Favorites', 'Settings are not loaded: $e', s);
+    }
+    prepareFollowUpdatesFolder();
+    initCounts();
+  }
+
+  /// Makes sure the follow updates folder is ready.
+  void prepareFollowUpdatesFolder() {
+    var followUpdateFolder = appdata.settings['followUpdatesFolder'];
+    if (followUpdateFolder is String &&
+        _getFolderNamesWithDB().contains(followUpdateFolder)) {
+      prepareTableForFollowUpdates(followUpdateFolder, false);
+    } else if (!DataRecovery.instance.holds('local_favorite.db')) {
+      // While the database is not in use the folder may well still be there.
+      appdata.settings['followUpdatesFolder'] = null;
+    }
+  }
+
+  void _prepare() {
     try {
       _db.execute('PRAGMA journal_mode = WAL;');
     } catch (_) {}
-    _db.execute('PRAGMA busy_timeout = 5000;');
     _db.execute("""
       create table if not exists folder_order (
         folder_name text primary key,
@@ -251,7 +286,7 @@ class LocalFavoritesManager with ChangeNotifier, Init {
         source_folder text
       );
     """);
-    var folderNames = _getFolderNamesWithDB();
+    final folderNames = _getFolderNamesWithDB();
     for (var folder in folderNames) {
       var columns = _db.select("""
         pragma table_info("$folder");
@@ -272,21 +307,6 @@ class LocalFavoritesManager with ChangeNotifier, Init {
         }
       }
     }
-    try {
-      await appdata.ensureInit();
-    } catch (e, s) {
-      // Unreadable settings leave the defaults, which is enough to go on.
-      Log.error('Favorites', 'Settings are not loaded: $e', s);
-    }
-    // Make sure the follow updates folder is ready
-    var followUpdateFolder = appdata.settings['followUpdatesFolder'];
-    if (followUpdateFolder is String &&
-        folderNames.contains(followUpdateFolder)) {
-      prepareTableForFollowUpdates(followUpdateFolder, false);
-    } else {
-      appdata.settings['followUpdatesFolder'] = null;
-    }
-    initCounts();
   }
 
   void initCounts() {
@@ -298,7 +318,7 @@ class LocalFavoritesManager with ChangeNotifier, Init {
 
   void refreshHashedIds() {
     final gen = _generation;
-    _initHashedIds(folderNames, _dbPath).then((value) {
+    _initHashedIds(folderNames, _location).then((value) {
       if (gen != _generation) return;
       _hashedIds = value;
       notifyListeners();
@@ -320,9 +340,9 @@ class LocalFavoritesManager with ChangeNotifier, Init {
   }
 
   static Future<Map<int, int>> _initHashedIds(
-      List<String> folders, String dbPath) {
+      List<String> folders, DatabaseLocation location) {
     return Isolate.run(() {
-      final db = sqlite3.open(dbPath, mode: OpenMode.readOnly);
+      final db = location.open(mode: OpenMode.readOnly);
       try {
         db.execute('PRAGMA busy_timeout = 5000;');
         var hashedIds = <int, int>{};
@@ -444,9 +464,9 @@ class LocalFavoritesManager with ChangeNotifier, Init {
   }
 
   static Future<List<FavoriteItem>> _getFolderComicsAsync(
-      String folder, String dbPath) {
+      String folder, DatabaseLocation location) {
     return Isolate.run(() {
-      final db = sqlite3.open(dbPath, mode: OpenMode.readOnly);
+      final db = location.open(mode: OpenMode.readOnly);
       try {
         db.execute('PRAGMA busy_timeout = 5000;');
         var rows = db.select("""
@@ -462,7 +482,7 @@ class LocalFavoritesManager with ChangeNotifier, Init {
 
   /// Start a new isolate to get the comics in the folder
   Future<List<FavoriteItem>> getFolderComicsAsync(String folder) {
-    return _getFolderComicsAsync(folder, _dbPath);
+    return _getFolderComicsAsync(folder, _location);
   }
 
   List<FavoriteItem> getAllComics() {
@@ -477,9 +497,9 @@ class LocalFavoritesManager with ChangeNotifier, Init {
   }
 
   static Future<List<FavoriteItem>> _getAllComicsAsync(
-      List<String> folders, String dbPath) {
+      List<String> folders, DatabaseLocation location) {
     return Isolate.run(() {
-      final db = sqlite3.open(dbPath, mode: OpenMode.readOnly);
+      final db = location.open(mode: OpenMode.readOnly);
       try {
         db.execute('PRAGMA busy_timeout = 5000;');
         var res = <FavoriteItem>{};
@@ -498,7 +518,7 @@ class LocalFavoritesManager with ChangeNotifier, Init {
 
   /// Start a new isolate to get all the comics
   Future<List<FavoriteItem>> getAllComicsAsync() {
-    return _getAllComicsAsync(folderNames, _dbPath);
+    return _getAllComicsAsync(folderNames, _location);
   }
 
   void addTagTo(String folder, String id, String tag) {
@@ -941,6 +961,10 @@ class LocalFavoritesManager with ChangeNotifier, Init {
   }
 
   Future<void> clearAll() async {
+    if (isInitialized && _location.isStandIn) {
+      // The real file is only unavailable; it still holds the favorites.
+      throw StateError('Favorites are unavailable');
+    }
     _generation++;
     final wasInitialized = isInitialized;
     resetInitState();
@@ -1304,8 +1328,9 @@ class LocalFavoritesManager with ChangeNotifier, Init {
         .toList();
   }
 
-  void markAsRead(String id, ComicType type) {
-    var folder = appdata.settings['followUpdatesFolder'];
+  /// 清除追更标记。[folder] 为空时使用设置中的追更收藏夹。
+  void markAsRead(String id, ComicType type, [String? folder]) {
+    folder ??= appdata.settings['followUpdatesFolder'];
     // 未设置追更文件夹时为 null。
     if (folder is! String || !existsFolder(folder)) {
       return;

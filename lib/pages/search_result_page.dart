@@ -284,6 +284,7 @@ class _SearchResultPageState extends State<SearchResultPage> {
         action: buildAction(),
       ),
       trailingSliver: buildMultiWordHint(),
+      emptyMessage: "No search results found",
       loadPage: source!.searchPageData!.loadPage == null
           ? null
           : (i) {
@@ -332,6 +333,7 @@ class _SearchResultPageState extends State<SearchResultPage> {
               return _SearchSettingsDialog(state: this);
             },
           );
+          suggestionsController.sourceKey = sourceKey;
           if (!previousOptions.isEqualTo(options) ||
               previousSourceKey != sourceKey) {
             text = checkAutoLanguage(controller.text);
@@ -349,7 +351,7 @@ class _SuggestionsController {
 
   final SearchBarController controller;
 
-  final String sourceKey;
+  String sourceKey;
 
   OverlayEntry? entry;
 

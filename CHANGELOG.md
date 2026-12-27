@@ -2,6 +2,68 @@
 
 **简体中文** | [English](CHANGELOG.en.md)
 
+## 未发布
+
+### 修复
+
+- **SMB 闪退**　SMB 服务器停止回应时（例如手机带着连接离开家里的网络），App 直接闪退；现在按超时报错，重新连接后可以继续。
+- **同步盖掉阅读进度**　在本机读过、还没上传的记录，下载别的设备的备份时被盖掉；现在保留并随后上传，见[两台设备的阅读记录](doc/webdav_sync.md#两台设备的阅读记录)。
+- **上传回应丢失**　备份已经上传、回应却因断线丢失时，之后一直报“服务器上有更新的备份”，下次启动自动下载又用它盖掉新的进度；现在认得是本机上传的。
+- **服务器上的残留文件**　中断的上传留下的 `*.venera.uploading` 一直不清理。
+
+## 2.8.11
+
+### 修复
+
+- **恢复本地下载**　本地书库记录损坏后恢复时，漫画按文件夹顺序重新编号，收藏和历史打开别的漫画，下载的漫画变成本地漫画；Headless 的 `library restore` 相同。现在漫画保留原来的编号和来源。
+- **阅读历史**　从阅读器返回后，历史列表有时还显示之前的页码。
+- **导入**　EhViewer 下载中文件夹已经不存在的漫画，现在计入导入失败的数量。
+- **较大的漫画页面**　经常驻服务（HTTP API、MCP）读取约 780 KB 到 1.2 MB 的页面时返回 `result_too_large`；现在正常返回。
+- **AVIF 图片**　部分 AVIF 图片（例如 hitomi.la 的）认不出格式：Headless 的 `comic image` 报“不是可识别的图片”，下载的页面没有扩展名。现在按 AVIF 处理；MCP 客户端显示不了的图片格式返回文字说明。
+- **页数异常的漫画源**　漫画源算出的总页数不是数字时，Headless 的搜索整个失败；现在当作页数未知。
+- **没有设置系统语言的 Linux**　Docker 等没有 `LANG` 的环境里，MangaDex 的标题全部是空的；现在按英文处理。
+- **MangaDex**　搜索和读取被 MangaDex 的机器人验证页挡住（它不接受冒充浏览器的 User-Agent）；对 MangaDex 的请求改为用应用自己的名称。
+- **本地导入的漫画**　Headless 的 `comic get`、`comic chapters`（MCP `venera_comic`）对 `local` 漫画返回“找不到漫画源”；现在读本地书库。章节 ID 写错时报参数错误，不再说漫画源没有安装。
+- **数据库损坏**　阅读历史、收藏或本地书库记录损坏时，主页只显示数据库错误；这些数据库变成空文件时，App 当作全新数据打开。现在原文件改名保留，App 照常使用，主页可以从 WebDAV 恢复、恢复本地下载、导入备份或另存原文件。
+- **数据库被占用、空间已满**　这两种情况下主页打不开。现在照常打开，原文件保持原样，处理后重启即可。
+- **同步**　历史或收藏数据不可用时暂停 WebDAV 上传、自动同步和 NAS 应用数据备份。
+- **设置损坏**　设置文件损坏且没有备份时，主页说明正在使用默认设置，以及原文件保留在哪里。没有损坏的 `implicitData.json`（本地页的排序、分组等）保持原样。
+- **下载队列损坏**　下载队列文件读不出来时，无法再添加下载，Headless 的所有命令和常驻服务都启动失败。现在原文件改名保留，队列清空，主页和 `data status` 会说明。
+- **Headless 打不开数据**　Cookie 或定时任务数据库被占用、空间已满时返回 `data_unavailable`；设置文件损坏且没有备份时改用默认设置并保留原文件，不再每条命令都失败。
+- **HTTP API**　请求记录写不进磁盘时返回 503 `persistence_failed`，不再当作请求错误。
+- **漫画文件夹**　文件夹位置记录读不出来时，提示文字说明原因，重新选择文件夹即可。
+- **无障碍**　侧边栏的图标按钮带有名称，读屏软件可以读出。
+- **Linux**　系统没有 D-Bus 系统总线时，打开阅读器不再记录电量异常。
+- **追更**　收藏数据库损坏或打不开时，选好的追更文件夹设置被清掉。
+- **搜索**　漫画源的多选搜索选项没有默认值时，搜索页在该位置显示错误；单选项的默认值多带了引号。
+- **下载**　任务刚好完成时按“移动到最前”出错。
+- **Linux**　阅读器的“分享”没有反应，现在改为另存文件；系统无法分享文字时复制到剪贴板。
+- **窗口大小**　电脑忙时记下的可能是改动前的窗口大小（Linux 上可能是 1280×720），下次打开就用错了。
+- **导入**　压缩档损坏等原因导入失败时，原因被“已导入 0 本漫画”盖住。
+- **导入**　从文件夹、EhViewer 导入或恢复本地下载时，遇到一本无法读取或复制的漫画，后面的漫画就不再导入。现在跳过它继续导入，并显示失败的数量。
+- **导出**　导出应用数据后缓存里留下暂存档；导出失败时加载窗口不会关闭。
+- **阅读器与界面**　长按缩放、离开页面后的菜单操作和封面载入失败不再留下未处理的异常。
+- **漫画详情页**　点赞按钮把点赞和取消点赞传反给漫画源。已知漫画源列表中的禁漫和哔咔不受影响。
+
+### 新增
+
+- Headless 命令 `data status` 和 `data dismiss`，见[数据损坏与恢复](doc/data_recovery.md)。
+- **Headless 管理命令**　CLI、HTTP API、MCP 与 Docker 均可使用，见 [Headless 管理命令](doc/headless_manage.md)：
+  - 收藏：`favorites add/remove/move/find` 与 `favorites create-folder/delete-folder/rename-folder`，写入与 App 相同的本地收藏。
+  - 阅读历史：`history remove`。
+  - 漫画源：`sources available` 列出漫画源列表及安装、更新状态；`sources install/update/remove` 按 key 安装、更新、删除。HTTP API 和 MCP 只接受列表中的 key，`--url` 仅限单次 CLI。
+  - 探索页：`explore list/get`。
+  - 漫画页面：`comic pages` 列出章节图片，`comic image` 返回一页图片，过大时自动缩小；已下载的章节读取本地文件。MCP 工具 `venera_comic_image` 直接返回图片，支持看图的 AI 可以查看。
+  - 追更：`updates status` 汇总有新章节、从未检查、待检查与漫画源缺失的作品；`updates mark-read` 清除更新标记；`updatesubscribe` 的结果新增检查失败明细 `failures`。
+- **任务结果推送**　定时任务失败或完成、追更发现新章节时推送到 ntfy、Telegram、Bark 或通用 Webhook。各平台在定时任务页右上角设置，Headless 与 Docker 使用 `notify get/set/test/clear`，HTTP API 和 MCP 把地址放在 `secrets` 里；设置不随 WebDAV 同步。见[任务结果推送](doc/task_notify.md)。
+- **AI 和 API 可以登录**　漫画源登录、添加需要密码的 Komga、Kavita、OPDS 书库，可以通过 MCP 的 `venera_command` 或 `/v1/commands` 完成，密码放在 `secrets` 里。
+- **登录网页**　AI 要登录漫画源时，网关给出一次性、10 分钟有效的网页链接，账号密码或 Cookie 在浏览器里输入，不经过 AI。支持网址式 elicitation 的 MCP 客户端会直接询问是否打开。见[在网页上输入密码](doc/headless_auth.md#在网页上输入密码ai-请求登录)。
+- **只读 token**　MCP 工具列表包含下载队列查询和查询类命令，`help` 只列出可用的命令。
+- **help**　常驻服务的 `help` 不再列出只有一次性 CLI 能用的凭据选项，并说明哪些命令需要 `secrets`。
+- **Headless 账号互动**　脚本、HTTP API 和 MCP 可以读写漫画源网站上的账号内容：网络收藏与收藏夹（`network-favorites`）、漫画和章节评论（`comments`）、漫画点赞与评分（`comic like` / `unlike` / `rate`）。`sources list` 列出每个源支持哪些功能。用法见 [Headless 账号互动](doc/headless_account.md)。写入命令不自动重试；结果不明时返回 `outcome_unknown`，避免重复发表评论。
+- **用 AI 管理 NAS 和设置**　Headless 可以添加、修改、删除 NAS，设置 WebDAV 同步，读写 App 设置和漫画源设置，见 [Headless 设置命令](doc/headless_settings.md)。
+- **Headless 本地书库与下载**　脚本、HTTP API 和 MCP 可以查看占用空间，删除、导入、导出（CBZ、PDF、EPUB）本地漫画，暂停单本下载、调整下载顺序，清空阅读历史，管理图片收藏，以及只同步一本漫画到 NAS（`nas upload <连接ID> <源> <漫画ID>`）。删除类命令需要 `--yes`。用法见 [Headless 本地书库与下载](doc/headless_library.md)。
+
 ## 2.8.10+37 — 2026-12-25
 
 ### 修复

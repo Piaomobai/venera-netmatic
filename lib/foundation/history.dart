@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart' show ChangeNotifier;
 import 'package:sqlite3/sqlite3.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/comic_type.dart';
+import 'package:venera_netmatic/foundation/data_recovery.dart';
 import 'package:venera_netmatic/foundation/favorites.dart';
 import 'package:venera_netmatic/foundation/image_provider/image_favorites_provider.dart';
 import 'package:venera_netmatic/foundation/log.dart';
@@ -183,7 +184,8 @@ class HistoryManager with ChangeNotifier {
   factory HistoryManager() =>
       cache == null ? (cache = HistoryManager.create()) : cache!;
 
-  late String _dbPath;
+  /// Where the database is, for isolates that open it themselves.
+  late DatabaseLocation location;
 
   late Database _db;
 
@@ -208,14 +210,38 @@ class HistoryManager with ChangeNotifier {
     _generation++;
     _cachedHistoryIds = null;
     cachedHistories.clear();
-    _dbPath = "${App.dataPath}/history.db";
-    _db = sqlite3.open(_dbPath);
-    try {
-      _db.execute('PRAGMA journal_mode = WAL;');
-    } catch (_) {}
-    _db.execute('PRAGMA busy_timeout = 5000;');
+    final opened = openUserDatabase(
+      "${App.dataPath}/history.db",
+      columns: const {
+        'history': {
+          'id',
+          'title',
+          'subtitle',
+          'cover',
+          'time',
+          'type',
+          'ep',
+          'page',
+          'readEpisode',
+          'max_page',
+        },
+        'image_favorites': {'id', 'title', 'source_key', 'image_favorites_ep'},
+      },
+      prepare: _prepare,
+    );
+    _db = opened.db;
+    location = opened.location;
 
-    _db.execute("""
+    notifyListeners();
+    ImageFavoriteManager().init();
+    isInitialized = true;
+  }
+
+  static void _prepare(Database db) {
+    try {
+      db.execute('PRAGMA journal_mode = WAL;');
+    } catch (_) {}
+    db.execute("""
         create table if not exists history  (
           id text,
           title text,
@@ -232,17 +258,17 @@ class HistoryManager with ChangeNotifier {
         );
       """);
 
-    var columns = _db.select("PRAGMA table_info(history);");
+    var columns = db.select("PRAGMA table_info(history);");
     if (!columns.any((element) => element["name"] == "chapter_group")) {
-      _db.execute("alter table history add column chapter_group int;");
-      columns = _db.select("PRAGMA table_info(history);");
+      db.execute("alter table history add column chapter_group int;");
+      columns = db.select("PRAGMA table_info(history);");
     }
     final typeCol = columns.where((c) => c["name"] == "type").firstOrNull;
     if (typeCol != null && (typeCol["pk"] as int? ?? 0) == 0) {
-      _db.execute("BEGIN IMMEDIATE;");
+      db.execute("BEGIN IMMEDIATE;");
       try {
-        _db.execute("drop table if exists history_new;");
-        _db.execute("""
+        db.execute("drop table if exists history_new;");
+        db.execute("""
           create table history_new (
             id text,
             title text,
@@ -258,22 +284,18 @@ class HistoryManager with ChangeNotifier {
             primary key (id, type)
           );
         """);
-        _db.execute("""
+        db.execute("""
           insert or replace into history_new (id, title, subtitle, cover, time, type, ep, page, readEpisode, max_page, chapter_group)
           select id, title, subtitle, cover, time, coalesce(type, 0), ep, page, readEpisode, max_page, chapter_group from history;
         """);
-        _db.execute("drop table history;");
-        _db.execute("alter table history_new rename to history;");
-        _db.execute("COMMIT;");
+        db.execute("drop table history;");
+        db.execute("alter table history_new rename to history;");
+        db.execute("COMMIT;");
       } catch (_) {
-        _db.execute("ROLLBACK;");
+        db.execute("ROLLBACK;");
         rethrow;
       }
     }
-
-    notifyListeners();
-    ImageFavoriteManager().init();
-    isInitialized = true;
   }
 
   static const _insertHistorySql = """
@@ -281,9 +303,12 @@ class HistoryManager with ChangeNotifier {
         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
       """;
 
-  static Future<void> _addHistoryAsync(String dbPath, History newItem) {
+  static Future<void> _addHistoryAsync(
+    DatabaseLocation location,
+    History newItem,
+  ) {
     return Isolate.run(() {
-      final db = sqlite3.open(dbPath);
+      final db = location.open();
       try {
         db.execute('PRAGMA busy_timeout = 5000;');
         db.execute(_insertHistorySql, [
@@ -339,7 +364,7 @@ class HistoryManager with ChangeNotifier {
     final gen = _generation;
     final write = _writes.then((_) async {
       if (!isInitialized || gen != _generation) return;
-      await _addHistoryAsync(_dbPath, newItem);
+      await _addHistoryAsync(location, newItem);
       _writeError = null;
       _recordWrite(newItem, gen);
     });

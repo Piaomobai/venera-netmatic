@@ -9,6 +9,10 @@ import 'dart:math' as math;
 
 import 'package:venera_netmatic/foundation/res.dart';
 
+/// Comes before a website's words in an error. The part before it is the source
+/// script's own message.
+const siteMessageMark = ' (website: ';
+
 class _RequestCancelled implements Exception {}
 
 class _SourceBusy implements Exception {}
@@ -280,7 +284,7 @@ class SourceRequestThrottle {
   /// 错误信息是否表示漫画源限流。
   static bool isRateLimited(String? message) {
     if (message == null) return false;
-    final m = message.toLowerCase();
+    final m = _scriptPart(message).toLowerCase();
     return RegExp(r'(^|[^0-9])429([^0-9]|$)').hasMatch(m) ||
         m.contains('too many requests') ||
         m.contains('rate limit') ||
@@ -300,9 +304,13 @@ class SourceRequestThrottle {
 
   /// 需要用户操作的错误（Cloudflare 验证、登录）与明确不会因重试而改变的
   /// 错误（找不到、解析失败）不重试；网络错误、超时、限流与服务端错误重试。
+  /// The website's own words, added for the reader, do not decide retries.
+  static String _scriptPart(String message) =>
+      message.split(siteMessageMark).first;
+
   static bool isRetryable(String? message) {
     if (message == null) return true;
-    final m = message.toLowerCase();
+    final m = _scriptPart(message).toLowerCase();
     if (m == 'cancelled' ||
         m.contains('cloudflare') ||
         m.contains('login') ||

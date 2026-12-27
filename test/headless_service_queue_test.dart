@@ -92,6 +92,118 @@ void main() {
     },
   );
 
+  test('secrets reach the command but never the journal', () async {
+    final release = Completer<void>();
+    final seen = <Object?>[];
+    final queue = ServiceQueue(
+      directory: directory.path,
+      execute: (request, _, _) async {
+        if (request.command == 'downloads run') await release.future;
+        if (request.command == 'libraries add') seen.add(request.secrets);
+        return const CliResult(null);
+      },
+    );
+    await queue.submit(['downloads', 'run']);
+    final add = await queue.submit(
+      ['libraries', 'add', 'komga', 'Home', 'http://nas'],
+      secrets: {'apiKey': 'private-key'},
+    );
+    final journal = await File(
+      '${directory.path}/service_requests.json',
+    ).readAsString();
+    expect(journal, isNot(contains('private-key')));
+
+    // After a crash it must not run again without the key.
+    final restored = ServiceQueue(
+      directory: directory.path,
+      execute: (_, _, _) async => fail('Must not execute'),
+    );
+    await restored.load();
+    expect(restored.records[add.id]!.state, 'interrupted');
+    await restored.shutdown();
+
+    release.complete();
+    await waitDone(add);
+    expect(seen, [
+      {'apiKey': 'private-key'},
+    ]);
+    expect(add.request.secrets, isNull);
+    await queue.shutdown();
+  });
+
+  test('a webhook address is only accepted as a secret', () {
+    expect(
+      () => ServiceQueue.validate([
+        'notify',
+        'set',
+        '--webhook',
+        'https://api.telegram.org/botTOKEN',
+      ]),
+      throwsA(
+        isA<CliException>().having(
+          (e) => e.message,
+          'message',
+          contains('secrets'),
+        ),
+      ),
+    );
+    ServiceQueue.validate(['notify', 'set', '--disabled']);
+    expect(secretCommands, contains('notify set'));
+  });
+
+  test('login accepts its account as secrets', () async {
+    final seen = <String?>[];
+    final queue = ServiceQueue(
+      directory: directory.path,
+      execute: (request, _, _) async {
+        seen.add(request.credentials?.method);
+        return const CliResult(null);
+      },
+    );
+    await waitDone(
+      await queue.submit(
+        ['sources', 'login', 'picacg'],
+        secrets: {
+          'cookies': ['value'],
+        },
+      ),
+    );
+    expect(seen, ['cookies']);
+    await queue.shutdown();
+  });
+
+  test('secrets are refused where they do not belong', () async {
+    final queue = ServiceQueue(
+      directory: directory.path,
+      execute: (_, _, _) async => fail('Must not execute'),
+    );
+    Future<String> code(
+      List<String> args, {
+      Object? secrets,
+      String? key,
+    }) async {
+      try {
+        await queue.submit(args, secrets: secrets, idempotencyKey: key);
+      } on CliException catch (e) {
+        return e.code;
+      }
+      return 'accepted';
+    }
+
+    const login = ['sources', 'login', 'picacg'];
+    const account = {'username': 'u', 'password': 'p'};
+    expect(await code(['nas', 'list'], secrets: account), 'invalid_arguments');
+    expect(
+      await code(login, secrets: account, key: 'retry-1'),
+      'invalid_arguments',
+    );
+    expect(await code(login, secrets: {'token': 'x'}), 'invalid_credentials');
+    expect(await code(login, secrets: 'text'), 'invalid_credentials');
+    expect(await code(login), 'credentials_required');
+    expect(queue.records, isEmpty);
+    await queue.shutdown();
+  });
+
   test('a damaged journal record does not stop the worker loading', () async {
     final queue = ServiceQueue(
       directory: directory.path,
@@ -354,6 +466,26 @@ void main() {
       await queue.shutdown();
     },
   );
+
+  test('a page image of the largest allowed size is returned', () async {
+    // comic image passes pages of up to 1200 KiB through, as base64.
+    final base64 = List.filled(1200 * 1024 ~/ 3 * 4, 'A').join();
+    final queue = ServiceQueue(
+      directory: directory.path,
+      execute: (_, _, _) async => CliResult({
+        'image': {'mimeType': 'image/jpeg', 'base64': base64},
+      }),
+    );
+    final request = await queue.submit(['comic', 'image', 'source', '1']);
+    await waitDone(request);
+    expect(request.result!.code, isNull, reason: request.result!.message);
+    // The gateway reads at most 2 MiB for one response.
+    expect(
+      utf8.encode(jsonEncode(request.publicJson())).length,
+      lessThan(2 * 1024 * 1024),
+    );
+    await queue.shutdown();
+  });
 
   test('queries bypass pending writes while a transfer is running', () async {
     final release = Completer<void>();

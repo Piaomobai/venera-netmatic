@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:sqlite3/sqlite3.dart';
 import 'package:uuid/uuid.dart';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
+import 'package:venera_netmatic/foundation/comic_type.dart';
+import 'package:venera_netmatic/foundation/data_recovery.dart';
 import 'package:venera_netmatic/foundation/favorites.dart';
 import 'package:venera_netmatic/foundation/follow_updates.dart';
 import 'package:venera_netmatic/foundation/history.dart';
@@ -12,6 +15,7 @@ import 'package:venera_netmatic/foundation/nas/nas_connection.dart';
 import 'package:venera_netmatic/foundation/nas/nas_library.dart';
 import 'package:venera_netmatic/foundation/nas/nas_manager.dart';
 import 'package:venera_netmatic/foundation/nas/nas_remote_client.dart';
+import 'package:venera_netmatic/foundation/notify/webhook_notifier.dart';
 import 'package:venera_netmatic/foundation/res.dart';
 import 'package:venera_netmatic/foundation/scheduler/source_failure_guard.dart';
 import 'package:venera_netmatic/foundation/scheduler/engine.dart';
@@ -28,6 +32,7 @@ import 'package:venera_netmatic/utils/data_sync.dart';
 import 'package:venera_netmatic/utils/filtered_pager.dart';
 import 'package:venera_netmatic/utils/multi_tag_search.dart';
 import 'package:venera_netmatic/utils/request_throttle.dart';
+import 'account_commands.dart';
 import 'cli.dart';
 import 'download_queue.dart';
 import 'download_session.dart';
@@ -35,8 +40,11 @@ import 'help.dart';
 import 'jobs.dart';
 import 'policy.dart';
 import 'scan_cursor.dart';
+import 'library_commands.dart';
+import 'manage_commands.dart';
 import 'credentials.dart';
 import 'remote_library_commands.dart';
+import 'settings_commands.dart';
 import 'source_auth.dart';
 
 part 'filtered_search.dart';
@@ -143,9 +151,15 @@ class HeadlessCommands {
         );
       }
       if (message.contains('auth_network_error')) {
-        throw const CliException(
+        // `{host: reason}`, see HeadlessSourceRuntime.unreachable.
+        final detail = RegExp(
+          r'auth_network_error \{([^{}]*)\}',
+        ).firstMatch(message)?.group(1);
+        throw CliException(
           'network_error',
-          'The source could not be reached.',
+          detail == null
+              ? 'The source could not be reached.'
+              : 'The source could not be reached ($detail).',
         );
       }
       if (message.contains('auth_rate_limited')) {
@@ -183,6 +197,14 @@ class HeadlessCommands {
     }
     control.check();
     return source;
+  }
+
+  LocalComic imported(String id) {
+    final comic = local.find(id, ComicType.local);
+    if (comic == null) {
+      throw const CliException('not_found', 'Local comic not found.');
+    }
+    return comic;
   }
 
   Future<ComicDetails> details(String sourceKey, String id) async {
@@ -230,8 +252,12 @@ class HeadlessCommands {
     'sourceKey': t.comicType.sourceKey,
     'comicId': t.id,
     'title': t.title,
+    'position': local.downloadingTasks.indexOf(t) + 1,
+    if (t.held) 'pausedByUser': true,
     'state': t.isError
         ? 'failed'
+        : t.held
+        ? 'paused'
         : t.isPaused
         ? 'queued'
         : 'running',
@@ -288,6 +314,8 @@ class HeadlessCommands {
             },
           ),
         );
+      case final command when SettingsCommands.commands.contains(command):
+        return SettingsCommands(request, control, network, source).execute();
       case 'libraries list':
       case 'libraries test':
       case 'libraries add':
@@ -313,6 +341,7 @@ class HeadlessCommands {
                     'categories': s.categoryData != null,
                     'categoryComics': s.categoryComicsData != null,
                     'tagTargets': s.handleClickTagEvent != null,
+                    ...accountCapabilities(s),
                   },
                   'searchOptions':
                       s.searchPageData?.searchOptions
@@ -535,17 +564,29 @@ class HeadlessCommands {
       case 'multi-search':
         return multiSearch();
       case 'comic get':
-        final detail = (await details(args[0], args[1])).toJson();
+        // Imported comics have no source; their details are in the library.
+        final Map<String, dynamic> detail;
+        if (args[0] == 'local') {
+          final comic = imported(args[1]);
+          detail = {
+            ...comic.toJson(),
+            'downloadedChapters': comic.downloadedChapters,
+          };
+        } else {
+          detail = (await details(args[0], args[1])).toJson();
+        }
         if (!request.options.containsKey('with-description')) {
           detail.remove('description');
         }
         return CliResult(detail);
       case 'comic chapters':
-        final comic = await details(args[0], args[1]);
+        final chapters = args[0] == 'local'
+            ? imported(args[1]).chapters
+            : (await details(args[0], args[1])).chapters;
         return CliResult({
           'sourceKey': args[0],
           'comicId': args[1],
-          'chapters': comic.chapters?.toJson(),
+          'chapters': chapters?.toJson(),
         });
       case 'library list':
         return CliResult(
@@ -597,6 +638,32 @@ class HeadlessCommands {
             ),
           ),
         );
+      case 'data status':
+        final recovery = DataRecovery.instance;
+        return CliResult({
+          'syncPaused': recovery.holdsSync,
+          'problems': [
+            for (final problem in recovery.problems)
+              {
+                'file': problem.file,
+                'kind': problem.kind.name,
+                'original': ?problem.keptAs,
+              },
+          ],
+        });
+      case 'data dismiss':
+        if (!DataRecovery.instance.problems.any(
+          (problem) =>
+              problem.file == args[0] &&
+              problem.kind == DataProblemKind.damaged,
+        )) {
+          throw const CliException(
+            'not_found',
+            'No damaged file has that name. See "data status".',
+          );
+        }
+        DataRecovery.instance.dismiss(args[0]);
+        return CliResult({'dismissed': args[0]});
       case 'jobs list':
         return CliResult({'jobs': jobs.all});
       case 'jobs get':
@@ -690,14 +757,7 @@ class HeadlessCommands {
       case 'nas list':
         return CliResult({
           'connections': NasManager.instance.connections
-              .map(
-                (c) => {
-                  'id': c.id,
-                  'name': c.name,
-                  'protocol': c.protocol.name,
-                  'isDefault': c.id == NasManager.instance.defaultConnectionId,
-                },
-              )
+              .map(describeNas)
               .toList(),
         });
       case 'nas test':
@@ -753,48 +813,68 @@ class HeadlessCommands {
         );
       case 'nas upload':
         connection(args[0]);
-        return transferJob('nasUpload', {'connectionId': args[0]}, () async {
-          final manager = NasManager.instance;
-          void onProgress() {
-            final p = manager.progress;
-            if (p != null) {
-              report({
-                'progress': p.fraction,
-                'completedBytes': p.completedBytes,
-                'totalBytes': p.totalBytes,
-                'uploadedFiles': p.uploadedFiles,
-              });
+        final single = args.length == 3 ? localComic(args[1], args[2]) : null;
+        return transferJob(
+          'nasUpload',
+          {
+            'connectionId': args[0],
+            if (single != null) ...{'sourceKey': args[1], 'comicId': args[2]},
+          },
+          () async {
+            final manager = NasManager.instance;
+            void onProgress() {
+              final p = manager.progress;
+              if (p != null) {
+                report({
+                  'progress': p.fraction,
+                  'completedBytes': p.completedBytes,
+                  'totalBytes': p.totalBytes,
+                  'uploadedFiles': p.uploadedFiles,
+                });
+              }
             }
-          }
 
-          manager.addListener(onProgress);
-          try {
-            final r = await manager.syncAll(
-              args[0],
-              checkCancelled: control.check,
-            );
-            return {
-              'uploadedFiles': r.uploadedFiles,
-              'skippedFiles': r.skippedFiles,
-              'uploadedBytes': r.totalBytes,
-            };
-          } on NasPartialSyncError catch (error) {
-            throw CliException('nas_partial', error.message);
-          } on NasLockBusyError catch (error) {
-            // Another device is writing: wait for it, or for its lock to
-            // expire. Locks from older clients never expire on their own.
-            if (error.autoExpires) {
-              throw CliException(
-                'nas_locked',
-                error.message,
-                retryAfter: nasLockHeartbeat,
+            manager.addListener(onProgress);
+            try {
+              if (single != null) {
+                await manager.uploadComicDirectory(
+                  args[0],
+                  single,
+                  checkCancelled: control.check,
+                );
+                return {
+                  'uploadedFiles': manager.progress?.uploadedFiles,
+                  'skippedFiles': manager.progress?.skippedFiles,
+                  'uploadedBytes': manager.progress?.uploadedBytes,
+                };
+              }
+              final r = await manager.syncAll(
+                args[0],
+                checkCancelled: control.check,
               );
+              return {
+                'uploadedFiles': r.uploadedFiles,
+                'skippedFiles': r.skippedFiles,
+                'uploadedBytes': r.totalBytes,
+              };
+            } on NasPartialSyncError catch (error) {
+              throw CliException('nas_partial', error.message);
+            } on NasLockBusyError catch (error) {
+              // Another device is writing: wait for it, or for its lock to
+              // expire. Locks from older clients never expire on their own.
+              if (error.autoExpires) {
+                throw CliException(
+                  'nas_locked',
+                  error.message,
+                  retryAfter: nasLockHeartbeat,
+                );
+              }
+              throw CliException('nas_unlock_required', error.message);
+            } finally {
+              manager.removeListener(onProgress);
             }
-            throw CliException('nas_unlock_required', error.message);
-          } finally {
-            manager.removeListener(onProgress);
-          }
-        });
+          },
+        );
       case 'nas download':
         final service = NasLibraryService(connection(args[0]));
         final comics = await network(service.loadComics());
@@ -848,7 +928,14 @@ class HeadlessCommands {
       case 'updatesubscribe':
         return updateSubscriptions();
       default:
+        if (accountCommands.contains(request.command)) return account();
         if (request.command.startsWith('scheduler ')) return scheduler();
+        if (HeadlessLibraryCommands.commands.contains(request.command)) {
+          return manageLibrary();
+        }
+        if (HeadlessManageCommands.commands.contains(request.command)) {
+          return manage();
+        }
         throw const CliException(
           'invalid_arguments',
           'Unknown command.',
@@ -1031,11 +1118,24 @@ class HeadlessCommands {
     var errors = 0;
     var updated = 0;
     final guard = SourceFailureGuard();
+    final failures = <Map<String, dynamic>>[];
+    final updatedTitles = <String>[];
+    // Listed so the caller can retry them or switch to another source.
+    void fail(FavoriteItemWithUpdateInfo comic, String error) {
+      errors++;
+      failures.add({
+        'id': comic.id,
+        'sourceKey': comic.sourceKey,
+        'title': comic.name,
+        'error': error,
+      });
+    }
+
     for (var i = 0; i < comics.length; i++) {
       control.check();
       final sourceKey = '${comics[i].type.value}';
       if (guard.isBlocked(sourceKey)) {
-        errors++;
+        fail(comics[i], 'Skipped after repeated failures from this source');
       } else {
         final result = await network(
           updateComic(
@@ -1048,9 +1148,12 @@ class HeadlessCommands {
           guard.succeeded(sourceKey);
         } else {
           guard.failed(sourceKey, result.errorMessage);
-          errors++;
+          fail(comics[i], result.errorMessage!);
         }
-        if (result.updated) updated++;
+        if (result.updated) {
+          updated++;
+          updatedTitles.add(comics[i].name);
+        }
       }
       report({
         'current': i + 1,
@@ -1059,11 +1162,15 @@ class HeadlessCommands {
         'errors': errors,
       });
     }
+    if (updatedTitles.isNotEmpty) {
+      unawaited(WebhookNotifier.updatesFound(folder, updatedTitles));
+    }
     return CliResult(
       {
         'total': comics.length,
         'updated': updated,
         'errors': errors,
+        'failures': failures,
         'comics': jsonDecode(await getUpdatedComicsAsJson(folder)),
       },
       status: errors > 0 ? 'error' : 'success',
@@ -1099,13 +1206,21 @@ class HeadlessCommands {
     final sub = request.command.substring('scheduler '.length);
     final executing = ['run', 'rundue', 'serve'].contains(sub);
     if (!managedScheduler) {
-      await engine.init(
-        databasePath: '${App.dataPath}/scheduler.db',
-        startTimer: false,
-        recoverRuns: executing,
-        markRunOnStart: sub == 'serve',
-        strict: true,
-      );
+      try {
+        await engine.init(
+          databasePath: '${App.dataPath}/scheduler.db',
+          startTimer: false,
+          recoverRuns: executing,
+          markRunOnStart: sub == 'serve',
+          strict: true,
+        );
+      } on SqliteException catch (e) {
+        throw CliException(
+          'data_unavailable',
+          DataUnavailableException.of('scheduler.db', e).toString(),
+          exitCode: 3,
+        );
+      }
     }
     try {
       if (sub == 'list') {

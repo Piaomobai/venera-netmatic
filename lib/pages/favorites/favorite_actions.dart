@@ -116,9 +116,7 @@ void addFavorite(List<Comic> comics) {
                         name: comic.title,
                         coverPath: comic.cover,
                         author: comic.subtitle ?? '',
-                        type: ComicType((comic.sourceKey == 'local'
-                            ? 0
-                            : comic.sourceKey.hashCode)),
+                        type: ComicType.fromKey(comic.sourceKey),
                         tags: comic.tags ?? [],
                       ),
                     );
@@ -342,20 +340,22 @@ Future<void> importNetworkFolder(
   List<FavoriteItem> comics = [];
   String? next;
   // 如果是从旧到新, 先取一下maxPage
-  if (isOldToNewSort) {
-    var res = await comicSource.favoriteData?.loadComic!(1, folderID);
-    maxPage = res?.subData ?? 1;
-  }
   Future<void> fetchNext() async {
     var retry = 3;
     while (updatePageNum > requestCount && !isFinished) {
       try {
         if (comicSource.favoriteData?.loadComic != null) {
-          // 从旧到新的情况下, 假设有10页, 更新3页, 则从第8页开始, 8, 9, 10 三页
-          next ??=
-              isOldToNewSort ? (maxPage - updatePageNum + 1).toString() : '1';
+          if (next == null && isOldToNewSort) {
+            // 从旧到新的情况下, 假设有10页, 更新3页, 则从第8页开始, 8, 9, 10 三页
+            var res = await comicSource.favoriteData!.loadComic!(1, folderID);
+            if (res.error) throw res.errorMessage!;
+            maxPage = res.subData ?? 1;
+            next = max(1, maxPage - updatePageNum + 1).toString();
+          }
+          next ??= '1';
           var page = int.parse(next!);
           var res = await comicSource.favoriteData!.loadComic!(page, folderID);
+          if (res.error) throw res.errorMessage!;
           var count = 0;
           receivedComics += res.data.length;
           for (var c in res.data) {
@@ -382,6 +382,7 @@ Future<void> importNetworkFolder(
           }
         } else if (comicSource.favoriteData?.loadNext != null) {
           var res = await comicSource.favoriteData!.loadNext!(next, folderID);
+          if (res.error) throw res.errorMessage!;
           var count = 0;
           receivedComics += res.data.length;
           for (var c in res.data) {
@@ -458,7 +459,7 @@ Future<void> importNetworkFolder(
                   "c": receivedComics,
                 })),
                 const SizedBox(height: 4),
-                if (isErrored()) Text("Error: $errorMsg"),
+                if (isErrored()) Text("${"Error".tl}: ${errorMsg!.tl}"),
               ],
             ).paddingHorizontal(16),
             actions: [
@@ -501,9 +502,10 @@ Future<void> importNetworkFolder(
     for (var c in comics) {
       LocalFavoritesManager().addComic(resultName, c);
     }
-    // 延迟一点, 让用户看清楚到底新增了多少
+    // 延迟一点, 让用户看清楚到底新增了多少. 出错时留着, 让用户看得到原因;
+    // 用户已经关掉时不能再关一次, 否则会关掉下面的页面.
     await Future.delayed(const Duration(milliseconds: 500));
-    closeDialog?.call();
+    if (!isErrored() && !isCanceled) closeDialog?.call();
   } catch (e, stackTrace) {
     Log.error("Unhandled Exception", e.toString(), stackTrace);
   }

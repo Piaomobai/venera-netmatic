@@ -50,9 +50,12 @@ See the [changelog](CHANGELOG.en.md) for changes in each version.
 - Multi-tag fuzzy search: find comics by several tags at once across comic sources. See [Multi-tag fuzzy search](doc/multi_tag_search.en.md);
 - Connect to a NAS, manage the NAS library, and synchronize;
 - OPDS: let other readers open your local and NAS libraries, or add Komga, Kavita, or an OPDS catalog as a remote library. See [OPDS server and remote libraries](doc/opds_and_remote_library.en.md);
-- Scheduled scans, ranking monitoring, and incremental downloads;
+- Scheduled scans, ranking monitoring, and incremental downloads; task results and new chapters can be sent to ntfy, Telegram, Bark, or a webhook. See [Result notifications](doc/task_notify.en.md);
 - Headless CLI, HTTP API, and Docker for machines without a desktop. See [Headless CLI](doc/headless_doc.en.md) and [Docker and the headless service](doc/docker_headless.en.md);
-- AI assistants can connect over MCP or HTTP. See [Connecting AI to Headless](doc/headless_ai.en.md).
+- AI assistants can connect over MCP or HTTP. See [Connecting AI to Headless](doc/headless_ai.en.md). They can also manage favorites and comic sources and look at comic pages; see [Headless management commands](doc/headless_manage.en.md).
+- Scripts and AI can manage network favorites, read and post comments, like and rate. See [Headless account features](doc/headless_account.en.md).
+- Scripts and AI can view and change NAS, WebDAV, and app settings; see [Headless settings commands](doc/headless_settings.en.md).
+- Scripts and AI can also delete, import and export local comics and pause and reorder downloads. See [Headless local library and downloads](doc/headless_library.en.md).
 
 ## Download and install
 
@@ -106,9 +109,15 @@ Every document has a Simplified Chinese and an English version; use the link at 
 - [OPDS server and remote libraries](doc/opds_and_remote_library.en.md)
 - [Headless comic source login](doc/headless_auth.en.md)
 - [Connecting AI to Headless](doc/headless_ai.en.md)
+- [Headless management commands](doc/headless_manage.en.md)
+- [Headless settings commands: NAS, WebDAV, and app settings](doc/headless_settings.en.md)
+- [Result notifications](doc/task_notify.en.md)
+- [Headless network favorites, comments, likes and ratings](doc/headless_account.en.md)
+- [Headless local library, download queue, history and image favorites](doc/headless_library.en.md)
 - [Download queue](doc/downloads.en.md)
 - [Local library, download location, and NAS pages](doc/library_ui.en.md)
 - [Startup and troubleshooting](doc/startup.en.md)
+- [Damaged data and recovery](doc/data_recovery.en.md)
 - [Importing comics and restoring local downloads](doc/import_comic.en.md) (including [how to clean up chapter duplicates from older scans](doc/import_comic.en.md#cleaning-up-chapter-duplicates-from-older-scans))
 
 ## AI-assisted development notice

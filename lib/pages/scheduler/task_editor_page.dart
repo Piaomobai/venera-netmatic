@@ -668,7 +668,7 @@ class _TaskEditorPageState extends State<TaskEditorPage> {
         _intConfig('maxNewPerRun', 50).toString(),
         label: 'Maximum new comics per run'.tl,
         helper:
-            'Detected comics beyond this limit are not processed further.'.tl,
+            'Comics beyond this limit are processed in the next runs.'.tl,
         number: true,
       ),
       _field(

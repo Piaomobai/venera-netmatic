@@ -207,7 +207,10 @@ class NaviPaneState extends State<NaviPane>
                     _kFoldedSideBarWidth * ((value - 1).clamp(0, 1)) +
                     (_kSideBarWidth - _kFoldedSideBarWidth) *
                         ((value - 2).clamp(0, 1)),
-                child: buildMainView(),
+                // The navigator's barrier hides the semantics of everything
+                // painted before it in the same container, which would take
+                // the side bar away from screen readers.
+                child: Semantics(container: true, child: buildMainView()),
               ),
             ],
           );
@@ -393,7 +396,11 @@ class _SideNaviWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final icon = Icon(enabled ? entry.activeIcon : entry.icon);
+    final icon = Icon(
+      enabled ? entry.activeIcon : entry.icon,
+      // Without the title, the icon is all a screen reader has.
+      semanticLabel: showTitle ? null : entry.label,
+    );
     return InkWell(
       borderRadius: BorderRadius.circular(12),
       onTap: onTap,
@@ -428,7 +435,10 @@ class _PaneActionWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final icon = Icon(entry.icon);
+    final icon = Icon(
+      entry.icon,
+      semanticLabel: showTitle ? null : entry.label,
+    );
     return InkWell(
       onTap: entry.onTap,
       borderRadius: BorderRadius.circular(12),

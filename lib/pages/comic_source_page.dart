@@ -181,6 +181,63 @@ class ComicSourcePage extends StatelessWidget {
     return '$listUrl/$fileName';
   }
 
+  /// Loads the source list configured in `comicSourceListUrl`.
+  static Future<List<Map<String, dynamic>>> fetchSourceList() async {
+    final listUrl = appdata.settings['comicSourceListUrl'];
+    if (listUrl is! String || !listUrl.isURL) {
+      throw Exception("Invalid comic source list url");
+    }
+    final res = await AppDio().get<String>(
+      listUrl,
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: {"cache-time": "no"},
+      ),
+    );
+    if (res.statusCode != 200 || res.data == null) {
+      throw Exception("Failed to load comic source list: ${res.statusCode}");
+    }
+    return parseSourceList(res.data!);
+  }
+
+  /// Downloads a source script and installs it.
+  static Future<ComicSource> installFromUrl(String url) async {
+    final res = await AppDio().get<String>(
+      url,
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: {"cache-time": "no"},
+      ),
+    );
+    if (res.data == null || (res.statusCode ?? 0) >= 400) {
+      throw Exception("Failed to download $url: ${res.statusCode}");
+    }
+    final fileName = url.split("/").lastWhere((e) => e.isNotEmpty);
+    return installFromScript(res.data!, fileName);
+  }
+
+  /// Installs a script and shows its explore, category, favorite and search
+  /// pages.
+  static Future<ComicSource> installFromScript(
+    String js,
+    String fileName,
+  ) async {
+    var comicSource = await ComicSourceParser().createAndParse(js, fileName);
+    ComicSourceManager().add(comicSource);
+    _addAllPagesWithComicSource(comicSource);
+    return comicSource;
+  }
+
+  /// Deletes the script and hides its pages. Favorites, history and downloads
+  /// are kept.
+  static Future<void> uninstall(ComicSource source) async {
+    var file = File(source.filePath);
+    if (await file.exists()) await file.delete();
+    ComicSourceManager().remove(source.key);
+    ComicSourceManager().removeAvailableUpdate(source.key);
+    _validatePages();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(body: const _Body());
@@ -241,15 +298,11 @@ class _BodyState extends State<_Body> {
       btnColor: context.colorScheme.error,
       onConfirm: () async {
         try {
-          var file = File(source.filePath);
-          if (await file.exists()) await file.delete();
+          await ComicSourcePage.uninstall(source);
         } catch (e) {
           App.rootContext.showMessage(message: e.toString());
           return;
         }
-        ComicSourceManager().remove(source.key);
-        ComicSourceManager().removeAvailableUpdate(source.key);
-        _validatePages();
         App.forceRebuild();
       },
     );
@@ -487,10 +540,7 @@ class _BodyState extends State<_Body> {
   }
 
   Future<void> addSource(String js, String fileName) async {
-    var comicSource = await ComicSourceParser().createAndParse(js, fileName);
-    ComicSourceManager().add(comicSource);
-    _addAllPagesWithComicSource(comicSource);
-    appdata.saveData();
+    await ComicSourcePage.installFromScript(js, fileName);
     App.forceRebuild();
   }
 }

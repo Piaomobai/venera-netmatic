@@ -71,6 +71,39 @@ class CliResult {
   };
 }
 
+/// Commands that take a password or key, and the JSON they accept. The CLI reads
+/// it from `--credentials-file` or `--credentials-stdin`; the service takes it
+/// as the request's `secrets` object, which is never journaled or returned. A
+/// new command that needs a secret belongs here and reads it with
+/// `readSecrets` (credentials.dart).
+const secretCommands = <String, String>{
+  'sources login': '{"username","password"} or {"cookies":[...]}',
+  'libraries add': '{"username","password"} and/or {"apiKey"}',
+  'nas add': '{"username","password"}',
+  'nas update': '{"username","password"}, either may be left out',
+  'webdav set': '{"username","password"}',
+  'settings set': '{"username","password"} of the proxy, only for proxy',
+  'notify set': '{"webhook"}',
+};
+
+/// Options only a one-shot CLI command may use. The service refuses them and
+/// its `help` does not list them.
+const localOnlyOptions = {
+  'data-dir',
+  'cache-dir',
+  'socket',
+  'ipc-token-file',
+  'json',
+  'ignore-disheadless-log',
+  'credentials-file',
+  'credentials-stdin',
+  // Local file output and installing scripts from arbitrary URLs.
+  'output',
+  'url',
+  // Holds a token for most services, so the service takes it as a secret.
+  'webhook',
+};
+
 /// Validates syntax before touching the profile, network or databases.
 class CliRequest {
   CliRequest._(this.command, this.arguments, this.options);
@@ -78,6 +111,10 @@ class CliRequest {
   final List<String> arguments;
   final Map<String, String> options;
   SourceCredentials? credentials;
+
+  /// The service request's `secrets` object, for [secretCommands] other than
+  /// `sources login`, which uses [credentials].
+  Map<String, Object?>? secrets;
   bool get json => options.containsKey('json');
 
   static const _global = {
@@ -100,6 +137,14 @@ class CliRequest {
     'no-fuzzy',
     'partial',
     'with-description',
+    'create-folder',
+    'only-new',
+    'test',
+    'default',
+    'keep-files',
+    'keep-records',
+    'no-copy',
+    'unfavorited',
   };
   // Options that collect several source pages through the local tag filter.
   static const _scanOptions = {'filter', ...filterScanOptions};
@@ -121,6 +166,12 @@ class CliRequest {
     'sources logout': (1, 1, {}),
     'sources verify': (1, 1, {}),
     'sources reauth': (1, 1, {}),
+    'sources available': (0, 0, {'query', 'offset', 'limit'}),
+    'sources install': (0, 1, {'url'}),
+    'sources update': (1, 1, {}),
+    'sources remove': (1, 1, {}),
+    'explore list': (1, 1, {}),
+    'explore get': (2, 2, {'page', 'cursor', 'with-description'}),
     'search': (
       2,
       2,
@@ -163,9 +214,46 @@ class CliRequest {
     ),
     'comic get': (2, 2, {'with-description'}),
     'comic chapters': (2, 2, {}),
+    'comic pages': (2, 2, {'chapter'}),
+    'comic image': (2, 2, {'chapter', 'page', 'max-width', 'output'}),
     'library list': (0, 0, {'query', 'offset', 'limit'}),
     'favorites list': (0, 0, {'folder', 'query', 'offset', 'limit'}),
+    'favorites add': (2, 2, {'folder', 'create-folder'}),
+    'favorites remove': (2, 2, {'folder'}),
+    'favorites move': (2, 2, {'folder', 'to'}),
+    'favorites find': (2, 2, {}),
+    'favorites create-folder': (1, 1, {}),
+    'favorites delete-folder': (1, 1, {'yes'}),
+    'favorites rename-folder': (2, 2, {}),
     'history list': (0, 0, {'query', 'offset', 'limit'}),
+    'history remove': (2, 2, {}),
+    'history clear': (0, 0, {'unfavorited', 'yes'}),
+    'library size': (0, 2, {'query', 'offset', 'limit'}),
+    'library delete': (2, 2, {'chapters', 'keep-files', 'keep-records', 'yes'}),
+    'library import': (1, 1, {'type', 'folder', 'no-copy', 'ehviewer-db'}),
+    'library restore': (0, 0, {}),
+    'library export': (2, 2, {'format', 'output', 'replace'}),
+    'image-favorites list': (0, 0, {'query', 'offset', 'limit'}),
+    'image-favorites add': (3, 3, {'chapter'}),
+    'image-favorites remove': (2, 2, {'chapter', 'page', 'yes'}),
+    'network-favorites folders': (1, 1, {'comic'}),
+    'network-favorites list': (
+      1,
+      1,
+      {'folder', 'page', 'cursor', 'with-description'},
+    ),
+    'network-favorites add': (2, 2, {'folder'}),
+    'network-favorites remove': (2, 2, {'folder', 'favorite-id'}),
+    'network-favorites create-folder': (2, 2, {}),
+    'network-favorites delete-folder': (2, 2, {'yes'}),
+    'comments list': (2, 2, {'chapter', 'sub-id', 'reply-to', 'page'}),
+    'comments send': (3, 3, {'chapter', 'sub-id', 'reply-to'}),
+    'comments like': (3, 3, {'chapter', 'sub-id'}),
+    'comments unlike': (3, 3, {'chapter', 'sub-id'}),
+    'comments vote': (4, 4, {'chapter', 'sub-id'}),
+    'comic like': (2, 2, {}),
+    'comic unlike': (2, 2, {}),
+    'comic rate': (3, 3, {}),
     'jobs list': (0, 0, {}),
     'jobs get': (1, 1, {}),
     'downloads list': (0, 0, {'offset', 'limit'}),
@@ -185,22 +273,107 @@ class CliRequest {
     'downloads add': (2, 2, {'chapters', 'nas', 'enqueue-only'}),
     'downloads run': (0, 0, {}),
     'downloads remove': (2, 2, {}),
+    'downloads pause': (2, 2, {}),
+    'downloads unpause': (2, 2, {}),
+    'downloads move': (3, 3, {}),
     'nas list': (0, 0, {}),
+    'nas get': (1, 1, {}),
+    'nas add': (
+      3,
+      3,
+      {
+        'port',
+        'path',
+        'share',
+        'domain',
+        'smb-encryption',
+        'default',
+        'test',
+        'credentials-file',
+        'credentials-stdin',
+      },
+    ),
+    'nas update': (
+      1,
+      1,
+      {
+        'name',
+        'protocol',
+        'host',
+        'port',
+        'path',
+        'share',
+        'domain',
+        'smb-encryption',
+        'default',
+        'test',
+        'credentials-file',
+        'credentials-stdin',
+      },
+    ),
+    'nas remove': (1, 1, {'yes'}),
+    'nas default': (1, 1, {}),
     'nas test': (1, 1, {}),
     'nas library': (1, 1, {'query', 'offset', 'limit'}),
     'nas lock': (1, 1, {}),
     'nas unlock': (1, 1, {'yes'}),
-    'nas upload': (1, 1, {}),
+    'nas upload': (1, 3, {}),
     'nas download': (3, 3, {}),
     'libraries list': (0, 0, {}),
     'libraries test': (1, 1, {}),
     'libraries add': (3, 3, {'credentials-file', 'credentials-stdin'}),
     'libraries refresh': (1, 1, {}),
     'libraries remove': (1, 1, {}),
+    'webdav get': (0, 0, {}),
+    'webdav set': (
+      0,
+      1,
+      {
+        'auto-sync',
+        'disable-sync-fields',
+        'test',
+        'credentials-file',
+        'credentials-stdin',
+      },
+    ),
+    'webdav test': (0, 0, {}),
+    'webdav clear': (0, 0, {'yes'}),
+    'settings list': (0, 0, {'query', 'source'}),
+    'settings get': (1, 1, {'source'}),
+    'settings set': (
+      2,
+      2,
+      {'source', 'credentials-file', 'credentials-stdin'},
+    ),
+    'settings reset': (1, 1, {'source'}),
     'webdav up': (0, 0, {}),
     'webdav down': (0, 0, {}),
+    'data status': (0, 0, {}),
+    'data dismiss': (1, 1, {}),
     'updatescript all': (0, 0, {}),
     'updatesubscribe': (0, 2, {'folder'}),
+    'updates status': (
+      0,
+      0,
+      {'folder', 'only-new', 'query', 'offset', 'limit'},
+    ),
+    'updates mark-read': (0, 2, {'folder'}),
+    'notify get': (0, 0, {}),
+    'notify set': (
+      0,
+      0,
+      {
+        'webhook',
+        'format',
+        'chat-id',
+        'events',
+        'disabled',
+        'credentials-file',
+        'credentials-stdin',
+      },
+    ),
+    'notify test': (0, 0, {}),
+    'notify clear': (0, 0, {}),
     'scheduler list': (0, 0, {}),
     'scheduler types': (0, 0, {}),
     'scheduler run': (1, 1, {}),
@@ -325,7 +498,10 @@ class CliRequest {
     }
     if (positional.length < spec.$1 ||
         positional.length > spec.$2 ||
-        (command == 'updatesubscribe' && positional.length == 1)) {
+        (['updatesubscribe', 'updates mark-read'].contains(command) &&
+            positional.length == 1) ||
+        (command == 'library size' && positional.length == 1) ||
+        (command == 'nas upload' && positional.length == 2)) {
       throw CliException(
         'invalid_arguments',
         'Invalid arguments for $command. Use --headless help.',
@@ -349,6 +525,16 @@ class CliRequest {
     result.integer('pages', 1, min: 1, max: 3);
     result.integer('scan-pages', 1, min: 1, max: 100);
     result.integer('scan-budget', 240, min: 1, max: 3600);
+    result.integer('max-width', 1600, min: 64, max: 8192);
+    for (final key in ['output', 'url', 'chapter', 'to', 'webhook']) {
+      if (options[key]?.trim().isEmpty == true) {
+        throw CliException(
+          'invalid_arguments',
+          '--$key must not be empty.',
+          exitCode: 2,
+        );
+      }
+    }
     if (options.containsKey('start')) {
       final allowed = command == 'multi-search'
           ? const ['auto', 'input']
@@ -380,6 +566,24 @@ class CliRequest {
     for (final key in ['config', 'schedule']) {
       if (options.containsKey(key)) result.object(key);
     }
+    for (final (name, key, allowed) in const [
+      ('library export', 'format', ['cbz', 'pdf', 'epub']),
+      (
+        'library import',
+        'type',
+        ['auto', 'archive', 'archives', 'folder', 'folders'],
+      ),
+    ]) {
+      if (command == name &&
+          options.containsKey(key) &&
+          !allowed.contains(options[key])) {
+        throw CliException(
+          'invalid_arguments',
+          '--$key must be ${allowed.join(', ')}.',
+          exitCode: 2,
+        );
+      }
+    }
     // Checked here: --filter is otherwise read after the source was queried.
     for (final key in [
       'options',
@@ -387,6 +591,7 @@ class CliRequest {
       'sources',
       'synonyms',
       'filter',
+      'events',
     ]) {
       if (options.containsKey(key)) result.strings(key);
     }

@@ -54,7 +54,8 @@ class Select extends StatelessWidget {
                     ))
                 .toList(),
           ).then((value) {
-            if (value != null) {
+            // The page may have been left while the menu was open.
+            if (value != null && context.mounted) {
               onTap?.call(values.indexOf(value));
             }
           });

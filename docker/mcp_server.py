@@ -52,7 +52,20 @@ class Gateway:
             except ValueError:
                 return {'ok': False, 'code': f'http_{error.code}'}
 
-    def run(self, name, args):
+    def login(self, args):
+        """Start or check a login link. Returns the gateway's reply as it is."""
+        try:
+            if 'loginId' in args:
+                login_id = urllib.parse.quote(args['loginId'], safe='')
+                return self.call(f'/v1/login-links/{login_id}?wait=20')
+            return self.call('/v1/login-links', args)
+        except (OSError, ValueError, http.client.HTTPException):
+            return {'ok': False, 'code': 'gateway_unavailable', 'retryable': True,
+                    'message': 'Could not reach the Venera gateway.'}
+
+    def run(self, name, args, secrets=None):
+        if name == '__login__':
+            return self.login(args)
         try:
             if name == '__request__':
                 request_id, cancel = args
@@ -71,7 +84,10 @@ class Gateway:
                 else:
                     result = self.call(f'/v1/requests/{request_id}?wait=20')
             else:
-                result = self.call(f'/v1/commands?wait={WAIT_SECONDS}', {'args': args})
+                body = {'args': args}
+                if secrets is not None:
+                    body['secrets'] = secrets
+                result = self.call(f'/v1/commands?wait={WAIT_SECONDS}', body)
                 if result.get('ok'):
                     self.submitted.add(result['data'].get('id'))
         except (OSError, ValueError, http.client.HTTPException):
@@ -89,6 +105,7 @@ class Gateway:
 
 
 def serve(gateway, stdin=sys.stdin, stdout=sys.stdout):
+    url_elicitation = False
     for line in stdin:
         line = line.strip()
         if not line:
@@ -100,7 +117,10 @@ def serve(gateway, stdin=sys.stdin, stdout=sys.stdout):
                         'error': {'code': -32700, 'message': 'Parse error'}}
         else:
             batch = message if isinstance(message, list) else [message]
-            responses = [r for r in (mcp_tools.handle(m, gateway.run, gateway.read_only)
+            if mcp_tools.wants_url_elicitation(message):
+                url_elicitation = True
+            responses = [r for r in (mcp_tools.handle(m, gateway.run, gateway.read_only,
+                                                      url_elicitation)
                                      for m in batch) if r is not None]
             if not responses:
                 continue

@@ -13,9 +13,27 @@ import 'process_lock.dart';
 export "widget_utils.dart";
 export "context.dart";
 
+/// The locale comic source scripts see. The app and the scripts only have
+/// Chinese and English, and some scripts leave titles empty for anything else.
+Locale sourceLocale(Locale locale) =>
+    const {'zh', 'en'}.contains(locale.languageCode)
+    ? locale
+    : const Locale('en', 'US');
+
 /// Translations exist for zh_CN and zh_TW only. Systems also report plain
 /// `zh`, `zh_Hans`, `zh_SG` or `zh_HK`, which would leave the app in English.
 Locale normalizeLocale(Locale device) {
+  // No locale configured (a server or container without LANG).
+  if (const {
+    'C',
+    'c',
+    'POSIX',
+    'posix',
+    'und',
+    '',
+  }.contains(device.languageCode)) {
+    return const Locale('en', 'US');
+  }
   if (device.languageCode != 'zh') return device;
   final traditional =
       device.scriptCode == 'Hant' ||
@@ -27,7 +45,7 @@ Locale normalizeLocale(Locale device) {
 class _App {
   /// Public app version used by comic-source compatibility checks and the
   /// About page. Keep this in sync with the version in pubspec.yaml.
-  final version = "2.8.10";
+  final version = "2.8.11";
 
   bool get isAndroid => Platform.isAndroid;
 

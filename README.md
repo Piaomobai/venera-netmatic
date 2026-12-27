@@ -50,9 +50,12 @@ Venera Netmatic 是基于开源漫画阅读器 [Venera](https://github.com/vener
 - 多标签模糊搜索：跨漫画源同时按多个标签查找，见[多标签模糊搜索](doc/multi_tag_search.md)；
 - 连接 NAS、管理 NAS 书库并同步；
 - OPDS：让其他阅读器读取本地与 NAS 书库，也可添加 Komga、Kavita 或 OPDS 目录作为远程书库，见 [OPDS 服务与远程书库](doc/opds_and_remote_library.md)；
-- 定时扫描、排行监控和增量下载；
+- 定时扫描、排行监控和增量下载；任务结果和追更新章节可以推送到 ntfy、Telegram、Bark 或 Webhook，见[任务结果推送](doc/task_notify.md)；
 - Headless CLI、HTTP API 与 Docker，可在没有桌面的机器上运行，见 [Headless CLI](doc/headless_doc.md) 和 [Docker 与 Headless 服务](doc/docker_headless.md)；
-- AI 助手通过 MCP 或 HTTP 接入，见 [AI 接入 Headless](doc/headless_ai.md)。
+- AI 助手通过 MCP 或 HTTP 接入，见 [AI 接入 Headless](doc/headless_ai.md)；还可以管理收藏和漫画源、查看漫画页面，见 [Headless 管理命令](doc/headless_manage.md)。
+- 脚本和 AI 可以管理网络收藏、查看和发表评论、点赞与评分，见 [Headless 账号互动](doc/headless_account.md)。
+- NAS、WebDAV 和 App 设置也可以由脚本和 AI 查看和修改，见 [Headless 设置命令](doc/headless_settings.md)。
+- 脚本和 AI 还可以删除、导入、导出本地漫画，暂停和排序下载，见 [Headless 本地书库与下载](doc/headless_library.md)。
 
 ## 下载与安装
 
@@ -106,9 +109,15 @@ Android 的 release 构建产出未签名的 APK，需要用自己的密钥签�
 - [OPDS 服务与远程书库](doc/opds_and_remote_library.md)
 - [Headless 漫画源登录](doc/headless_auth.md)
 - [AI 接入 Headless](doc/headless_ai.md)
+- [Headless 管理命令](doc/headless_manage.md)
+- [Headless 设置命令：NAS、WebDAV 与 App 设置](doc/headless_settings.md)
+- [任务结果推送](doc/task_notify.md)
+- [Headless 网络收藏、评论、点赞与评分](doc/headless_account.md)
+- [Headless 本地书库、下载队列、历史与图片收藏](doc/headless_library.md)
 - [下载队列](doc/downloads.md)
 - [本地书库、下载位置与 NAS 页面](doc/library_ui.md)
 - [启动与故障诊断](doc/startup.md)
+- [数据损坏与恢复](doc/data_recovery.md)
 - [导入漫画与恢复本地下载](doc/import_comic.md)（含[旧版重复章节清理方法](doc/import_comic.md#清理旧版扫描产生的重复章节)）
 
 ## AI 辅助开发声明

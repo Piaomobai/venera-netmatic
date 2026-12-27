@@ -2,6 +2,68 @@
 
 [简体中文](CHANGELOG.md) | **English**
 
+## Unreleased
+
+### Fixes
+
+- **SMB crash**: the app crashed when an SMB server stopped responding, for example when a phone left the home network while connected. It now reports a timeout, and works again after reconnecting.
+- **Sync overwriting reading progress**: records read on this device and not yet uploaded were lost when another device's backup was downloaded. They are now kept and uploaded afterwards; see [Reading records on two devices](doc/webdav_sync.en.md#reading-records-on-two-devices).
+- **Lost upload answer**: when a backup was stored but the answer was lost with the connection, uploads kept reporting a newer backup on the server, and the automatic download at the next start overwrote newer progress with it. The app now recognizes its own upload.
+- **Leftovers on the server**: `*.venera.uploading` files from interrupted uploads were never removed.
+
+## 2.8.11
+
+### Fixes
+
+- **Restore local downloads**: restoring after the local library list was damaged numbered the comics anew in folder order, so favorites and history opened other comics and downloads became local comics; Headless `library restore` did the same. Comics now keep their id and source.
+- **Reading history**: after returning from the reader, the history list could still show an earlier page.
+- **Import**: a comic in the EhViewer downloads whose folder is gone now counts as a failed import.
+- **Large pages**: through the resident service (HTTP API, MCP), reading a page of roughly 780 KB to 1.2 MB answered `result_too_large`; it is now returned.
+- **AVIF images**: some AVIF files, such as those from hitomi.la, were not recognized: Headless `comic image` answered "not a recognizable image" and downloaded pages had no extension. They are now handled as AVIF, and MCP returns a text note for image types a client cannot display.
+- **Sources with a broken page count**: a search failed altogether in Headless when the source computed a total page count that is not a number; it now counts as unknown.
+- **Linux without a system language**: in Docker and other environments with no `LANG`, every MangaDex title was empty; such a system is now treated as English.
+- **MangaDex**: searching and reading were stopped by MangaDex's bot challenge page, which refuses a User-Agent that imitates a browser; requests to MangaDex now carry the app's own name.
+- **Imported comics**: in Headless, `comic get` and `comic chapters` (MCP `venera_comic`) answered "comic source not found" for a `local` comic; they now read the local library. A wrong chapter ID is reported as a wrong argument instead of a missing source.
+- **Damaged databases**: with a damaged reading history, favorites, or local library list, the home page showed only a database error, and an emptied one was opened as brand-new data. The original is now renamed and kept, the app stays usable, and the home page offers to restore from WebDAV, restore local downloads, import a backup, or save the original.
+- **Locked database, full storage**: the home page could not open in either case. It now opens, the original is left as it is, and a restart after resolving the cause brings everything back.
+- **Sync**: while history or favorites are unavailable, WebDAV uploads, automatic sync, and the NAS app data backup are paused.
+- **Damaged settings**: when the settings file is damaged and has no backup, the home page says that the defaults are in use and where the original is kept. An undamaged `implicitData.json` (sorting and grouping of the local page and so on) is left as it is.
+- **Damaged download queue**: when the download queue file could not be read, no more downloads could be added, and every Headless command and the resident service failed to start. The original is now renamed and kept, the queue starts empty, and the home page and `data status` say so.
+- **Headless with data it cannot open**: a locked or full-disk cookie or schedule database now returns `data_unavailable`; a damaged settings file without a backup now falls back to the defaults, keeping the original, instead of failing every command.
+- **HTTP API**: when the request record cannot be written to disk, the response is 503 `persistence_failed`, not a bad request.
+- **Comic folder**: when the record of the folder location cannot be read, the prompt says so; choose the folder again.
+- **Accessibility**: the icon buttons of the side bar have names that screen readers can read.
+- **Linux**: opening the reader no longer logs a battery exception on a system without a D-Bus system bus.
+- **Follow updates**: while the favorites database was damaged or unavailable, the chosen follow-updates folder was cleared from the settings.
+- **Search**: a multi-select search option without a default showed an error on the search page, and the default of a single-value option arrived wrapped in quotes.
+- **Downloads**: "Move To First" on a task that had just finished raised an error.
+- **Linux**: "Share" in the reader did nothing and now saves the file; text is copied to the clipboard when the system cannot share it.
+- **Window size**: on a busy computer the size saved could be the one from before a change (1280x720 on Linux), and was used at the next launch.
+- **Import**: the reason an import failed, such as a damaged archive, was covered by "Imported 0 comics".
+- **Import**: importing from folders or EhViewer, or restoring local downloads, stopped at the first comic that could not be read or copied. That comic is now skipped, the others are imported, and the number of failures is shown.
+- **Export**: exporting app data left a temporary file in the cache, and the loading dialog stayed open when the export failed.
+- **Reader and interface**: long-press zoom, menu actions that finish after their page is closed, and covers that fail to load no longer leave unhandled exceptions.
+- **Comic details page**: the like button told the comic source to unlike when liking, and the reverse. JM and Picacg in the known source list are not affected.
+
+### New
+
+- Headless commands `data status` and `data dismiss`; see [Damaged data and recovery](doc/data_recovery.en.md).
+- **Headless management commands**, available in the CLI, HTTP API, MCP, and Docker; see [Headless management commands](doc/headless_manage.en.md):
+  - Favorites: `favorites add/remove/move/find` and `favorites create-folder/delete-folder/rename-folder` change the same local favorites as the app.
+  - Reading history: `history remove`.
+  - Comic sources: `sources available` shows the source list with installed and update state; `sources install/update/remove` work by key. The HTTP API and MCP accept only keys from the list; `--url` is limited to the one-shot CLI.
+  - Explore pages: `explore list/get`.
+  - Comic pages: `comic pages` lists a chapter's images, and `comic image` returns one page, resized when too large; downloaded chapters are read from local files. The MCP tool `venera_comic_image` returns the picture itself, so AI models with vision can look at it.
+  - Follow updates: `updates status` sums up comics with new chapters, never checked, due, or without their source; `updates mark-read` clears update marks; the `updatesubscribe` result now has `failures`, the comics that could not be checked.
+- **Result notifications**: when a scheduled task fails or finishes, or follow updates find new chapters, a message can go to ntfy, Telegram, Bark, or a generic webhook. Set it at the top right of the scheduled task page on every platform, or with `notify get/set/test/clear` in Headless and Docker (the HTTP API and MCP take the address in `secrets`); the setting is not synced over WebDAV. See [Result notifications](doc/task_notify.en.md).
+- **AI and API clients can log in**: comic source login, and adding a Komga, Kavita, or OPDS library that needs a password, work through the MCP `venera_command` tool or `/v1/commands`, with the password in `secrets`.
+- **Login page**: when an AI needs to log in to a comic source, the gateway returns a one-time web link valid for 10 minutes. The account and password, or the cookies, are typed in the browser and never pass through the AI. MCP clients with URL mode elicitation ask directly whether to open it. See [Typing the password on a web page](doc/headless_auth.en.md#typing-the-password-on-a-web-page-when-an-ai-asks-to-log-in).
+- **Read-only tokens**: the MCP tool list includes download queue queries and query commands, and `help` lists only the commands the token may use.
+- **help**: over the resident service, `help` no longer lists the credential options that only a one-shot CLI accepts, and says which commands take `secrets`.
+- **Headless account features**: scripts, the HTTP API and MCP can read and change account content on comic source websites: network favorites and their folders (`network-favorites`), comic and chapter comments (`comments`), comic likes and ratings (`comic like` / `unlike` / `rate`). `sources list` shows what each source supports. See [Headless account features](doc/headless_account.en.md). Write commands are never retried automatically; an unclear result returns `outcome_unknown`, so a comment is not posted twice.
+- **Manage NAS and settings with AI**: Headless can add, change, and remove NAS connections, configure WebDAV sync, and read and write app and comic source settings. See [Headless settings commands](doc/headless_settings.en.md).
+- **Headless local library and downloads**: scripts, the HTTP API and MCP can check disk space, delete, import and export (CBZ, PDF, EPUB) local comics, pause a single download and reorder the queue, clear reading history, manage image favorites, and sync one comic to NAS (`nas upload <connectionId> <source> <comicId>`). Commands that delete need `--yes`. See [Headless local library and downloads](doc/headless_library.en.md).
+
 ## 2.8.10+37 — 2026-12-25
 
 ### Fixes

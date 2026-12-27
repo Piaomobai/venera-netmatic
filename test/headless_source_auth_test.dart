@@ -12,6 +12,8 @@ class AuthSource implements ComicSource {
   @override
   String get key => 'fixture';
   @override
+  String get name => 'Fixture';
+  @override
   Map<String, dynamic> data = {
     'settings': {'api': 'fixture'},
     'cache': 'old',

@@ -266,6 +266,14 @@ class ComicSource {
 
   (DateTime, Object, StackTrace)? _initFailure;
 
+  /// How long a hook that finished without reaching its website is kept before
+  /// it is run again.
+  static Duration initRefreshDelay = const Duration(minutes: 5);
+
+  /// Set when the hook finished but a request in it failed. Scripts fall back
+  /// to built-in values then, such as a list of domains that may be outdated.
+  DateTime? _incompleteSince;
+
   /// Waits for the optional JavaScript `init()` hook exactly once.
   ///
   /// Source hooks are started when the source is registered with
@@ -280,16 +288,30 @@ class ComicSource {
       );
     }
     final existing = _initialization;
-    if (existing != null) return existing;
+    final incomplete = _incompleteSince;
+    if (existing != null) {
+      if (incomplete == null ||
+          DateTime.now().difference(incomplete) < initRefreshDelay) {
+        return existing;
+      }
+      _incompleteSince = null;
+      // The source already works with its fallbacks, so another failure here
+      // is not the caller's.
+      return _initialization = _runInitHook().catchError((
+        Object error,
+        StackTrace stack,
+      ) {
+        _incompleteSince = DateTime.now();
+        Log.error('ComicSource', 'Failed to initialize $key: $error', stack);
+      });
+    }
     final failure = _initFailure;
     if (failure != null &&
         DateTime.now().difference(failure.$1) < initRetryDelay) {
       return Future<void>.error(failure.$2, failure.$3);
     }
     if (!_hasInitHook) return _initialization = Future<void>.value();
-    final attempt = Future<void>.sync(
-      () async => await JsEngine().runCode('ComicSource.sources.$key.init()'),
-    );
+    final attempt = _runInitHook();
     _initialization = attempt;
     // A failed hook (offline at start-up, a timeout, Cloudflare) must not
     // disable the source until restart, but callers that arrive right after,
@@ -301,6 +323,14 @@ class ComicSource {
       }
     });
     return attempt;
+  }
+
+  Future<void> _runInitHook() async {
+    final failed = JsEngine().failedRequests(key);
+    await JsEngine().runCode('ComicSource.sources.$key.init()');
+    if (JsEngine().failedRequests(key) > failed) {
+      _incompleteSince = DateTime.now();
+    }
   }
 
   Future<void> loadData() async {
@@ -701,7 +731,11 @@ class SearchOptions {
 
   const SearchOptions(this.options, this.label, this.type, this.defaultVal);
 
-  String get defaultValue => defaultVal ?? options.keys.firstOrNull ?? "";
+  /// A multi-select value is a JSON list, and none selected is valid. The
+  /// other types always have one value selected.
+  String get defaultValue =>
+      defaultVal ??
+      (type == 'multi-select' ? '[]' : options.keys.firstOrNull ?? "");
 }
 
 typedef CategoryComicsLoader =

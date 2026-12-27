@@ -17,6 +17,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from headless_service_smoke import ready
 
@@ -291,6 +292,39 @@ def main():
             result = wait(submit(['search', 'picacg', 'after-old-query']))
             assert result['result']['data']['items'][0]['title'] == 'bob:after-old-query'
             record('account replacement waits for timed-out source promises')
+
+            wait(auth('logout'))
+            code, started = call('/v1/login-links', {'sourceKey': 'picacg'})
+            assert code == 200 and started['data']['status'] == 'waiting', started
+            login_url = started['data']['loginUrl']
+            def login_state(wait_seconds=0):
+                code, response = call(f"/v1/login-links/{started['data']['loginId']}?wait={wait_seconds}")
+                assert code == 200, response
+                outputs.append(json.dumps(response))
+                return response['data']
+            def fill_page(user, password):
+                # The browser holds no API token: only the address opens the page.
+                form = urllib.parse.urlencode({'method': 'password', 'username': user, 'password': password}).encode()
+                with urllib.request.urlopen(login_url, form, timeout=10) as response:
+                    outputs.append(response.read().decode())
+            with urllib.request.urlopen(login_url, timeout=10) as response:
+                page = response.read().decode()
+            assert 'type="password"' in page and token not in page, page
+            fill_page('alice', 'private-failed-password')
+            for _ in range(20):
+                state = login_state(1)
+                if state['status'] == 'waiting': break
+            assert state['lastError']['code'] == 'authentication_failed', state
+            fill_page('alice', AuthApi.users['alice'])
+            for _ in range(20):
+                state = login_state(1)
+                if state['status'] != 'logging_in': break
+            assert state['status'] == 'logged_in', state
+            result = wait(submit(['search', 'picacg', 'web-login']))
+            assert result['result']['data']['items'][0]['title'] == 'alice:web-login'
+            code, response = call('/v1/login-links', {'sourceKey': 'picacg'})
+            assert response['data'].get('alreadyLoggedIn'), response
+            record('one-time login page: wrong password can be retried, then the source is logged in')
 
             wait(auth('logout'))
             crashed = auth('login', 'slow')

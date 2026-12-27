@@ -11,13 +11,31 @@ const HeadlessSourceRuntime = {
         return new Error('authentication_failed');
     },
 
+    // Only the host and the kind of failure: the address and the raw error can
+    // carry account tokens in their path or query.
+    unreachable(url, error) {
+        const host = /^[a-z][a-z0-9+.-]*:\/\/(?:[^\/?#@]*@)?([^\/?#\s{}]+)/i.exec(String(url))?.[1];
+        const text = String(error).toLowerCase().replace(/[a-z][a-z0-9+.-]*:\/\/[^\s)]*/g, '');
+        const reason = [
+            [/dns|failed to lookup|name or service not known|resolve host/, 'DNS lookup failed'],
+            [/certificate/, 'certificate not accepted'],
+            [/refused/, 'connection refused'],
+            [/reset/, 'connection reset'],
+            [/unreachable/, 'network unreachable'],
+            [/timed? ?out|timeout/, 'timed out'],
+            [/handshake|tls|ssl/, 'TLS handshake failed'],
+            [/proxy/, 'proxy connection failed'],
+        ].find(([pattern]) => pattern.test(text))?.[1] ?? 'connection failed';
+        return new Error(`auth_network_error {${host ? `${host}: ` : ''}${reason}}`);
+    },
+
     network(reference) {
         const network = Object.create(Network);
         const request = async (method, url, headers, data, extra, bytes) => {
             const source = reference.source;
             const response = await sendMessage({method: 'http', http_method: method,
                 url, headers, data, extra, bytes, source_key: source?.key});
-            if (response.error) throw new Error('auth_network_error');
+            if (response.error) throw HeadlessSourceRuntime.unreachable(url, response.error);
             const api = source?.key === 'picacg' ? source.loadSetting('base_url') : null;
             const isPicaApi = api && url.startsWith(api.replace(/\/$/, '') + '/');
             if (isPicaApi && url.includes('/auth/sign-in')) {
@@ -31,7 +49,7 @@ const HeadlessSourceRuntime = {
                 const retry = await sendMessage({method: 'http', http_method: method,
                     url, headers: {...headers, authorization: source.loadData('token')},
                     data, extra, bytes, source_key: source.key});
-                if (retry.error) throw new Error('auth_network_error');
+                if (retry.error) throw HeadlessSourceRuntime.unreachable(url, retry.error);
                 if (retry.status === 401) {
                     source.saveData('__headlessAuth', {state: 'expired'});
                     throw new Error('authentication_required');

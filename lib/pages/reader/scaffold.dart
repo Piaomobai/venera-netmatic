@@ -963,7 +963,12 @@ class _BatteryWidgetState extends State<_BatteryWidget> {
   void initState() {
     super.initState();
     _battery = Battery();
-    _checkBatteryAvailability();
+    // On Linux without a system bus the plugin's subscription fails outside the
+    // future it returns, so only a zone can catch it.
+    runZonedGuarded(
+      _checkBatteryAvailability,
+      (error, _) => Log.info('Reader', 'Battery is not available: $error'),
+    );
   }
 
   void _checkBatteryAvailability() async {

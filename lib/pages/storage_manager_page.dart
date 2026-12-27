@@ -490,7 +490,7 @@ class _StorageManagerPageState extends State<StorageManagerPage> {
       options: labels,
       initialIndex: _sort.index,
     );
-    if (index == null) {
+    if (index == null || !mounted) {
       return;
     }
     setState(() => _sort = _SortMode.values[index.clamp(0, 2)]);

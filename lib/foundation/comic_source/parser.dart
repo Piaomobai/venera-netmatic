@@ -83,6 +83,32 @@ const List<JmPromotedRanking> jmPromotedRankings = <JmPromotedRanking>[
   JmPromotedRanking("promote_another", "其他更新", <String>["其他更新"]),
 ];
 
+/// A script that computes its page count from a missing field returns NaN.
+/// That means "unknown", and NaN cannot be written to JSON.
+Object? _pageCount(Object? value) =>
+    value is double && !value.isFinite ? null : value;
+
+/// Reads the options of a source, each written as `value-text`.
+///
+/// Several options that start with `-` would all have the empty value and only
+/// the last would be left. Their value then begins with the dash, as in
+/// `-views-Most viewed`.
+LinkedHashMap<String, String> parseSourceOptions(List? options) {
+  final texts = [
+    for (final option in options ?? const [])
+      if (option is String && option.contains('-')) option,
+  ];
+  final signed = texts.where((e) => e.startsWith('-')).length > 1;
+  // ignore: prefer_collection_literals
+  final map = LinkedHashMap<String, String>();
+  for (final text in texts) {
+    var split = text.indexOf('-', signed && text.startsWith('-') ? 1 : 0);
+    if (split < 0) split = 0;
+    map[text.substring(0, split)] = text.substring(split + 1);
+  }
+  return map;
+}
+
 class ComicSourceParser {
   /// comic source key
   String? _key;
@@ -245,6 +271,9 @@ class ComicSourceParser {
     return source;
   }
 
+  String _errorText(Object error) =>
+      JsEngine().describeError(_key!, error.toString());
+
   _checkKeyValidation() {
     // 仅允许数字和字母以及下划线
     if (!_key!.contains(RegExp(r"^[a-zA-Z0-9_]+$"))) {
@@ -292,7 +321,7 @@ class ComicSourceParser {
           return const Res(true);
         } catch (e, s) {
           Log.error("Network", "$e\n$s");
-          return Res.error(e.toString());
+          return Res.error(_errorText(e));
         }
       };
     }
@@ -408,7 +437,7 @@ class ComicSourceParser {
             );
           } catch (e, s) {
             Log.error("Data Analysis", "$e\n$s");
-            return Res.error(e.toString());
+            return Res.error(_errorText(e));
           }
         };
       } else if (type == "multiPageComicList") {
@@ -423,11 +452,11 @@ class ComicSourceParser {
                   res["comics"].length,
                   (index) => Comic.fromJson(res["comics"][index], _key!),
                 ),
-                subData: res["maxPage"],
+                subData: _pageCount(res["maxPage"]),
               );
             } catch (e, s) {
               Log.error("Network", "$e\n$s");
-              return Res.error(e.toString());
+              return Res.error(_errorText(e));
             }
           };
         } else {
@@ -445,7 +474,7 @@ class ComicSourceParser {
               );
             } catch (e, s) {
               Log.error("Network", "$e\n$s");
-              return Res.error(e.toString());
+              return Res.error(_errorText(e));
             }
           };
         }
@@ -470,7 +499,7 @@ class ComicSourceParser {
             );
           } catch (e, s) {
             Log.error("Data Analysis", "$e\n$s");
-            return Res.error(e.toString());
+            return Res.error(_errorText(e));
           }
         };
       } else if (type == 'mixed') {
@@ -498,10 +527,10 @@ class ComicSourceParser {
                 );
               }
             }
-            return Res(list, subData: res['maxPage']);
+            return Res(list, subData: _pageCount(res['maxPage']));
           } catch (e, s) {
             Log.error("Network", "$e\n$s");
-            return Res.error(e.toString());
+            return Res.error(_errorText(e));
           }
         };
       }
@@ -630,16 +659,7 @@ class ComicSourceParser {
     if (_checkExists("categoryComics.optionList")) {
       options = <CategoryComicsOptions>[];
       for (var element in _getValue("categoryComics.optionList") ?? []) {
-        LinkedHashMap<String, String> map = LinkedHashMap<String, String>();
-        for (var option in element["options"]) {
-          if (option.isEmpty || !option.contains("-")) {
-            continue;
-          }
-          var split = option.split("-");
-          var key = split.removeAt(0);
-          var value = split.join("-");
-          map[key] = value;
-        }
+        final map = parseSourceOptions(element["options"]);
         options.add(
           CategoryComicsOptions(
             element["label"] ?? "",
@@ -674,16 +694,7 @@ class ComicSourceParser {
                 "Invalid option data:\nExpected: Map\nGot: ${element.runtimeType}",
               );
             }
-            LinkedHashMap<String, String> map = LinkedHashMap<String, String>();
-            for (var option in element["options"] ?? []) {
-              if (option.isEmpty || !option.contains("-")) {
-                continue;
-              }
-              var split = option.split("-");
-              var key = split.removeAt(0);
-              var value = split.join("-");
-              map[key] = value;
-            }
+            final map = parseSourceOptions(element["options"] ?? []);
             options.add(
               CategoryComicsOptions(
                 element["label"] ?? "",
@@ -698,23 +709,16 @@ class ComicSourceParser {
           return Res(options);
         } catch (e) {
           Log.error("Data Analysis", "Failed to load category options.\n$e");
-          return Res.error(e.toString());
+          return Res.error(_errorText(e));
         }
       };
     }
 
     RankingData? rankingData;
     if (_checkExists("categoryComics.ranking")) {
-      var options = <String, String>{};
-      for (var option in _getValue("categoryComics.ranking.options")) {
-        if (option.isEmpty || !option.contains("-")) {
-          continue;
-        }
-        var split = option.split("-");
-        var key = split.removeAt(0);
-        var value = split.join("-");
-        options[key] = value;
-      }
+      final options = parseSourceOptions(
+        _getValue("categoryComics.ranking.options"),
+      );
       Future<Res<List<Comic>>> Function(String option, int page)? load;
       Future<Res<List<Comic>>> Function(String option, String? next)?
       loadWithNext;
@@ -730,11 +734,11 @@ class ComicSourceParser {
                 res["comics"].length,
                 (index) => Comic.fromJson(res["comics"][index], _key!),
               ),
-              subData: res["maxPage"],
+              subData: _pageCount(res["maxPage"]),
             );
           } catch (e, s) {
             Log.error("Network", "$e\n$s");
-            return Res.error(e.toString());
+            return Res.error(_errorText(e));
           }
         };
       } else {
@@ -753,7 +757,7 @@ class ComicSourceParser {
             );
           } catch (e, s) {
             Log.error("Network", "$e\n$s");
-            return Res.error(e.toString());
+            return Res.error(_errorText(e));
           }
         };
       }
@@ -809,11 +813,11 @@ class ComicSourceParser {
               res["comics"].length,
               (index) => Comic.fromJson(res["comics"][index], _key!),
             ),
-            subData: res["maxPage"],
+            subData: _pageCount(res["maxPage"]),
           );
         } catch (e, s) {
           Log.error("Network", "$e\n$s");
-          return Res.error(e.toString());
+          return Res.error(_errorText(e));
         }
       },
       rankingData: rankingData,
@@ -861,33 +865,36 @@ class ComicSourceParser {
         (res["comics"] as List).length,
         (index) => Comic.fromJson((res["comics"] as List)[index], _key!),
       );
-      return Res(comics, subData: res["maxPage"] ?? 1);
+      return Res(comics, subData: _pageCount(res["maxPage"]) ?? 1);
     } catch (e, s) {
       Log.error("Network", "$e\n$s");
-      return Res.error(e.toString());
+      return Res.error(_errorText(e));
     }
+  }
+
+  /// The value passed to `load`: a multi-select takes a JSON list, the other
+  /// types the value itself.
+  String? _searchDefault(Object? type, Object? value) {
+    if (value == null) return null;
+    if (type == 'multi-select') {
+      if (value is List) return jsonEncode(value);
+      final text = value.toString();
+      return text.startsWith('[') ? text : jsonEncode([text]);
+    }
+    return value is String ? value : jsonEncode(value);
   }
 
   SearchPageData? _loadSearchData() {
     if (!_checkExists("search")) return null;
     var options = <SearchOptions>[];
     for (var element in _getValue("search.optionList") ?? []) {
-      LinkedHashMap<String, String> map = LinkedHashMap<String, String>();
-      for (var option in element["options"]) {
-        if (option.isEmpty || !option.contains("-")) {
-          continue;
-        }
-        var split = option.split("-");
-        var key = split.removeAt(0);
-        var value = split.join("-");
-        map[key] = value;
-      }
+      final map = parseSourceOptions(element["options"]);
       options.add(
         SearchOptions(
           map,
           element["label"],
           element['type'] ?? 'select',
-          element['default'] == null ? null : jsonEncode(element['default']),
+          _searchDefault(element['type'], element['default']),
         ),
       );
     }
@@ -908,11 +915,11 @@ class ComicSourceParser {
               res["comics"].length,
               (index) => Comic.fromJson(res["comics"][index], _key!),
             ),
-            subData: res["maxPage"],
+            subData: _pageCount(res["maxPage"]),
           );
         } catch (e, s) {
           Log.error("Network", "$e\n$s");
-          return Res.error(e.toString());
+          return Res.error(_errorText(e));
         }
       };
     } else {
@@ -931,7 +938,7 @@ class ComicSourceParser {
           );
         } catch (e, s) {
           Log.error("Network", "$e\n$s");
-          return Res.error(e.toString());
+          return Res.error(_errorText(e));
         }
       };
     }
@@ -951,7 +958,7 @@ class ComicSourceParser {
         return Res(ComicDetails.fromJson(res));
       } catch (e, s) {
         Log.error("Network", "$e\n$s");
-        return Res.error(e.toString());
+        return Res.error(_errorText(e));
       }
     };
   }
@@ -965,7 +972,7 @@ class ComicSourceParser {
         return Res(List.from(res["images"]));
       } catch (e, s) {
         Log.error("Network", "$e\n$s");
-        return Res.error(e.toString());
+        return Res.error(_errorText(e));
       }
     };
   }
@@ -1034,11 +1041,11 @@ class ComicSourceParser {
                 res["comics"].length,
                 (index) => Comic.fromJson(res["comics"][index], _key!),
               ),
-              subData: res["maxPage"],
+              subData: _pageCount(res["maxPage"]),
             );
           } catch (e, s) {
             Log.error("Network", "$e\n$s");
-            return Res.error(e.toString());
+            return Res.error(_errorText(e));
           }
         }
 
@@ -1063,7 +1070,7 @@ class ComicSourceParser {
             );
           } catch (e, s) {
             Log.error("Network", "$e\n$s");
-            return Res.error(e.toString());
+            return Res.error(_errorText(e));
           }
         }
 
@@ -1091,7 +1098,7 @@ class ComicSourceParser {
             return Res(Map.from(res["folders"]), subData: subData);
           } catch (e, s) {
             Log.error("Network", "$e\n$s");
-            return Res.error(e.toString());
+            return Res.error(_errorText(e));
           }
         }
 
@@ -1106,7 +1113,7 @@ class ComicSourceParser {
             return const Res(true);
           } catch (e, s) {
             Log.error("Network", "$e\n$s");
-            return Res.error(e.toString());
+            return Res.error(_errorText(e));
           }
         };
       }
@@ -1119,7 +1126,7 @@ class ComicSourceParser {
             return const Res(true);
           } catch (e, s) {
             Log.error("Network", "$e\n$s");
-            return Res.error(e.toString());
+            return Res.error(_errorText(e));
           }
         };
       }
@@ -1150,11 +1157,11 @@ class ComicSourceParser {
         """);
         return Res(
           (res["comments"] as List).map((e) => Comment.fromJson(e)).toList(),
-          subData: res["maxPage"],
+          subData: _pageCount(res["maxPage"]),
         );
       } catch (e, s) {
         Log.error("Network", "$e\n$s");
-        return Res.error(e.toString());
+        return Res.error(_errorText(e));
       }
     };
   }
@@ -1171,7 +1178,7 @@ class ComicSourceParser {
           return const Res(true);
         } catch (e, s) {
           Log.error("Network", "$e\n$s");
-          return Res.error(e.toString());
+          return Res.error(_errorText(e));
         }
       }
 
@@ -1198,11 +1205,11 @@ class ComicSourceParser {
         """);
         return Res(
           (res["comments"] as List).map((e) => Comment.fromJson(e)).toList(),
-          subData: res["maxPage"],
+          subData: _pageCount(res["maxPage"]),
         );
       } catch (e, s) {
         Log.error("Network", "$e\n$s");
-        return Res.error(e.toString());
+        return Res.error(_errorText(e));
       }
     };
   }
@@ -1219,7 +1226,7 @@ class ComicSourceParser {
           return const Res(true);
         } catch (e, s) {
           Log.error("Network", "$e\n$s");
-          return Res.error(e.toString());
+          return Res.error(_errorText(e));
         }
       }
 
@@ -1282,7 +1289,7 @@ class ComicSourceParser {
         return Res(List<String>.from(res['thumbnails']), subData: res['next']);
       } catch (e, s) {
         Log.error("Network", "$e\n$s");
-        return Res.error(e.toString());
+        return Res.error(_errorText(e));
       }
     };
   }
@@ -1299,7 +1306,7 @@ class ComicSourceParser {
         return const Res(true);
       } catch (e, s) {
         Log.error("Network", "$e\n$s");
-        return Res.error(e.toString());
+        return Res.error(_errorText(e));
       }
     };
   }
@@ -1316,7 +1323,7 @@ class ComicSourceParser {
         return Res(res is num ? res.toInt() : 0);
       } catch (e, s) {
         Log.error("Network", "$e\n$s");
-        return Res.error(e.toString());
+        return Res.error(_errorText(e));
       }
     };
   }
@@ -1333,7 +1340,7 @@ class ComicSourceParser {
         return Res(res is num ? res.toInt() : 0);
       } catch (e, s) {
         Log.error("Network", "$e\n$s");
-        return Res.error(e.toString());
+        return Res.error(_errorText(e));
       }
     };
   }
@@ -1440,7 +1447,7 @@ class ComicSourceParser {
         return const Res(true);
       } catch (e, s) {
         Log.error("Network", "$e\n$s");
-        return Res.error(e.toString());
+        return Res.error(_errorText(e));
       }
     };
   }
@@ -1460,7 +1467,7 @@ class ComicSourceParser {
           );
         } catch (e, s) {
           Log.error("Network", "$e\n$s");
-          return Res.error(e.toString());
+          return Res.error(_errorText(e));
         }
       },
       (cid, aid) async {
@@ -1471,7 +1478,7 @@ class ComicSourceParser {
           return Res(res as String);
         } catch (e, s) {
           Log.error("Network", "$e\n$s");
-          return Res.error(e.toString());
+          return Res.error(_errorText(e));
         }
       },
     );

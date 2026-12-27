@@ -85,7 +85,7 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
   void onReadEnd() {
     history ??= HistoryManager().find(
       widget.id,
-      ComicType(widget.sourceKey.hashCode),
+      ComicType.fromKey(widget.sourceKey),
     );
     update();
   }
@@ -249,11 +249,11 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
     }
     isAddToLocalFav = LocalFavoritesManager().isExist(
       widget.id,
-      ComicType(widget.sourceKey.hashCode),
+      ComicType.fromKey(widget.sourceKey),
     );
     history = HistoryManager().find(
       widget.id,
-      ComicType(widget.sourceKey.hashCode),
+      ComicType.fromKey(widget.sourceKey),
     );
     return comicSource.loadComicInfo!(widget.id);
   }
@@ -394,7 +394,11 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
                   isActive: isLiked,
                   text:
                       ((data!.likesCount != null)
-                              ? (data!.likesCount! + (isLiked ? 1 : 0))
+                              ? displayedLikes(
+                                  data!.likesCount!,
+                                  likedWhenLoaded: data!.isLiked ?? false,
+                                  isLiked: isLiked,
+                                )
                               : (isLiked ? 'Liked'.tl : 'Like'.tl))
                           .toString(),
                   isLoading: isLiking,
@@ -615,8 +619,9 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
         }
       }
       if (time.contains('T') || time.contains('Z')) {
-        var t = DateTime.parse(time);
-        return t.toString().substring(0, 19);
+        // Sources also write times in words, such as "Today".
+        var t = DateTime.tryParse(time);
+        if (t != null) return t.toString().substring(0, 19);
       }
       return time;
     }
@@ -730,7 +735,11 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
     if (comic.comments == null || comic.comments!.isEmpty) {
       return const SliverPadding(padding: EdgeInsets.zero);
     }
-    return _CommentsPart(comments: comic.comments!, showMore: showComments);
+    return _CommentsPart(
+      comments: comic.comments!,
+      sourceKey: comic.sourceKey,
+      showMore: showComments,
+    );
   }
 
   void _viewCover(BuildContext context) {

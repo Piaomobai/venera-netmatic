@@ -8,6 +8,7 @@ import 'package:venera_netmatic/foundation/scheduler/tasks/incremental_download.
 import 'package:venera_netmatic/foundation/scheduler/tasks/nas_sync.dart';
 import 'package:venera_netmatic/foundation/scheduler/tasks/ranking_monitor.dart';
 import 'package:venera_netmatic/pages/scheduler/task_editor_page.dart';
+import 'package:venera_netmatic/pages/scheduler/webhook_settings.dart';
 import 'package:venera_netmatic/utils/translations.dart';
 
 /// The visual scheduled-task queue.
@@ -108,6 +109,12 @@ class _SchedulerPageState extends State<SchedulerPage> {
                     }
                   },
                 ),
+              Button.icon(
+                key: const Key('scheduler-webhook'),
+                icon: const Icon(Icons.notifications_outlined),
+                tooltip: 'Result notifications'.tl,
+                onPressed: () => showWebhookSettings(context),
+              ),
               Button.icon(
                 key: const Key('scheduler-refresh'),
                 icon: const Icon(Icons.refresh),

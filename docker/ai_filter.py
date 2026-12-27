@@ -16,10 +16,59 @@ READ_COMMANDS = frozenset({
     'ranking options', 'ranking get', 'categories list', 'categories options',
     'categories get', 'tags resolve', 'tags search', 'comic get', 'comic chapters',
     'library list', 'favorites list', 'history list', 'jobs list', 'jobs get',
+    'library size', 'image-favorites list',
+    'network-favorites folders', 'network-favorites list', 'comments list',
+    'data status',
     'downloads list', 'downloads status', 'nas list', 'nas library', 'nas lock',
+    'nas get', 'webdav get', 'settings list', 'settings get',
     'libraries list',
     'scheduler list', 'scheduler types', 'scheduler history',
+    'sources available', 'explore list', 'explore get', 'comic pages',
+    'comic image', 'favorites find', 'updates status', 'notify get',
 })
+
+# Every other command changes data, contacts a server on the user's behalf or
+# runs the worker. A new command must be listed in one of the two sets (checked
+# by tool/headless_gateway_test.py), and is refused to read-only tokens until it
+# is added above.
+WRITE_COMMANDS = frozenset({
+    'service serve', 'sources login', 'sources logout', 'sources verify',
+    'sources reauth', 'downloads start', 'downloads resume', 'downloads stop',
+    'downloads step', 'downloads add', 'downloads run', 'downloads remove',
+    'nas test', 'nas unlock', 'nas upload', 'nas download', 'libraries test',
+    'libraries add', 'libraries refresh', 'libraries remove', 'webdav up',
+    'webdav down', 'data dismiss', 'updatescript all', 'updatesubscribe',
+    'scheduler run', 'scheduler rundue', 'scheduler serve', 'scheduler create',
+    'scheduler update', 'scheduler enable', 'scheduler disable',
+    'scheduler delete', 'sources install', 'sources update', 'sources remove',
+    'favorites add', 'favorites remove', 'favorites move',
+    'favorites create-folder', 'favorites delete-folder',
+    'favorites rename-folder', 'history remove', 'updates mark-read',
+    'notify set', 'notify test', 'notify clear',
+    'network-favorites add', 'network-favorites remove',
+    'network-favorites create-folder', 'network-favorites delete-folder',
+    'comments send', 'comments like', 'comments unlike', 'comments vote',
+    'comic like', 'comic unlike', 'comic rate',
+    'nas add', 'nas update', 'nas remove', 'nas default', 'webdav set',
+    'webdav test', 'webdav clear', 'settings set', 'settings reset',
+    'history clear', 'library delete', 'library import', 'library restore',
+    'library export', 'image-favorites add', 'image-favorites remove',
+    'downloads pause', 'downloads unpause', 'downloads move',
+})
+
+
+def restrict_help(data):
+    """Make a `help` result describe only what a read-only client may run."""
+    if not isinstance(data, dict):
+        return data
+    if isinstance(data.get('commands'), list):
+        data['commands'] = [c for c in data['commands']
+                            if c.get('command') in READ_COMMANDS]
+    elif data.get('command') not in (None, *READ_COMMANDS):
+        data.pop('secrets', None)
+        data['allowed'] = False
+        data['reason'] = 'This client is read-only.'
+    return data
 
 # Keys whose string values are identifiers or URLs and are never redacted.
 _ID_KEYS = frozenset({
@@ -28,7 +77,9 @@ _ID_KEYS = frozenset({
     'command', 'origin', 'priority', 'kind', 'role', 'pagination', 'subId',
     'favoriteId', 'createdAt', 'updatedAt', 'startedAt', 'queueDeadlineAt',
     'executionDeadlineAt', 'stopReason', 'strategy', 'reason', 'language',
-    'uploadTime', 'updateTime', 'lastErrorAt',
+    'uploadTime', 'updateTime', 'lastErrorAt', 'base64', 'mimeType',
+    'imageKey', 'listUrl', 'lastCheckTime',
+    'commentId', 'replyTo', 'chapter', 'favorited', 'avatar',
 })
 
 # Fields kept on every comic when a field whitelist is active.
@@ -272,9 +323,13 @@ class Profile:
 
     def apply_request(self, item):
         """Apply to a request record as returned by the worker `get` op."""
-        if not self.active or not isinstance(item, dict):
+        if not isinstance(item, dict):
             return item
         result = item.get('result')
+        if self.read_only and item.get('command') == 'help' and isinstance(result, dict):
+            restrict_help(result.get('data'))
+        if not self.active:
+            return item
         if isinstance(result, dict):
             if result.get('status') != 'error' and 'data' in result:
                 result['data'] = self.apply(result['data'], item.get('command'))

@@ -107,15 +107,30 @@ class CliDownloadQueue {
   }) async {
     final results = <Map<String, dynamic>>[];
     await flush();
-    for (final task
-        in only == null ? List<DownloadTask>.from(tasks()) : [only]) {
+    final remaining = only == null ? List<DownloadTask>.from(tasks()) : [only];
+    while (true) {
       control.check();
+      // Read the queue again every time: `downloads move`, `pause` and
+      // `unpause` change it while a comic is downloading.
+      final task =
+          (only == null ? tasks().where(remaining.contains) : remaining)
+              .where((task) => !task.held)
+              .firstOrNull;
+      if (task == null) break;
+      remaining.remove(task);
       final id = await jobFor(task);
       await jobs.update(id, 'running');
       final idle = Stopwatch()..start();
       var previousProgress = task.progress;
       var previousActivity = task.activityToken;
       var stalled = false;
+      var heldStop = false;
+      // `downloads pause` stops the task itself. Noted at that moment, because
+      // the task may be unpaused again before it has settled.
+      void noticeHold() {
+        if (task.held) heldStop = true;
+      }
+
       void progress() {
         if (task.speed > 0 ||
             task.progress != previousProgress ||
@@ -128,7 +143,8 @@ class CliDownloadQueue {
           stalled = true;
           task.pause();
         }
-        if (control.cancelled || control.timedOut) task.pause();
+        noticeHold();
+        if (control.cancelled || control.timedOut || heldStop) task.pause();
         report({
           'jobId': id,
           'sourceKey': task.comicType.sourceKey,
@@ -153,6 +169,13 @@ class CliDownloadQueue {
           }
         }
         control.check();
+        if (task.held) {
+          await jobs.update(id, 'paused', errorCode: 'paused_by_user');
+          results.add(_pausedResult(id, task));
+          remaining.add(task);
+          continue;
+        }
+        task.addListener(noticeHold);
         task.resume();
         idle.reset();
         timer = Timer.periodic(
@@ -171,6 +194,13 @@ class CliDownloadQueue {
           control.check();
         }
         final complete = !task.isError && !tasks().contains(task);
+        if (!complete && !task.isError && (heldStop || task.held)) {
+          await jobs.update(id, 'paused', errorCode: 'paused_by_user');
+          results.add(_pausedResult(id, task));
+          // Unpaused before the queue ends, it is downloaded in this run.
+          remaining.add(task);
+          continue;
+        }
         final state = complete ? 'completed' : 'failed';
         final error = complete
             ? null
@@ -210,21 +240,34 @@ class CliDownloadQueue {
         rethrow;
       } finally {
         timer?.cancel();
+        task.removeListener(noticeHold);
       }
     }
     final failures = results.where((e) => e['state'] == 'failed').length;
+    final completed = results.where((e) => e['state'] == 'completed').length;
+    final paused = tasks().where((task) => task.held).length;
     return CliResult(
       {
         'jobs': results,
-        'completed': results.length - failures,
+        'completed': completed,
         'failed': failures,
+        if (paused > 0) 'paused': paused,
       },
       status: failures > 0 ? 'error' : 'success',
       code: failures > 0 ? 'download_failed' : null,
       message: failures > 0
           ? 'Some downloads failed; the queue is saved.'
+          : paused > 0
+          ? 'Download queue completed; paused comics are skipped.'
           : 'Download queue completed.',
       exitCode: failures > 0 ? 1 : 0,
     );
   }
+
+  Map<String, dynamic> _pausedResult(String jobId, DownloadTask task) => {
+    'jobId': jobId,
+    'state': 'paused',
+    'comicId': task.id,
+    'sourceKey': task.comicType.sourceKey,
+  };
 }

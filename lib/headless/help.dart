@@ -9,10 +9,19 @@ const commandSummaries = <String, String>{
   'sources list':
       'Installed sources, search options, capabilities and login state.',
   'sources status': 'Login capability and local session state of a source.',
-  'sources login': 'Log in to a source with a credentials file or stdin.',
+  'sources login': 'Log in to a source.',
   'sources logout': 'Clear the session of a source.',
   'sources verify': 'Check the current session remotely.',
   'sources reauth': 'Log in again with the saved password.',
+  'sources available':
+      'Sources in the configured source list, with installed and update state.',
+  'sources install':
+      'Install a source from the source list by key (--url only in the local CLI).',
+  'sources update': 'Update one installed source script.',
+  'sources remove':
+      'Remove a source script; favorites, history and downloads are kept.',
+  'explore list': 'Explore (home) pages of a source.',
+  'explore get': 'Comics on one explore page.',
   'search': 'Search one source. Add --filter to filter results by tags.',
   'multi-search':
       'Fuzzy multi-tag search across sources with synonyms and local checks.',
@@ -26,9 +35,60 @@ const commandSummaries = <String, String>{
   'tags search': 'Comics for a tag, following the source click rule.',
   'comic get': 'Comic details. Descriptions only with --with-description.',
   'comic chapters': 'Chapter list of a comic.',
+  'comic pages':
+      'Page list of a chapter; downloaded chapters are read from local files.',
+  'comic image':
+      'One page image as base64 (or --output FILE in the local CLI), resized when large.',
   'library list': 'Local library.',
   'favorites list': 'Favorite folders, or comics in --folder.',
+  'favorites add':
+      'Add a comic to a local favorite folder (--folder, or the quick favorite folder).',
+  'favorites remove':
+      'Remove a comic from --folder, or from every folder without --folder.',
+  'favorites move': 'Move a comic from --folder to --to.',
+  'favorites find': 'Folders that contain a comic.',
+  'favorites create-folder': 'Create a local favorite folder.',
+  'favorites delete-folder': 'Delete a favorite folder and the entries in it.',
+  'favorites rename-folder': 'Rename a favorite folder.',
   'history list': 'Reading history and progress.',
+  'history remove': 'Remove one comic from the reading history.',
+  'history clear':
+      'Delete all reading history, or with --unfavorited only that of comics not in favorites. Requires --yes.',
+  'library size':
+      'Disk space used by the library, largest comics first; with a source key and comic ID, by chapter.',
+  'library delete':
+      'Delete a comic or some of its chapters from this device. Requires --yes.',
+  'library import':
+      'Import a CBZ, ZIP, 7Z or CB7 file, or comic folders, from this machine.',
+  'library restore':
+      'Add comics that are in the storage folder but missing from the library.',
+  'library export':
+      'Write one comic as CBZ, PDF or EPUB into exports/ in the data directory (--output: local CLI only).',
+  'image-favorites list': 'Favorited images, by comic.',
+  'image-favorites add':
+      'Favorite one page of an online comic; --chapter picks the chapter.',
+  'image-favorites remove':
+      'Remove favorited images; without --page it requires --yes.',
+  'downloads pause': 'Pause one queued comic; the others go on.',
+  'downloads unpause': 'Let a paused comic download again.',
+  'downloads move': 'Change the order of the download queue.',
+  'network-favorites folders':
+      'Favorite folders on the source website; --comic shows which hold it.',
+  'network-favorites list': 'Comics favorited on the source website.',
+  'network-favorites add': 'Favorite a comic on the source website.',
+  'network-favorites remove': 'Remove a favorite on the source website.',
+  'network-favorites create-folder': 'Create a folder on the source website.',
+  'network-favorites delete-folder':
+      'Delete a folder on the source website. Requires --yes.',
+  'comments list':
+      'Comments of a comic, or of a chapter with --chapter; replies with --reply-to.',
+  'comments send': 'Post a comment or a reply under the logged-in account.',
+  'comments like': 'Like a comment.',
+  'comments unlike': 'Take back a like on a comment.',
+  'comments vote': 'Vote on a comment: up, down, cancel-up or cancel-down.',
+  'comic like': 'Like a comic on the source website.',
+  'comic unlike': 'Take back the like of a comic.',
+  'comic rate': 'Rate a comic from 0 to 10 (10 is five stars).',
   'jobs list': 'CLI job records.',
   'jobs get': 'One job record.',
   'downloads list': 'Saved download queue.',
@@ -39,25 +99,58 @@ const commandSummaries = <String, String>{
   'downloads status': 'Managed download session state.',
   'downloads stop': 'Pause the managed download session.',
   'downloads resume': 'Resume the managed download session.',
-  'nas list': 'NAS connections without credentials.',
+  'nas list': 'NAS connections without passwords.',
+  'nas get': 'One NAS connection without its password.',
+  'nas add':
+      'Add a NAS. Type is webdav, ftp, ftps or smb. Send username and password as credentials.',
+  'nas update':
+      'Change a NAS connection. Omitted fields and the password stay.',
+  'nas remove':
+      'Forget a NAS connection, keeping its files. Requires --yes.',
+  'nas default': 'Use this NAS by default.',
   'nas test': 'Test a NAS connection.',
   'nas library': 'NAS library index.',
   'nas lock': 'Show who holds the NAS write lock, if anyone.',
   'nas unlock':
       'Remove a NAS write lock left by an interrupted device. Requires --yes.',
-  'nas upload': 'Upload the local library to a NAS.',
+  'nas upload':
+      'Upload the local library, or one comic (source key and comic ID), to a NAS.',
   'nas download': 'Download one comic from a NAS.',
   'libraries list':
       'Remote libraries (OPDS, Komga, Kavita) and their source keys, without secrets.',
-  'libraries test': 'Check a remote library and list its libraries or sections.',
-  'libraries add':
-      'Add an OPDS, Komga or Kavita server as a source (secrets as JSON on stdin or a file).',
-  'libraries refresh': 'Reload the library list (categories) of a remote library.',
+  'libraries test':
+      'Check a remote library and list its libraries or sections.',
+  'libraries add': 'Add an OPDS, Komga or Kavita server as a source.',
+  'libraries refresh':
+      'Reload the library list (categories) of a remote library.',
   'libraries remove': 'Remove a remote library, keeping downloaded comics.',
+  'webdav get': 'WebDAV sync configuration without the password.',
+  'webdav set':
+      'Configure WebDAV sync. Send username and password as credentials.',
+  'webdav test': 'Connect to WebDAV and count its backups.',
+  'webdav clear':
+      'Forget the WebDAV server, keeping its backups. Requires --yes.',
+  'settings list':
+      'App settings that scripts may change, or with --source those of a comic source.',
+  'settings get': 'One setting.',
+  'settings set':
+      'Change a setting. Lists and maps are JSON, everything else plain text.',
+  'settings reset': 'Return a setting to its default.',
   'webdav up': 'Upload the app configuration backup.',
   'webdav down': 'Restore the app configuration backup.',
+  'data status': 'Damaged data files that were started over.',
+  'data dismiss': 'Go on without a damaged file, for example history.db.',
   'updatescript all': 'Update all source scripts.',
   'updatesubscribe': 'Check followed comics for updates.',
+  'updates status':
+      'Follow-update overview: new updates, never checked, due and missing sources.',
+  'updates mark-read':
+      'Clear the new-update mark of one comic, or of every comic in the folder.',
+  'notify get': 'Task result webhook settings (the address is not shown).',
+  'notify set':
+      'Send task results to a webhook: generic JSON, ntfy, Telegram or Bark.',
+  'notify test': 'Send a test notification to the webhook.',
+  'notify clear': 'Remove the webhook.',
   'scheduler list': 'Scheduled tasks.',
   'scheduler types': 'Task types and default configuration.',
   'scheduler run': 'Run one task now.',
@@ -78,6 +171,11 @@ const commandArguments = <String, List<String>>{
   'sources logout': ['sourceKey'],
   'sources verify': ['sourceKey'],
   'sources reauth': ['sourceKey'],
+  'sources install': ['sourceKey'],
+  'sources update': ['sourceKey'],
+  'sources remove': ['sourceKey'],
+  'explore list': ['sourceKey'],
+  'explore get': ['sourceKey', 'title'],
   'search': ['sourceKey', 'query'],
   'multi-search': ['tag'],
   'ranking options': ['sourceKey'],
@@ -89,14 +187,57 @@ const commandArguments = <String, List<String>>{
   'tags search': ['sourceKey', 'namespace', 'tag'],
   'comic get': ['sourceKey', 'comicId'],
   'comic chapters': ['sourceKey', 'comicId'],
+  'comic pages': ['sourceKey', 'comicId'],
+  'comic image': ['sourceKey', 'comicId'],
+  'favorites add': ['sourceKey', 'comicId'],
+  'favorites remove': ['sourceKey', 'comicId'],
+  'favorites move': ['sourceKey', 'comicId'],
+  'favorites find': ['sourceKey', 'comicId'],
+  'favorites create-folder': ['name'],
+  'favorites delete-folder': ['name'],
+  'favorites rename-folder': ['name', 'newName'],
+  'history remove': ['sourceKey', 'comicId'],
+  'updates mark-read': ['sourceKey', 'comicId'],
+  'network-favorites folders': ['sourceKey'],
+  'network-favorites list': ['sourceKey'],
+  'network-favorites add': ['sourceKey', 'comicId'],
+  'network-favorites remove': ['sourceKey', 'comicId'],
+  'network-favorites create-folder': ['sourceKey', 'name'],
+  'network-favorites delete-folder': ['sourceKey', 'folderId'],
+  'comments list': ['sourceKey', 'comicId'],
+  'comments send': ['sourceKey', 'comicId', 'text'],
+  'comments like': ['sourceKey', 'comicId', 'commentId'],
+  'comments unlike': ['sourceKey', 'comicId', 'commentId'],
+  'comments vote': ['sourceKey', 'comicId', 'commentId', 'vote'],
+  'comic like': ['sourceKey', 'comicId'],
+  'comic unlike': ['sourceKey', 'comicId'],
+  'comic rate': ['sourceKey', 'comicId', 'rating'],
   'jobs get': ['jobId'],
   'downloads add': ['sourceKey', 'comicId'],
   'downloads remove': ['sourceKey', 'comicId'],
+  'nas get': ['connectionId'],
+  'nas add': ['type', 'name', 'host'],
+  'nas update': ['connectionId'],
+  'nas remove': ['connectionId'],
+  'nas default': ['connectionId'],
+  'webdav set': ['url'],
+  'settings get': ['key'],
+  'settings set': ['key', 'value'],
+  'settings reset': ['key'],
   'nas test': ['connectionId'],
   'nas library': ['connectionId'],
   'nas lock': ['connectionId'],
   'nas unlock': ['connectionId'],
-  'nas upload': ['connectionId'],
+  'nas upload': ['connectionId', 'sourceKey', 'comicId'],
+  'library size': ['sourceKey', 'comicId'],
+  'library delete': ['sourceKey', 'comicId'],
+  'library import': ['path'],
+  'library export': ['sourceKey', 'comicId'],
+  'image-favorites add': ['sourceKey', 'comicId', 'page'],
+  'image-favorites remove': ['sourceKey', 'comicId'],
+  'downloads pause': ['sourceKey', 'comicId'],
+  'downloads unpause': ['sourceKey', 'comicId'],
+  'downloads move': ['sourceKey', 'comicId', 'position'],
   'nas download': ['connectionId', 'sourceKey', 'comicId'],
   'libraries test': ['libraryId'],
   'libraries add': ['type', 'name', 'url'],
@@ -138,7 +279,7 @@ const optionHelp = <String, (String, String)>{
     'integer',
     'Items to skip. With a paged --filter scan, use filter.nextOffset within the returned nextPage.',
   ),
-  'query': ('string', 'Text filter on titles and tags.'),
+  'query': ('string', 'Text filter on titles and tags, or setting names.'),
   'with-description': ('flag', 'Include the description field.'),
   'sources': ('json-array', 'Source keys to search.'),
   'max-queries': ('integer', 'Queries per primary tag (1-8).'),
@@ -166,8 +307,36 @@ const optionHelp = <String, (String, String)>{
     'Seconds a scan may run before returning partial results (1-3600, default 240).',
   ),
   'param': ('string', 'Category parameter from categories list.'),
-  'folder': ('string', 'Favorite folder name.'),
-  'chapters': ('json-array', 'Chapter IDs to download.'),
+  'folder': (
+    'string',
+    'Favorite folder: a local folder name, or a folder ID with network-favorites.',
+  ),
+  'comic': ('string', 'Comic ID whose folders to report.'),
+  'favorite-id': (
+    'string',
+    'favoriteId of the item from network-favorites list, needed by some sources.',
+  ),
+  'sub-id': (
+    'string',
+    'subId from comic get; skips loading the details again.',
+  ),
+  'reply-to': ('string', 'Comment ID to read or write replies of.'),
+  'chapters': ('json-array', 'Chapter IDs to download or delete.'),
+  'keep-files': ('flag', 'Remove from the library but keep the files.'),
+  'keep-records': ('flag', 'Keep favorites and reading history of the comic.'),
+  'type': (
+    'string',
+    'auto, archive, archives (folder of archive files), folder (one comic) or folders (one comic per subfolder).',
+  ),
+  'no-copy': (
+    'flag',
+    'Read imported folders where they are instead of copying them into the library.',
+  ),
+  'ehviewer-db': (
+    'string',
+    'Exported EhViewer database; the path is then its download folder.',
+  ),
+  'unfavorited': ('flag', 'Keep the history of favorited comics.'),
   'nas': ('string', 'NAS connection ID to upload to after downloading.'),
   'enqueue-only': ('flag', 'Only save the queue item; run it later.'),
   'max-attempts': ('integer', 'Attempts per comic (1-20).'),
@@ -178,14 +347,32 @@ const optionHelp = <String, (String, String)>{
   ),
   'max-runtime': ('integer', 'Session limit in seconds, 0 for none.'),
   'max-tasks': ('integer', 'Due tasks to run.'),
-  'name': ('string', 'Task name.'),
+  'name': ('string', 'Task or NAS connection name.'),
+  'port': ('integer', 'Server port (1-65535); 0 for the usual one.'),
+  'path': ('string', 'Folder on the NAS for the library (default Venera).'),
+  'share': ('string', 'SMB share name.'),
+  'domain': ('string', 'SMB domain.'),
+  'smb-encryption': ('string', 'true or false (default true).'),
+  'protocol': ('string', 'webdav, ftp, ftps or smb.'),
+  'host': ('string', 'Server address. WebDAV needs http:// or https://.'),
+  'default': ('flag', 'Also make this the default NAS.'),
+  'test': ('flag', 'Save only if the server can be reached.'),
+  'auto-sync': (
+    'string',
+    'true or false: sync automatically while the app window is open.',
+  ),
+  'disable-sync-fields': (
+    'string',
+    'Comma-separated settings that sync leaves alone.',
+  ),
+  'source': ('string', 'Comic source key, for that source\'s settings.'),
   'config': ('json-object', 'Task configuration.'),
   'schedule': ('json-object', 'Schedule: interval, daily or cron.'),
-  'disabled': ('flag', 'Create the task disabled.'),
+  'disabled': ('flag', 'Create the task (or save the webhook) disabled.'),
   'run-on-start': ('flag', 'Run when the scheduler starts.'),
   'credentials-file': ('string', 'Path to a JSON credentials file.'),
   'credentials-stdin': ('flag', 'Read JSON credentials from stdin.'),
-  'replace': ('flag', 'Replace the logged-in account.'),
+  'replace': ('flag', 'Replace the logged-in account or an existing file.'),
   'socket': ('string', 'Absolute Unix socket path, or tcp://127.0.0.1:PORT.'),
   'ipc-token-file': (
     'string',
@@ -201,9 +388,49 @@ const optionHelp = <String, (String, String)>{
   ),
   'timeout': ('integer', 'Execution limit in seconds.'),
   'queue-timeout': ('integer', 'Queue limit in seconds (service only).'),
+  'url': ('string', 'Source script URL (local CLI only).'),
+  'chapter': (
+    'string',
+    'Chapter ID from comic chapters. Pages and images default to the first; comments use chapter comments; image-favorites remove takes all chapters.',
+  ),
+  'max-width': ('integer', 'Resize the image to at most this width (64-8192).'),
+  'output': (
+    'string',
+    'Local CLI only: file to write (library export also takes a folder; without it, exports/ in the data directory).',
+  ),
+  'create-folder': ('flag', 'Create the folder when it does not exist.'),
+  'to': ('string', 'Target favorite folder.'),
+  'only-new': ('flag', 'Only comics with a new update.'),
+  'webhook': (
+    'string',
+    'Webhook address (http or https). One-shot CLI only; the service takes it '
+        'as a secret.',
+  ),
+  'format': (
+    'string',
+    'notify: generic, ntfy, telegram or bark. library export: cbz (default), pdf or epub.',
+  ),
+  'chat-id': ('string', 'Telegram chat ID.'),
+  'events': (
+    'json-array',
+    'taskFailed, taskSucceeded and/or updatesFound (default taskFailed, updatesFound).',
+  ),
 };
 
 const _hidden = {'downloads step'};
+
+Iterable<String> _options(Set<String> options, bool service) =>
+    options.where((o) => !service || !localOnlyOptions.contains(o));
+
+/// Over the service a secret travels beside the arguments, not as an option.
+Map<String, dynamic> _secrets(String command, bool service) => {
+  if (service && secretCommands[command] != null)
+    'secrets': {
+      'json': secretCommands[command],
+      'how':
+          'Send as the `secrets` object next to `args` (MCP: the secrets argument of venera_command).',
+    },
+};
 
 /// `help` without arguments lists commands; `help <command>` describes one.
 Map<String, dynamic> helpData(
@@ -225,7 +452,7 @@ Map<String, dynamic> helpData(
         exitCode: 2,
       );
     }
-    final options = (spec.$3.toList()..sort());
+    final options = _options(spec.$3, service).toList()..sort();
     return {
       'command': name,
       'description': commandSummaries[name] ?? '',
@@ -242,6 +469,7 @@ Map<String, dynamic> helpData(
             'description': optionHelp[o]?.$2 ?? '',
           },
       ],
+      ..._secrets(name, service),
       'globalOptions': [
         for (final o in ['timeout', if (service) 'queue-timeout'])
           {
@@ -262,7 +490,8 @@ Map<String, dynamic> helpData(
             'description': commandSummaries[e.key] ?? '',
             'minArguments': e.value.$1,
             'maxArguments': e.value.$2,
-            'options': (e.value.$3.toList()..sort()),
+            'options': _options(e.value.$3, service).toList()..sort(),
+            ..._secrets(e.key, service),
           },
     ],
   };

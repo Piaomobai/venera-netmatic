@@ -20,6 +20,9 @@ class Appdata with Init {
   Object? _writeError;
   bool restoring = false;
 
+  /// Neither appdata.json nor its copy could be read.
+  bool unreadable = false;
+
   Future<void> flushPendingData() async {
     while (true) {
       final current = _writes;
@@ -185,6 +188,7 @@ class Appdata with Init {
     "opdsServer",
     "disableSyncFields",
     "deviceId",
+    "taskNotifyWebhook",
   ];
 
   /// Sync data from another device. Reader settings kept for this device
@@ -244,18 +248,8 @@ class Appdata with Init {
     final dataPath = App.isInitialized
         ? App.dataPath
         : (await getApplicationSupportDirectory()).path;
-    final file = File(FilePath.join(dataPath, 'appdata.json'));
-    final json = await readSettingsFile(file);
-    if (json != null) {
-      for (final entry in (json['settings'] as Map<String, dynamic>).entries) {
-        if (entry.value != null) settings[entry.key] = entry.value;
-      }
-      searchHistory = List.from(json['searchHistory']);
-    }
-    if ((settings["deviceId"] as String).isEmpty) {
-      settings._data["deviceId"] = const Uuid().v4();
-      if (App.isInitialized) await saveData(false);
-    }
+    // Read first: a failure below goes on with the defaults, and they must not
+    // replace preferences that are still readable.
     try {
       implicitData =
           await readSettingsFile(
@@ -267,6 +261,24 @@ class Appdata with Init {
       // Never opt back into automatic transfers after a broken preference.
       implicitData = {'webdavAutoSync': false};
       Log.error('Appdata', 'Failed to load implicit data', e);
+    }
+    final file = File(FilePath.join(dataPath, 'appdata.json'));
+    final Map<String, dynamic>? json;
+    try {
+      json = await readSettingsFile(file);
+    } catch (_) {
+      unreadable = true;
+      rethrow;
+    }
+    if (json != null) {
+      for (final entry in (json['settings'] as Map<String, dynamic>).entries) {
+        if (entry.value != null) settings[entry.key] = entry.value;
+      }
+      searchHistory = List.from(json['searchHistory']);
+    }
+    if ((settings["deviceId"] as String).isEmpty) {
+      settings._data["deviceId"] = const Uuid().v4();
+      if (App.isInitialized) await saveData(false);
     }
   }
 }
@@ -371,6 +383,9 @@ class Settings with ChangeNotifier {
   operator [](String key) {
     return _data[key];
   }
+
+  /// The value a fresh install has.
+  dynamic defaultOf(String key) => Settings._create()._data[key];
 
   operator []=(String key, dynamic value) {
     _data[key] = value;

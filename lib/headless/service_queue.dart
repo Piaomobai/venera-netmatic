@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:uuid/uuid.dart';
+import 'account_commands.dart'
+    show accountWriteCommands, keepsAnswerWhenStopped;
 import 'cli.dart';
 import 'jobs.dart';
 import 'policy.dart';
@@ -29,6 +31,9 @@ class ServiceRequest {
 
   /// Client-supplied key; resubmitting the same key returns this request.
   final String? idempotencyKey;
+
+  /// The request came with a password or key, which is only held in memory.
+  bool hadSecrets = false;
 
   // Further client keys assigned when active download drains coalesce.
   // Like the original key, these are private and expire with this record.
@@ -67,7 +72,8 @@ class ServiceRequest {
       isRead &&
       !isEnqueueOnly &&
       !request.command.startsWith('downloads ') &&
-      !request.command.startsWith('sources ');
+      (!request.command.startsWith('sources ') ||
+          request.command == 'sources available');
 
   /// Identical requests of these commands share one execution.
   bool get isCacheable =>
@@ -138,6 +144,7 @@ class ServiceRequest {
       else if (exitCodeWithoutResult != null)
         'exitCode': exitCodeWithoutResult,
       if (idempotencyKey != null) 'idempotencyKey': idempotencyKey,
+      if (hadSecrets) 'hadSecrets': true,
       if (_aliases.isNotEmpty) 'idempotencyAliases': _aliases.toList(),
       'args': request.toArguments(),
     };
@@ -186,6 +193,12 @@ class ServiceQueue {
     'library list',
     'favorites list',
     'history list',
+    'library size',
+    'image-favorites list',
+    'network-favorites folders',
+    'network-favorites list',
+    'comments list',
+    'data status',
     'jobs list',
     'jobs get',
     'downloads list',
@@ -193,7 +206,17 @@ class ServiceQueue {
     'downloads status',
     'downloads stop',
     'downloads resume',
+    // These only mark the queue, so they must not wait behind the download
+    // they are meant to pause or reorder.
+    'downloads pause',
+    'downloads unpause',
+    'downloads move',
     'nas list',
+    'nas get',
+    'webdav get',
+    'webdav test',
+    'settings list',
+    'settings get',
     'nas test',
     'nas library',
     'nas lock',
@@ -202,6 +225,14 @@ class ServiceQueue {
     'scheduler list',
     'scheduler types',
     'scheduler history',
+    'sources available',
+    'explore list',
+    'explore get',
+    'comic pages',
+    'comic image',
+    'favorites find',
+    'updates status',
+    'notify get',
   };
   static const _cacheable = {
     'search',
@@ -215,6 +246,17 @@ class ServiceQueue {
     'tags search',
     'comic get',
     'comic chapters',
+    'explore list',
+    'explore get',
+    'comic pages',
+  };
+
+  /// Account commands carry credentials that are never journaled.
+  static const _accountCommands = {
+    'sources login',
+    'sources logout',
+    'sources verify',
+    'sources reauth',
   };
   static const _background = {
     'nas upload',
@@ -224,6 +266,7 @@ class ServiceQueue {
     'nas lock',
     'nas unlock',
     'webdav up',
+    'webdav test',
   };
   static const _transferWrites = {
     'downloads add',
@@ -233,6 +276,21 @@ class ServiceQueue {
     'nas download',
     'scheduler run',
     'scheduler rundue',
+    // Short favorite/history edits may run beside queries: each database
+    // change is a single synchronous step in the worker isolate.
+    'favorites add',
+    'favorites remove',
+    'favorites move',
+    'favorites create-folder',
+    'favorites rename-folder',
+    'favorites delete-folder',
+    'history remove',
+    'updates mark-read',
+    'notify test',
+    'library import',
+    'library restore',
+    'library export',
+    'image-favorites add',
   };
 
   static CliRequest validate(
@@ -257,22 +315,28 @@ class ServiceQueue {
         'Internal download operation.',
       );
     }
+    if (request.options.keys.any(
+      (k) => k == 'credentials-file' || k == 'credentials-stdin',
+    )) {
+      throw const CliException(
+        'invalid_arguments',
+        'The service does not read credential files. Send a secrets object with the request.',
+        exitCode: 2,
+      );
+    }
+    if (request.options.containsKey('webhook')) {
+      throw const CliException(
+        'invalid_arguments',
+        'A webhook address works like a password. Send it as the request\'s '
+            'secrets object: {"webhook":"https://..."}.',
+        exitCode: 2,
+      );
+    }
     final splitAt = args.indexOf('--');
     final optionTokens = splitAt < 0 ? args : args.sublist(0, splitAt);
     if (request.command == 'service serve' ||
         request.command == 'scheduler serve' ||
-        request.options.keys.any(
-          (k) => [
-            'data-dir',
-            'cache-dir',
-            'socket',
-            'ipc-token-file',
-            'json',
-            'ignore-disheadless-log',
-            'credentials-file',
-            'credentials-stdin',
-          ].contains(k),
-        ) ||
+        request.options.keys.any(localOnlyOptions.contains) ||
         optionTokens.any((a) => a == '--headless' || a == '--help')) {
       throw const CliException(
         'invalid_arguments',
@@ -283,7 +347,10 @@ class ServiceQueue {
     if (request.command == 'sources login' && !allowLogin) {
       throw const CliException(
         'credentials_required',
-        'Use the dedicated source-auth endpoint for login.',
+        'Send the account as the request\'s secrets object: '
+            '{"username","password"} or {"cookies":[...]}. To have the user '
+            'type it in a browser instead, ask the gateway for a login link '
+            '(venera_source_login or POST /v1/login-links).',
         exitCode: 2,
       );
     }
@@ -394,6 +461,7 @@ class ServiceQueue {
       origin: map['origin'] as String? ?? 'api',
       idempotencyKey: map['idempotencyKey'] as String?,
     );
+    r.hadSecrets = map['hadSecrets'] == true;
     r._aliases.addAll(
       (map['idempotencyAliases'] as List? ?? const []).cast<String>(),
     );
@@ -425,8 +493,7 @@ class ServiceQueue {
       r.resultExpired = true;
       r.exitCodeWithoutResult = map['exitCode'] as int?;
     }
-    if (r.request.command.startsWith('sources ') &&
-        !['sources list', 'sources status'].contains(r.request.command) &&
+    if (_accountCommands.contains(r.request.command) &&
         ['queued', 'interrupted'].contains(r.state)) {
       r.state = 'interrupted';
       r.result = const CliResult(
@@ -435,6 +502,30 @@ class ServiceQueue {
         code: 'interrupted',
         message:
             'Account operation interrupted. Check source status and explicitly resubmit; credentials are never journaled.',
+        exitCode: 1,
+      );
+    }
+    if (map['state'] == 'running' &&
+        accountWriteCommands.contains(r.request.command)) {
+      r.result = const CliResult(
+        null,
+        status: 'error',
+        code: 'outcome_unknown',
+        message:
+            'The worker stopped while this change was being sent. Read the current state before sending it again.',
+        exitCode: 1,
+      );
+    }
+    if (r.hadSecrets &&
+        r.result == null &&
+        ['queued', 'interrupted'].contains(r.state)) {
+      r.state = 'interrupted';
+      r.result = const CliResult(
+        null,
+        status: 'error',
+        code: 'interrupted',
+        message:
+            'The worker stopped before this request finished. Check what it changed, then resubmit it with its secrets.',
         exitCode: 1,
       );
     }
@@ -482,6 +573,7 @@ class ServiceQueue {
     List<dynamic> args, {
     String origin = 'api',
     SourceCredentials? credentials,
+    Object? secrets,
     String? idempotencyKey,
   }) async {
     if (_stopping) throw const CliException('stopping', 'Worker is stopping.');
@@ -497,9 +589,32 @@ class ServiceQueue {
     }
     final request = validate(
       args,
-      allowLogin: credentials != null,
+      allowLogin: credentials != null || secrets != null,
       allowInternal: origin == 'download-session',
     );
+    if (secrets != null) {
+      if (!secretCommands.containsKey(request.command) || credentials != null) {
+        throw CliException(
+          'invalid_arguments',
+          '${request.command} takes no secrets.',
+          exitCode: 2,
+        );
+      }
+      // A retry would be matched without comparing the secrets, so a corrected
+      // password would silently return the old result.
+      if (idempotencyKey != null) {
+        throw const CliException(
+          'invalid_arguments',
+          'An idempotency key cannot be used with secrets.',
+          exitCode: 2,
+        );
+      }
+      if (request.command == 'sources login') {
+        credentials = SourceCredentials.parse(secrets);
+      } else {
+        request.secrets = checkSecrets(secrets);
+      }
+    }
     if (idempotencyKey != null && credentials == null) {
       final pending = _aliasWrites[idempotencyKey];
       if (pending != null) await pending;
@@ -582,7 +697,7 @@ class ServiceQueue {
       request,
       origin: origin,
       idempotencyKey: idempotencyKey,
-    );
+    )..hadSecrets = credentials != null || request.secrets != null;
     final nonInteractive = _pending
         .where((r) => r.priority != 'interactive')
         .length;
@@ -809,8 +924,19 @@ class ServiceQueue {
         r.progress = progress;
         r.updatedAt = DateTime.now().toUtc().toIso8601String();
       });
-      r.control.check();
-      if (utf8.encode(jsonEncode(outcome.toJson())).length > 1024 * 1024) {
+      if (!keepsAnswerWhenStopped(
+        r.request.command,
+        outcome.code,
+        outcome.exitCode,
+      )) {
+        r.control.check();
+      }
+      // A page image carries up to 1200 KiB as base64. The gateway still
+      // reads at most 2 MiB for one response, and these are never journaled.
+      final limit = r.request.command == 'comic image'
+          ? 1792 * 1024
+          : 1024 * 1024;
+      if (utf8.encode(jsonEncode(outcome.toJson())).length > limit) {
         throw const CliException(
           'result_too_large',
           'Use a smaller query page.',
@@ -824,6 +950,13 @@ class ServiceQueue {
     final completed = result;
     result = await cliGuard(() async {
       if (completed.code == 'persistence_failed') return completed;
+      if (keepsAnswerWhenStopped(
+        r.request.command,
+        completed.code,
+        completed.exitCode,
+      )) {
+        return completed;
+      }
       r.control.check();
       return completed;
     });
@@ -842,6 +975,7 @@ class ServiceQueue {
 
   Future<void> _finish(ServiceRequest r, CliResult result) async {
     r.request.credentials = null;
+    r.request.secrets = null;
     r._stateDuringSave = r.state;
     r.savingResult = true;
     r.result = result;
@@ -874,7 +1008,7 @@ class ServiceQueue {
       r._queueTimer?.cancel();
     }
     for (final r in _pending.toList()) {
-      if (r.request.command == 'sources login') {
+      if (r.hadSecrets) {
         _pending.remove(r);
         await _finish(
           r,
@@ -882,7 +1016,7 @@ class ServiceQueue {
             null,
             status: 'error',
             code: 'interrupted',
-            message: 'Worker stopped before login. Resubmit credentials.',
+            message: 'Worker stopped before this request ran. Resubmit it.',
             exitCode: 1,
           ),
         );

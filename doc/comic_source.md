@@ -105,7 +105,7 @@ class NewComicSource extends ComicSource {
     }
 ```
 
-漫画源初始化时会调用该函数，可以在这里做初始化工作。
+漫画源初始化时会调用该函数，可以在这里做初始化工作。如果 `init` 执行期间有请求连不上、返回 429 或 5xx，应用会在 5 分钟后下次使用该漫画源时（定时任务、下载和 Headless 命令）再调用一次，所以 `init` 应该可以重复执行。
 
 不使用时请删除该函数。
 
@@ -449,7 +449,7 @@ Headless 登录支持密码和 Cookie 两种方式。登录失败时必须抛出
                 // 类型：select、multi-select、dropdown
                 // select 只有一个选中值
                 // multi-select 可以有多个选中值或没有。`load` 函数会收到由选中值数组组成的 JSON 字符串
-                // dropdown 最多一个选中值。没有选中值时，`load` 函数收到 null
+                // dropdown 只有一个选中值。没有默认值时选中第一项
                 type: "select",
                 // 单个选项用 `-` 分隔值和文字，左边是值，右边是文字
                 options: [

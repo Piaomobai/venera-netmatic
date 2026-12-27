@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:venera_netmatic/foundation/cache_manager.dart';
 import 'package:venera_netmatic/foundation/log.dart';
+import 'package:venera_netmatic/network/images.dart';
 
 abstract class BaseImageProvider<T extends BaseImageProvider<T>>
     extends ImageProvider<T> {
@@ -77,7 +78,7 @@ abstract class BaseImageProvider<T extends BaseImageProvider<T>>
   @override
   ImageStreamCompleter loadImage(T key, ImageDecoderCallback decode) {
     final chunkEvents = StreamController<ImageChunkEvent>();
-    return MultiFrameImageStreamCompleter(
+    final completer = MultiFrameImageStreamCompleter(
       codec: _loadBufferAsync(key, chunkEvents, decode),
       chunkEvents: chunkEvents.stream,
       scale: 1.0,
@@ -89,6 +90,10 @@ abstract class BaseImageProvider<T extends BaseImageProvider<T>>
         );
       },
     );
+    // The page may be gone by the time loading fails. The failure is logged
+    // below either way, so it is not an unhandled one.
+    completer.addEphemeralErrorListener((_, _) {});
+    return completer;
   }
 
   Future<ui.Codec> _loadBufferAsync(
@@ -115,6 +120,8 @@ abstract class BaseImageProvider<T extends BaseImageProvider<T>>
             }
           });
         } on _ImageLoadingStopException {
+          rethrow;
+        } on NoImageUrlException {
           rethrow;
         } catch (e) {
           if (e.toString().contains("Invalid Status Code: 404")) {
@@ -176,7 +183,8 @@ abstract class BaseImageProvider<T extends BaseImageProvider<T>>
       scheduleMicrotask(() {
         PaintingBinding.instance.imageCache.evict(key);
       });
-      Log.error("Image Loading", e, s);
+      // Having no picture is not a failure worth a log entry.
+      if (e is! NoImageUrlException) Log.error("Image Loading", e, s);
       rethrow;
     } finally {
       chunkEvents.close();

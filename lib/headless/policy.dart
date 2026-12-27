@@ -37,6 +37,15 @@ Duration? defaultExecutionTimeout(
   if (['nas upload', 'nas download'].contains(command)) {
     return const Duration(hours: 6);
   }
+  if ([
+    'library import',
+    'library restore',
+    'library export',
+    'library delete',
+  ].contains(command)) {
+    return const Duration(hours: 1);
+  }
+  if (command == 'library size') return const Duration(minutes: 5);
   if (['scheduler run', 'scheduler rundue'].contains(command)) {
     return const Duration(hours: 1);
   }
@@ -48,12 +57,27 @@ Duration? defaultExecutionTimeout(
   ].contains(command)) {
     return const Duration(minutes: 5);
   }
+  if ([
+    'sources install',
+    'sources update',
+    'sources available',
+    'comic image',
+  ].contains(command)) {
+    return const Duration(minutes: 2);
+  }
   // Scans stop on their own --scan-budget (default 240 s) and return what
   // they found; the hard limit leaves room for that partial result.
   if (isScanRequest(command, options)) {
     return const Duration(minutes: 6);
   }
-  if (['nas test', 'nas library', 'nas lock', 'nas unlock'].contains(command)) {
+  if ([
+        'nas test',
+        'nas library',
+        'nas lock',
+        'nas unlock',
+        'webdav test',
+      ].contains(command) ||
+      options.containsKey('test')) {
     return const Duration(minutes: 2);
   }
   return const Duration(minutes: 1);

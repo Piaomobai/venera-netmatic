@@ -301,6 +301,7 @@ class NasLibraryService {
     NasLibraryDownloadProgress? onProgress,
     void Function()? checkCancelled,
   }) => NasManager.instance.withSyncLock(() async {
+    LocalManager().requireCatalog();
     lastDownloadVerified = false;
     checkCancelled?.call();
     final type = comic.comicType;

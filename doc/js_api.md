@@ -115,7 +115,7 @@ AES 函数不处理填充：数据长度必须是 16 字节的整数倍，加密
 
 Network 是一组发送网络请求和管理网络资源的函数。
 
-网络错误（例如超时或无法连接）会抛出异常；HTTP 错误状态码不会，需自行检查 `status`。
+网络错误（例如超时或无法连接）会抛出异常；HTTP 错误状态码不会，需自行检查 `status`。脚本只抛出类似 `Invalid status code: 210` 的错误（以状态码结尾）时，如果该响应是带 `message` 字段的 JSON，应用会把网站的说明附在错误后面。
 
 ### `Network.fetchBytes(method: string, url: string, headers: object, data: ArrayBuffer): Promise<{status: number, headers: object, body: ArrayBuffer}>`
 
@@ -326,7 +326,7 @@ let sum = await compute('(a, b) => a + b', 1, 2)
 ### `APP`
 
 - `APP.version`：应用版本，例如 `2.8.6`；
-- `APP.locale`：当前语言，格式为 `语言_地区`，例如 `zh_CN`；
+- `APP.locale`：当前语言，格式为 `语言_地区`，例如 `zh_CN`。只会是中文或英文，其他系统语言按 `en_US` 返回；
 - `APP.platform`：运行平台，取值为 `android`、`ios`、`windows`、`macos` 或 `linux`。
 
 ## Types

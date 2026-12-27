@@ -7,6 +7,7 @@ import 'package:flutter_saf/flutter_saf.dart';
 import 'package:rhttp/rhttp.dart';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
+import 'package:venera_netmatic/foundation/data_recovery.dart';
 import 'package:venera_netmatic/foundation/js_engine.dart';
 import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/foundation/opds_server/opds_server.dart';
@@ -40,8 +41,10 @@ extension _FutureInit<T> on Future<T> {
 
 /// Loading settings failed, so the app continues with defaults and will save
 /// them over the files. Keep a copy of every settings file first: the data may
-/// only be temporarily unreadable, or fixable by hand.
-Future<void> preserveUnreadableSettings(String dataPath) async {
+/// only be temporarily unreadable, or fixable by hand. Returns the name of the
+/// copy of appdata.json.
+Future<String?> preserveUnreadableSettings(String dataPath) async {
+  String? kept;
   final stamp = DateTime.now().millisecondsSinceEpoch;
   for (final name in ['appdata.json', 'implicitData.json']) {
     for (final candidate in [name, '$name.bak']) {
@@ -49,12 +52,14 @@ Future<void> preserveUnreadableSettings(String dataPath) async {
       try {
         if (await file.exists()) {
           await file.copy('${file.path}.unreadable-$stamp');
+          if (name == 'appdata.json') kept ??= '$candidate.unreadable-$stamp';
         }
       } catch (e, s) {
         Log.error('init', 'Could not keep a copy of $candidate: $e', s);
       }
     }
   }
+  return kept;
 }
 
 Future<void> _loadSettings() async {
@@ -62,8 +67,46 @@ Future<void> _loadSettings() async {
     await appdata.init();
   } catch (e, s) {
     Log.error('init', 'Could not load settings: $e', s);
-    await preserveUnreadableSettings(App.dataPath);
+    final kept = await preserveUnreadableSettings(App.dataPath);
+    if (appdata.unreadable && kept != null) {
+      DataRecovery.instance.reportDamaged('appdata.json', kept);
+    }
   }
+}
+
+/// Like the app, a headless run goes on with the defaults when neither settings
+/// file holds settings, after moving both out of the way. A file that can't
+/// even be read may be fine, so then nothing is changed.
+Future<void> _loadHeadlessSettings() async {
+  try {
+    await appdata.init();
+    return;
+  } catch (e, s) {
+    if (!appdata.unreadable) rethrow;
+    Log.error('init', 'Could not load settings: $e', s);
+  }
+  final files = <File>[];
+  try {
+    for (final name in ['appdata.json', 'appdata.json.bak']) {
+      final file = File(FilePath.join(App.dataPath, name));
+      if (!await file.exists()) continue;
+      await file.readAsBytes();
+      files.add(file);
+    }
+  } on FileSystemException catch (e) {
+    throw DataUnavailableException.of('appdata.json', e);
+  }
+  final stamp = DateTime.now().millisecondsSinceEpoch;
+  String? kept;
+  for (final file in files) {
+    final target = '${file.path}.unreadable-$stamp';
+    await file.rename(target);
+    kept ??= File(target).name;
+  }
+  if (kept != null) {
+    DataRecovery.instance.reportDamaged('appdata.json', kept);
+  }
+  await appdata.init();
 }
 
 Future<void> init() async {
@@ -71,13 +114,19 @@ Future<void> init() async {
   await StartupTrace.track('app folders', App.init());
   StartupTrace.add('restore journal');
   RestoreJournal(App.dataPath).recover();
-  await StartupTrace.track(
-    'cookie database',
-    SingleInstanceCookieJar.createInstance(),
-  );
+  DataRecovery.instance.load(App.dataPath);
+  try {
+    await StartupTrace.track(
+      'cookie database',
+      SingleInstanceCookieJar.createInstance(),
+    );
+  } catch (e) {
+    // Only a headless run gets here; the app goes on without saved logins.
+    throw DataUnavailableException.of('cookie.db', e);
+  }
   if (App.isHeadless) {
     await Rhttp.init();
-    await appdata.init();
+    await _loadHeadlessSettings();
     await AppTranslation.init();
     await TagsTranslation.readData();
     await OpenCC.init();
@@ -86,6 +135,11 @@ Future<void> init() async {
     await App.history.init();
     await App.favorites.init();
     await App.local.init();
+    // A command line run cannot show a warning next to made up empty data.
+    final unavailable = DataRecovery.instance.problems
+        .where((p) => p.kind != DataProblemKind.damaged)
+        .toList();
+    if (unavailable.isNotEmpty) throw DataUnavailableException(unavailable);
     App.local.autoStartDownloads = false;
     await _checkOldConfigs();
     return;

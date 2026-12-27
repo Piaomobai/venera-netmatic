@@ -188,16 +188,13 @@ The credential JSON may contain `apiKey`, `username`, and `password`. When addin
 ./venera_netmatic --headless --json downloads add komga_1a2b3c4d5e <seriesId> --chapters '["<bookId>"]'
 ```
 
-Over the HTTP API / MCP, `libraries list` is a read-only command (available to read-only tokens). `libraries test` (which accesses the server with the saved credentials) and `libraries add/refresh/remove` need a token with write access. Service mode does not accept `--credentials-file`/`--credentials-stdin` (the same security restriction as comic source login), so add servers that need authentication in one of these ways:
-
-1. Add them in the GUI, then import the configuration into the worker with the data directory (see [Docker and the headless service](docker_headless.en.md#configure-comic-sources-and-nas));
-2. Pause the worker and add them with a one-off CLI command, for example in Docker:
+Over the HTTP API / MCP, `libraries list` is a read-only command (available to read-only tokens). `libraries test` (which accesses the server with the saved credentials) and `libraries add/refresh/remove` need a token with write access. Service mode does not accept `--credentials-file`/`--credentials-stdin`; put the credentials in the request's `secrets` object instead (see [Connecting AI to Headless](headless_ai.en.md#logging-in-and-other-commands-that-need-a-password)):
 
 ```bash
-docker compose stop worker
-docker compose run --rm -T --no-deps worker \
-  libraries add komga HomeKomga http://komga:25600 --credentials-stdin < komga.json
-docker compose start worker
+curl -s -H "Authorization: Bearer $(cat /private/api-token)" \
+  -H 'Content-Type: application/json' \
+  -d '{"args":["libraries","add","komga","HomeKomga","http://komga:25600"],"secrets":{"apiKey":"xxxxxxxx"}}' \
+  'http://127.0.0.1:8080/v1/commands?wait=30'
 ```
 
 `localhost` inside a container refers to the container itself. Use the LAN address of Komga/Kavita, or its service name in the same Compose network.

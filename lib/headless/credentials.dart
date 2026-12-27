@@ -163,8 +163,49 @@ class SourceCredentials {
     }
     throw const CliException(
       'credentials_required',
-      'Use --credentials-file or --credentials-stdin. The service requires its dedicated source-auth endpoint.',
+      'Use --credentials-file or --credentials-stdin. Over the service, send a secrets object with the request.',
       exitCode: 2,
     );
   }
+}
+
+/// The secrets of a command in [secretCommands]: the service request's
+/// `secrets` object, or JSON from `--credentials-file` / `--credentials-stdin`.
+/// Null when the caller gave neither.
+Future<Map<String, Object?>?> readSecrets(
+  CliRequest request,
+  CliControl control,
+) async {
+  final given = request.secrets;
+  if (given != null) return given;
+  if (!request.options.containsKey('credentials-file') &&
+      !request.options.containsKey('credentials-stdin')) {
+    return null;
+  }
+  return decodeSecrets(await SourceCredentials.readInput(request, control));
+}
+
+/// A bounded JSON object; anything else is refused without echoing it.
+Map<String, Object?> decodeSecrets(List<int> bytes) {
+  Object? json;
+  try {
+    if (bytes.length <= SourceCredentials.maxBytes) {
+      json = jsonDecode(utf8.decode(bytes));
+    }
+  } catch (_) {}
+  return checkSecrets(json);
+}
+
+Map<String, Object?> checkSecrets(Object? value) {
+  if (value is Map &&
+      value.isNotEmpty &&
+      value.keys.every((k) => k is String) &&
+      utf8.encode(jsonEncode(value)).length <= SourceCredentials.maxBytes) {
+    return Map<String, Object?>.from(value);
+  }
+  throw const CliException(
+    'invalid_credentials',
+    'Provide the secrets as a JSON object of at most 32 KiB.',
+    exitCode: 2,
+  );
 }

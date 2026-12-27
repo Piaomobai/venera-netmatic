@@ -30,6 +30,14 @@ String? get engineUnavailable {
   }
 }
 
+/// The tests share one engine, and the file's `const` cannot be declared twice.
+Future<void> _loadHeadlessRuntime() async {
+  await JsEngine().init();
+  if (JsEngine().runCode('typeof HeadlessSourceRuntime') == 'undefined') {
+    JsEngine().runCode(File('assets/headless_source.js').readAsStringSync());
+  }
+}
+
 String script(String key, {String version = '1.0.0', String body = ''}) =>
     '''
 class Fixture_$key extends ComicSource {
@@ -85,6 +93,20 @@ ComicSource accountSource(LoginFunction? login, Object? account) {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('source options keep every value', () {
+    expect(parseSourceOptions(['-All', 'a-A-1', 'none', '']), {
+      '': 'All',
+      'a': 'A-1',
+    });
+    // "-views" sorts descending. Read as an empty value, only the last stays.
+    expect(parseSourceOptions(['-update-New', '-views-Hot', 'views-Cold']), {
+      '-update': 'New',
+      '-views': 'Hot',
+      'views': 'Cold',
+    });
+    expect(parseSourceOptions(null), isEmpty);
+  });
 
   group('versions from scripts and source lists', () {
     test('short, prefixed or empty versions do not throw', () {
@@ -251,6 +273,104 @@ void main() {
       await dir.delete(recursive: true);
     });
 
+    // Scripts in these tests reach the server with Dart's own client; the
+    // app's client needs a native library that tests do not load.
+    Future<HttpServer> website(
+      Future<void> Function(HttpRequest request) answer,
+    ) async {
+      // The test binding would answer every request with 400 by itself.
+      final overrides = HttpOverrides.current;
+      HttpOverrides.global = null;
+      addTearDown(() => HttpOverrides.global = overrides);
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen(answer);
+      return server;
+    }
+
+    test('an unusual status carries what the website said', () async {
+      var body = '{"message": "Please update the app.\\n"}';
+      var status = 210;
+      final server = await website((request) async {
+        request.response.statusCode = status;
+        request.response.headers.contentType = ContentType.json;
+        request.response.add(utf8.encode(body));
+        await request.response.close();
+      });
+      await sourceFile('a.js').writeAsString(
+        script(
+          'a',
+          body:
+              'comic = {loadEp: async () => { '
+              'let res = await Network.get('
+              '"http://127.0.0.1:${server.port}/", {http_client: "dart:io"}); '
+              'throw `Invalid status code: \${res.status}` }}',
+        ),
+      );
+      await manager.reload();
+      expect(manager.loadErrors, isEmpty);
+      final load = ComicSource.find('a')!.loadComicPages!;
+      var result = await load('1', '1');
+      expect(
+        result.errorMessage,
+        'Invalid status code: 210 (website: Please update the app.)',
+      );
+      // The website's words do not change whether the request is retried.
+      expect(
+        SourceRequestThrottle.isRetryable(
+          'Invalid status code: 502 (website: 404 login)',
+        ),
+        isTrue,
+      );
+      expect(
+        SourceRequestThrottle.isRateLimited(
+          'Invalid status code: 210 (website: rate limit)',
+        ),
+        isFalse,
+      );
+      // A later answer without a message must not repeat the old one.
+      body = '<html></html>';
+      result = await load('1', '1');
+      expect(result.errorMessage, 'Invalid status code: 210');
+    });
+
+    test('a start-up request that failed is made again later', () async {
+      var online = false;
+      final server = await website((request) async {
+        request.response.statusCode = online ? 200 : 503;
+        request.response.write(online ? 'fresh' : '');
+        await request.response.close();
+      });
+      await sourceFile('a.js').writeAsString(
+        script(
+          'a',
+          body:
+              'domain = "built-in"\n    runs = 0\n    '
+              'async init() { this.runs++; let res = await Network.get('
+              '"http://127.0.0.1:${server.port}/", {http_client: "dart:io"}); '
+              'if (res.status === 200) this.domain = res.body }',
+        ),
+      );
+      final delay = ComicSource.initRefreshDelay;
+      addTearDown(() => ComicSource.initRefreshDelay = delay);
+      await manager.reload();
+      final source = ComicSource.find('a')!;
+      Object? value(String name) =>
+          JsEngine().runCode('ComicSource.sources.a.$name');
+      await source.ensureInitialized();
+      expect(value('domain'), 'built-in');
+      online = true;
+      // Callers right after it are not held up by another attempt.
+      await source.ensureInitialized();
+      expect(value('runs'), 1);
+      ComicSource.initRefreshDelay = Duration.zero;
+      await source.ensureInitialized();
+      expect(value('domain'), 'fresh');
+      expect(value('runs'), 2);
+      await source.ensureInitialized();
+      expect(value('runs'), 2);
+    });
+
     test('a source may omit sections and minAppVersion', () async {
       await sourceFile('a.js').writeAsString(script('a'));
       await sourceFile('b.js').writeAsString(
@@ -291,6 +411,26 @@ void main() {
         JsEngine().runCode('ComicSource.sources.a.received'),
         ['comic', 'folder', false, 'favorite'],
       );
+    });
+
+    test('a page count that is not a number counts as unknown', () async {
+      await sourceFile('a.js').writeAsString(
+        script(
+          'a',
+          body:
+              'search = {load: () => ({comics: [], maxPage: 0 / 0}), '
+              'optionList: []}',
+        ),
+      );
+      await manager.reload();
+      final res = await ComicSource.find('a')!.searchPageData!.loadPage!(
+        'x',
+        1,
+        const [],
+      );
+      expect(res.error, isFalse, reason: res.errorMessage);
+      // Headless encodes this value as JSON, which has no NaN.
+      expect(res.subData, isNull);
     });
 
     test('an element node converts to an element', () {
@@ -451,8 +591,7 @@ void main() {
   }, skip: engineUnavailable);
 
   test('a rate limited login is not reported as a wrong password', () async {
-    await JsEngine().init();
-    JsEngine().runCode(File('assets/headless_source.js').readAsStringSync());
+    await _loadHeadlessRuntime();
     String failure(String error) => JsEngine().runCode(
       'HeadlessSourceRuntime.failure(${jsonEncode(error)}, null).message',
     );
@@ -461,5 +600,39 @@ void main() {
     expect(failure('Invalid status code: 503'), 'auth_network_error');
     expect(failure('Request timed out'), 'auth_network_error');
     expect(failure('Invalid password'), 'authentication_failed');
+  }, skip: engineUnavailable);
+
+  test('an unreachable source says which host and why', () async {
+    await _loadHeadlessRuntime();
+    String message(String url, String error) => JsEngine().runCode(
+      'HeadlessSourceRuntime.unreachable('
+      '${jsonEncode(url)}, ${jsonEncode(error)}).message',
+    );
+    // The address can carry a token, so only the host is kept.
+    const url = 'https://user:secret@api.example.com:8443/a/token123?key=abc';
+    expect(
+      message(
+        url,
+        'DioException: [RhttpConnectionException] Connection error. '
+        'URL: $url (error sending request for url ($url): client error '
+        '(Connect): dns error: failed to lookup address information)',
+      ),
+      'auth_network_error {api.example.com:8443: DNS lookup failed}',
+    );
+    for (final (raw, reason) in [
+      ('tcp connect error: Connection refused (os error 111)',
+          'connection refused'),
+      ('[RhttpTimeoutException] Request timed out. URL: $url', 'timed out'),
+      ('DioException [receive timeout]', 'timed out'),
+      ('[RhttpInvalidCertificateException] Invalid certificate. bad URL: $url',
+          'certificate not accepted'),
+      ('something else at $url', 'connection failed'),
+    ]) {
+      expect(
+        message(url, raw),
+        'auth_network_error {api.example.com:8443: $reason}',
+      );
+    }
+    expect(message('', 'x'), 'auth_network_error {connection failed}');
   }, skip: engineUnavailable);
 }

@@ -88,6 +88,44 @@ picacg 登录后自动使用认证接口校验新 token。其他源若提供 `ac
 
 已超时搜索对应的底层 JS Promise 也可能尚未结束。新账号操作会等这些调用结束，防止旧账号的自动续期随后覆盖新账号。
 
+## 在网页上输入密码（AI 请求登录）
+
+AI 客户端要登录漫画源时，网关生成一个登录网页。用户在浏览器里输入账号密码或 Cookie，内容直接交给网关和 worker，不进入 AI 对话。
+
+1. AI 调用 MCP 工具 `venera_source_login`，参数为 `{"sourceKey":"picacg"}`。已经登录时返回 `alreadyLoggedIn`；换号加 `"replace": true`。
+2. 返回 `loginUrl` 和 `loginId`，AI 把链接交给用户。声明支持网址式 elicitation 的客户端（MCP `2025-11-25`，例如 Claude Code）会直接询问是否打开这个网页；每个链接只询问一次，之后用同样参数调用会等待用户最多 20 秒并返回当前状态。
+3. 用户在网页上输入并提交。页面显示登录结果，输错时可以在同一页重试。
+4. AI 用 `{"loginId":"…"}` 再次调用（客户端自行打开网页时，用原来的参数重试），得到 `waiting`、`logging_in`、`logged_in`、`failed` 或 `expired`。
+
+客户端没能打开网页时，AI 加 `"link": true` 取回链接文本。
+
+链接的规则：
+
+- 只对一个漫画源有效，10 分钟后过期（`--login-ttl` 或 `VENERA_LOGIN_TTL`，单位为秒）。
+- 登录成功一次后失效；失败 5 次后失效。
+- 同一个 token 对同一个漫画源只有一个有效链接。网关重启后链接全部失效，重新调用即可。
+- 只读 token 不能生成链接；删除生成链接的 token 文件，链接随之失效。
+- 拿到链接的人可以为这个漫画源提交账号，请只打开自己刚刚让 AI 生成的链接。
+
+页面支持账号密码和 Cookie。只能通过 App 窗口内网页登录的漫画源返回 `interaction_required`。
+
+不经过 MCP 时，可以用 HTTP API 生成和查询链接：
+
+```http
+POST /v1/login-links          {"sourceKey":"picacg","replace":false}
+GET  /v1/login-links/<loginId>?wait=20
+```
+
+### 链接地址
+
+浏览器打开的地址由 `--login-url`（或 `VENERA_LOGIN_URL`）决定，默认是 `http://127.0.0.1:<端口>`，适用于浏览器和网关在同一台机器。网关在 NAS 或另一台服务器上时，选一种方式：
+
+- **SSH 隧道**（不需要改配置）：在浏览器所在的电脑运行 `ssh -L 8080:127.0.0.1:8080 用户@服务器`，直接打开默认链接。
+- **HTTPS 反向代理**：`VENERA_LOGIN_URL=https://nas.example.com`。地址可以带路径前缀（如 `https://nas.example.com/venera`），代理需去掉前缀后转发。
+- **可信局域网的 HTTP**：`VENERA_LOGIN_URL=http://192.168.1.10:8080`，并设置 `VENERA_LOGIN_ALLOW_HTTP=true`（或 `--login-allow-http`）。密码在网络上以明文传输，页面上会提示。不设置时网关拒绝生成链接（`insecure_login_url`）。
+
+网关还需要监听浏览器能访问到的地址：直接运行时用 `--host 0.0.0.0`，Docker Compose 设置 `VENERA_API_BIND=0.0.0.0`（或服务器的局域网 IP）。这会让整个 API 在该网络上可访问，其他接口仍然需要 token。
+
 ## picacg 续期兼容
 
 headless 为 picacg 提供源内的传输适配：API 返回 401 时合并并发重登，使用新 token 重试一次；如果其他请求已经换过 token，直接使用最新 token。搜索、详情、章节等调用因此共用续期流程，避免旧版详情脚本在重登成功后仍抛旧 401。重登被拒绝后标记 `expired`，等待显式操作，避免高频查询反复尝试错误密码。此适配只针对该源配置的 API 地址，不修改磁盘上的源脚本。
@@ -106,6 +144,6 @@ Content-Type: application/json
 
 返回 HTTP 202 和 request ID；通过 `GET /v1/requests/<id>` 等待结果，或 `POST /v1/requests/<id>/cancel` 取消。`action` 支持 `status`、`login`、`logout`、`verify`、`reauth`；只有 login 可携带 credentials/replace。其他动作只需 sourceKey/action，以及可选期限。
 
-普通 `/v1/commands` 可提交状态、退出、校验和重认证命令；登录必须使用专用接口，不能通过命令请求读取 worker 本机凭据文件。API 网关只在内存中转发凭据，worker 的请求日志只记录命令、源和期限。排队中的凭据在取消、过期、完成或关闭时释放；重启后未完成的账号操作标为 `interrupted`，必须显式重提。
+普通 `/v1/commands` 可提交状态、退出、校验和重认证命令。登录也可以走这里：`{"args":["sources","login","picacg"],"secrets":{"username":"账号","password":"密码"}}`，需要换号时在 `args` 加 `--replace`；MCP 用 `venera_command` 传同样的内容，见 [AI 接入 Headless](headless_ai.md#登录与需要密码的命令)。服务模式不读取 worker 本机的凭据文件。API 网关只在内存中转发凭据，worker 的请求日志只记录命令、源和期限。排队中的凭据在取消、过期、完成或关闭时释放；重启后未完成的账号操作标为 `interrupted`，必须显式重提。
 
 为兼容源的自动重登，账号密码/token 保存在 worker 的源数据文件中，Cookie 保存在配置目录的 SQLite 中，均为明文、权限 `0600`；源目录权限 `0700`，写入采用临时文件原子替换。整个配置目录和备份应仅对部署账号开放，不能放进 Git、镜像、普通任务日志或交给 AI。API 密钥只交给可信客户端；远程连接应使用 TLS。

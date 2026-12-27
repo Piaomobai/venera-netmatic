@@ -63,9 +63,11 @@ class _MainPageState extends State<MainPage> {
     showConfirmDialog(
       context: context,
       title: "Storage folder is not accessible".tl,
-      content:
-          "Comics in @path can't be opened. Choose this folder again to restore access. The files in it are kept."
-              .tlParams({'path': lost}),
+      content: lost.isEmpty
+          ? "The saved location of your comic folder can't be read. If you chose your own folder, choose it again. The files in it are kept."
+                .tl
+          : "Comics in @path can't be opened. Choose this folder again to restore access. The files in it are kept."
+                .tlParams({'path': lost}),
       confirmText: "Settings",
       onConfirm: () => context.to(() => const SettingsPage(initialPage: 4)),
     );

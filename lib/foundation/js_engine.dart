@@ -28,10 +28,12 @@ import 'package:venera_netmatic/foundation/js_pool.dart';
 import 'package:venera_netmatic/network/app_dio.dart';
 import 'package:venera_netmatic/network/cookie_jar.dart';
 import 'package:venera_netmatic/network/proxy.dart';
+import 'package:venera_netmatic/network/user_agent.dart';
 import 'package:venera_netmatic/utils/init.dart';
+import 'package:venera_netmatic/utils/request_throttle.dart';
+import 'package:venera_netmatic/utils/translations.dart';
 
 import 'comic_source/comic_source.dart';
-import 'consts.dart';
 import 'log.dart';
 
 class JavaScriptRuntimeException implements Exception {
@@ -57,6 +59,81 @@ class JsEngine with _JSEngineApi, JsUiApi, Init {
   bool _closed = true;
 
   Dio? _dio;
+
+  /// Requests of each source that got no usable answer: no connection, too
+  /// many requests or a server error.
+  final _failedRequests = <String, int>{};
+
+  int failedRequests(String sourceKey) => _failedRequests[sourceKey] ?? 0;
+
+  /// What a website said along with an unusual status, by source and status.
+  final _siteMessages = <(String, int), String>{};
+
+  /// The last answer to each source: its status, and whether it was a web page.
+  final _lastAnswers = <String, (int?, bool)>{};
+
+  void _noteAnswer(String sourceKey, int? status, Object? body) {
+    _lastAnswers[sourceKey] = (
+      status,
+      body is String && body.trimLeft().startsWith('<'),
+    );
+    if (status == null || status == 429 || status >= 500) {
+      _failedRequests[sourceKey] = failedRequests(sourceKey) + 1;
+    }
+    // 210 looks like a success but is how a site like CopyManga refuses.
+    if (status == null || (status >= 200 && status <= 206)) return;
+    var message = '';
+    if (body is String && body.length < 4096) {
+      try {
+        final json = jsonDecode(body);
+        if (json is Map && json['message'] is String) {
+          message = (json['message'] as String)
+              .replaceAll(RegExp(r'\s+'), ' ')
+              .trim();
+        }
+      } on FormatException {
+        // An error page rather than a message.
+      }
+    }
+    if (message.isEmpty) {
+      _siteMessages.remove((sourceKey, status));
+    } else {
+      _siteMessages[(sourceKey, status)] = String.fromCharCodes(
+        message.runes.take(200),
+      );
+    }
+  }
+
+  /// Scripts often report only "Invalid status code: 210". Adds what the
+  /// website said with that status.
+  String describeError(String sourceKey, String error) {
+    if (error.contains('SyntaxError')) {
+      // The script expected data. Say what came instead, the error itself only
+      // names an unexpected character.
+      final (status, isPage) = _lastAnswers[sourceKey] ?? (200, false);
+      final reason = status == null
+          ? "The website did not answer.".tl
+          : status < 200 || status > 299
+          ? "The website refused the request (HTTP @a).".tlParams({
+              "a": status,
+            })
+          : isPage
+          ? "The website answered with a web page instead of data. It may have moved, or need a login."
+                .tl
+          : null;
+      return reason == null ? error : '$reason\n$error';
+    }
+    final lines = error.split('\n');
+    final status = RegExp(
+      r'status(?:\s*code)?\D{0,3}(\d{3})\s*$',
+      caseSensitive: false,
+    ).firstMatch(lines.first)?.group(1);
+    if (status == null) return error;
+    final message = _siteMessages[(sourceKey, int.parse(status))];
+    if (message == null) return error;
+    lines.first = '${lines.first.trimRight()}$siteMessageMark$message)';
+    return lines.join('\n');
+  }
 
   static Future<void> reset() async {
     _cache?.dispose();
@@ -194,7 +271,8 @@ class JsEngine with _JSEngineApi, JsUiApi, Init {
           case "UI":
             return handleUIMessage(Map.from(message));
           case "getLocale":
-            return "${App.locale.languageCode}_${App.locale.countryCode}";
+            final locale = sourceLocale(App.locale);
+            return "${locale.languageCode}_${locale.countryCode}";
           case "getPlatform":
             return Platform.operatingSystem;
           case "setClipboard":
@@ -241,7 +319,7 @@ class JsEngine with _JSEngineApi, JsUiApi, Init {
       var extra = Map<String, dynamic>.from(req["extra"] ?? {});
       if (req['source_key'] is String) extra['source_key'] = req['source_key'];
       if (headers["user-agent"] == null && headers["User-Agent"] == null) {
-        headers["User-Agent"] = webUA;
+        headers["User-Agent"] = defaultUserAgent(req["url"].toString());
       }
       var dio = _dio;
       if (headers['http_client'] == "dart:io") {
@@ -279,6 +357,11 @@ class JsEngine with _JSEngineApi, JsUiApi, Init {
       );
     } catch (e) {
       error = e.toString();
+    }
+
+    final sourceKey = req['source_key'];
+    if (sourceKey is String) {
+      _noteAnswer(sourceKey, response?.statusCode, response?.data);
     }
 
     Map<String, String> headers = {};

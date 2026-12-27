@@ -115,7 +115,7 @@ Convert an ArrayBuffer to a hex string.
 
 Network is a set of functions that used to send network requests and manage network resources.
 
-Network failures such as a timeout or a refused connection throw. HTTP error status codes do not, so check `status` yourself.
+Network failures such as a timeout or a refused connection throw. HTTP error status codes do not, so check `status` yourself. When a script's error only names the status, such as `Invalid status code: 210` (ending in the code), and that response was JSON with a `message` field, the app adds the website's words to the error.
 
 ### `Network.fetchBytes(method: string, url: string, headers: object, data: ArrayBuffer): Promise<{status: number, headers: object, body: ArrayBuffer}>`
 
@@ -326,7 +326,7 @@ let sum = await compute('(a, b) => a + b', 1, 2)
 ### `APP`
 
 - `APP.version`: the app version, such as `2.8.6`;
-- `APP.locale`: the current language as `language_REGION`, such as `en_US`;
+- `APP.locale`: the current language as `language_REGION`, such as `en_US`. It is always Chinese or English; any other system language is reported as `en_US`;
 - `APP.platform`: `android`, `ios`, `windows`, `macos` or `linux`.
 
 ## Types

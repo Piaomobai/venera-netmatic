@@ -12,6 +12,10 @@ Venera Netmatic reads comics from the network; the cache only saves downloading 
 
 You never need to reinstall because of the cache. Downloaded comics, favorites, and history are not stored in it.
 
+## Damaged or unavailable data files
+
+When the history, favorites, local library list, or settings file has a problem, the app still starts and says so on the home page. See [Damaged data and recovery](data_recovery.en.md).
+
 ## Startup diagnostic screen
 
 If startup fails, or has not finished after 15 seconds, a diagnostic screen appears instead of a blank one. It lists the startup steps reached, what is still being waited for, and the errors logged. Press "复制 / Copy" and attach the text to your bug report. If startup was only slow, the app continues to the main page when it finishes.

@@ -98,11 +98,11 @@ Docker 部署时 worker 和网关已由 Compose 启动，见 [Docker 与 Headles
 }
 ```
 
-Windows 将 `python3` 换成 `python`，路径改用 `C:\\...` 写法。加 `--read-only` 时只公开只读工具，经 `venera_command` 提交写入命令或用 `venera_request` 取消写入请求也会返回 `read_only`（详见下文“只读 token”）。网关地址是本机回环地址时不走系统代理。也可以用环境变量 `VENERA_API_URL`、`VENERA_API_TOKEN_FILE` 代替参数。
+Windows 将 `python3` 换成 `python`，路径改用 `C:\\...` 写法。加 `--read-only` 时只公开只读工具，经 `venera_command`、`venera_downloads` 提交写入命令或用 `venera_request` 取消写入请求也会返回 `read_only`（详见下文“只读 token”）。网关地址是本机回环地址时不走系统代理。也可以用环境变量 `VENERA_API_URL`、`VENERA_API_TOKEN_FILE` 代替参数。
 
 ### 第二步（MCP HTTP）：使用 `/mcp`
 
-支持 Streamable HTTP 的客户端填写地址 `http://127.0.0.1:8080/mcp`，并加请求头 `Authorization: Bearer <token>`。网关以 JSON 响应（不使用 SSE），通知类消息返回 202，`GET /mcp` 返回 405。支持的协议版本为 `2025-06-18`、`2025-03-26`、`2024-11-05`。
+支持 Streamable HTTP 的客户端填写地址 `http://127.0.0.1:8080/mcp`，并加请求头 `Authorization: Bearer <token>`。网关以 JSON 响应（不使用 SSE），通知类消息返回 202，`GET /mcp` 返回 405。支持的协议版本为 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`。客户端在 `2025-11-25` 的 `initialize` 中声明网址式 elicitation 时，响应带有 `Mcp-Session-Id`，之后的请求带回它即可使用该功能。
 
 远程访问请在前面加 TLS 反向代理，不要把网关直接暴露到公网。
 
@@ -110,7 +110,9 @@ Windows 将 `python3` 换成 `python`，路径改用 `C:\\...` 写法。加 `--r
 
 | 工具 | 对应命令 | 说明 |
 |---|---|---|
-| `venera_sources` | `sources list` | 已安装的漫画源、搜索选项和登录状态 |
+| `venera_sources` | `sources list` / `sources available` | 已安装的漫画源、搜索选项和登录状态；`available: true` 时列出漫画源列表中可安装的源 |
+| `venera_source_manage` | `sources install/update/remove` | 从漫画源列表安装、更新或删除漫画源（写入） |
+| `venera_explore` | `explore list/get` | 漫画源探索页；不传 `title` 时列出页面 |
 | `venera_search` | `search` | 单源搜索；支持 `filter` 扫描 |
 | `venera_multi_search` | `multi-search` | 多标签模糊搜索；`searchId` 翻页，`resume` 续跑 |
 | `venera_ranking` | `ranking options/get` | 不传 `option` 时列出排行周期 |
@@ -118,13 +120,44 @@ Windows 将 `python3` 换成 `python`，路径改用 `C:\\...` 写法。加 `--r
 | `venera_category_comics` | `categories get` | 分类漫画；支持 `filter` 扫描 |
 | `venera_tag_search` | `tags search` | 按详情标签的源规则查询；支持 `filter` 扫描 |
 | `venera_comic` | `comic get/chapters` | 漫画详情；`chapters: true` 返回章节目录 |
+| `venera_comic_pages` | `comic pages` | 一个章节的页数与图片列表 |
+| `venera_comic_image` | `comic image` | 以 MCP 图片内容返回一页漫画，支持看图的模型可直接查看；`maxWidth` 缩小图片 |
 | `venera_library` | `library/favorites/history list` | 本地书库、收藏、阅读历史 |
+| `venera_updates` | `updates status` | 追更总览 |
+| `venera_favorite` | `favorites add/remove/move` | 加入、移除、移动本地收藏（写入） |
+| `venera_favorite_folder` | `favorites create-folder/delete-folder/rename-folder` | 收藏夹管理（写入） |
 | `venera_download` | `downloads add --enqueue-only` | 加入下载队列（写入） |
-| `venera_downloads` | `downloads list/status/start/stop/resume` | 下载队列与托管下载会话；`list`、`status` 可带 `offset`、`limit` 翻页（写入工具；只读 token 看不到它，可改用 `venera_command` 提交 `["downloads","list"]` 或 `["downloads","status"]`） |
+| `venera_downloads` | `downloads list/status/start/stop/resume` | 下载队列与托管下载会话；`list`、`status` 可带 `offset`、`limit` 翻页（只读 token 只能用这两个动作） |
+| `venera_network_favorites` | `network-favorites folders/list` | 漫画源网站上的收藏夹和收藏（见[账号互动](headless_account.md)） |
+| `venera_network_favorite` | `network-favorites add/remove/create-folder/delete-folder` | 修改网络收藏（写入） |
+| `venera_comments` | `comments list` | 漫画或章节评论 |
+| `venera_comment` | `comments send/like/unlike/vote` | 发表、点赞评论和投票（写入） |
+| `venera_comic_reaction` | `comic like/unlike/rate` | 点赞与评分（写入） |
+| `venera_source_login` | 登录网页 | 生成一次性网页让用户输入漫画源密码，并查询结果（见[在网页上输入密码](headless_auth.md#在网页上输入密码ai-请求登录)） |
 | `venera_request` | 请求查询 / 取消 | 查询或取消之前未完成的请求 |
-| `venera_command` | 任意命令 | 以 `args` 数组提交 CLI 命令，适合未单独封装的功能 |
+| `venera_command` | 任意命令 | 以 `args` 数组提交 CLI 命令，适合未单独封装的功能；需要密码或密钥的命令另传 `secrets`（只读 token 只能提交查询类命令） |
 
 每个工具最多等待约 25 秒。到期仍未完成时返回 `state: running` 和 `requestId`，之后用 `venera_request` 继续查询，不需要重新提交。结果中的错误按下文“错误与重试”的格式返回，`isError` 为 true。
+
+### 登录与需要密码的命令
+
+漫画源登录优先使用 `venera_source_login`：用户在[网页上输入密码](headless_auth.md#在网页上输入密码ai-请求登录)，密码不经过 AI。下面的 `secrets` 用于调用方已经持有凭据的情况，以及其他需要密码的命令。
+
+需要密码或密钥的命令，把它们放进与 `args` 并列的 `secrets` 对象，不要写进 `args`。`help <命令>` 返回的 `secrets` 字段说明各命令接受的内容。
+
+| 命令 | `secrets` |
+|---|---|
+| `sources login <sourceKey>` | `{"username":"…","password":"…"}` 或 `{"cookies":["…"]}`（顺序见 `sources list` 的 `cookieFields`） |
+| `libraries add <opds\|komga\|kavita> <名称> <地址>` | `{"apiKey":"…"}` 和/或 `{"username":"…","password":"…"}`；无需认证的目录不传 |
+| `notify set` | `{"webhook":"https://…"}`；只改事件或暂停时不传 |
+
+MCP 调用 `venera_command`：
+
+```json
+{"args": ["sources", "login", "picacg"], "secrets": {"username": "账号", "password": "密码"}}
+```
+
+HTTP API 的 `POST /v1/commands` 使用同样的正文。`secrets` 只在内存中转给 worker，不写入请求日志，也不出现在结果里；worker 中途重启时该请求标为 `interrupted`，需带 `secrets` 重新提交。带 `secrets` 的请求不能同时带 `Idempotency-Key`。经 AI 客户端传入的密码会留在它的对话记录中；不希望如此时，使用 `venera_source_login`、[`/v1/source-auth`](headless_auth.md#常驻服务api) 或 CLI。
 
 ## 等待结果
 
@@ -167,7 +200,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 | `retryable` | 等待后原样重试是否可能成功 |
 | `retryAfterMs` | 建议等待的毫秒数（漫画源限流、繁忙等情况） |
 
-可以重试的错误码：`network_error`、`timeout`、`queue_timeout`、`queue_full`、`rate_limited`、`auth_rate_limited`、`interrupted`、`stopping`、`busy`、`worker_unavailable`、`nas_locked`（另一台设备正在写入 NAS，`retryAfterMs` 为 60000），以及消息显示为超时、连接错误、HTTP 429/5xx 的 `source_error`。资源不存在（404/410）、参数错误、需要登录或 Cloudflare 验证时 `retryable` 为 false，应先修正参数或请用户处理。
+可以重试的错误码：`network_error`、`timeout`、`queue_timeout`、`queue_full`、`rate_limited`、`auth_rate_limited`、`interrupted`、`stopping`、`busy`、`worker_unavailable`、`nas_locked`（另一台设备正在写入 NAS，`retryAfterMs` 为 60000），以及消息显示为超时、连接错误、HTTP 429/5xx 的 `source_error`。资源不存在（404/410）、参数错误、需要登录或 Cloudflare 验证时 `retryable` 为 false，应先修正参数或请用户处理。连不上漫画源时，`network_error` 的 `message` 写明主机和原因，例如 `The source could not be reached (api.example.com: DNS lookup failed).`
 
 `retryable` 为 false 时，常见错误码的处理方法：
 
@@ -179,7 +212,11 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 | `interaction_required` | 需要人工操作，例如网页登录或人机验证 |
 | `not_configured` | 先在应用中配置对应功能，例如 WebDAV |
 | `service_required` | 命令只能通过常驻 worker 执行 |
+| `data_unavailable` | 数据库被占用或存储已满，处理后重新运行，见[数据损坏与恢复](data_recovery.md) |
+| `persistence_failed` | 数据目录写不进去（例如存储已满），处理后重新提交 |
 | `confirmation_required` | 确认后加 `--yes` 重新提交 |
+| `outcome_unknown` | 网络收藏、评论、点赞或评分的请求已发出但结果不明；先读取当前状态再决定是否重发，见[账号互动](headless_account.md#错误与重试) |
+| `unsupported`、`conflict` | 见[账号互动](headless_account.md#错误与重试) |
 | `result_too_large` | 用 `--limit` 减少单次返回的数量 |
 | `nas_unlock_required`、`nas_partial` | 见 [NAS 命令说明](headless_doc.md) |
 
@@ -192,7 +229,7 @@ HTTP 状态码与 `Retry-After` 响应头：
 | 403 | 只读 token 提交写入命令（`read_only`） |
 | 409 | `idempotency_conflict` |
 | 429 | 队列已满（`queue_full`），附 `Retry-After: 5` |
-| 503 | worker 不可用（`Retry-After: 5`）；worker 正在停止（`stopping`，`Retry-After: 5`）或 IPC 连接已满（`busy`，`Retry-After: 2`）；网关同时处理的连接超过 32 个时为 `overloaded`（`Retry-After: 1`） |
+| 503 | 保存请求时写不进数据目录（`persistence_failed`）；worker 不可用（`Retry-After: 5`）；worker 正在停止（`stopping`，`Retry-After: 5`）或 IPC 连接已满（`busy`，`Retry-After: 2`）；网关同时处理的连接超过 32 个时为 `overloaded`（`Retry-After: 1`） |
 
 命令已被 worker 受理、但网关在等待结果时与 worker 断开，仍返回 202 和请求 `id`，此时请用 `GET /v1/requests/<id>`（MCP 为 `venera_request`）查询，不要重新提交。
 
@@ -254,7 +291,7 @@ HTTP 状态码与 `Retry-After` 响应头：
 
 ### 只读 token
 
-`readOnly` 为 true 的 token 只能提交查询类命令（搜索、详情、书库、队列状态、作业等），写入命令返回 403 `read_only`，也不能取消写入请求。MCP 的 `tools/list` 只列出只读工具。适合交给不完全信任的 AI 客户端。
+`readOnly` 为 true 的 token 只能提交查询类命令（搜索、详情、书库、队列状态、作业、NAS 与定时任务列表等），写入命令返回 403 `read_only`，也不能取消写入请求。MCP 的 `tools/list` 列出只读工具，其中 `venera_downloads` 只有 `list`、`status`，`venera_command` 只接受查询类命令；`help` 也只列出这些命令。适合交给不完全信任的 AI 客户端。
 
 ### 为不同客户端设置不同规则
 
@@ -297,7 +334,9 @@ Docker 中使用配置文件的方法见 [Docker 与 Headless 服务](docker_hea
 - 工具返回 state 为 running 时，用 venera_request 和返回的 id 继续查询，不要重复提交。
 - 错误中 retryable 为 true 时，按 retryAfterMs 等待后重试；为 false 时把原因告诉用户。
 - multi_search 返回 complete 为 false 时，可用 resume 继续；翻页用 searchId 和 offset。
-- 下载等写入操作在执行前先向用户确认。
+- 下载、收藏、安装漫画源等写入操作在执行前先向用户确认。
+- 需要看某一页时调用 venera_comic_image；先用 venera_comic_pages 取得页数，
+  一次只读需要的几页，必要时用 maxWidth 缩小。
 ```
 
 ## 平台支持

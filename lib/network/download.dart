@@ -104,6 +104,11 @@ abstract class DownloadTask with ChangeNotifier {
   /// root path for the comic. If null, the task is not scheduled.
   String? path;
 
+  /// Paused by itself with Headless `downloads pause`. Headless runs skip such
+  /// a task until `downloads unpause`; the app keeps the flag but does not act
+  /// on it.
+  bool held = false;
+
   /// convert current state to json, which can be used to restore the task
   Map<String, dynamic> toJson();
 
@@ -114,14 +119,12 @@ abstract class DownloadTask with ChangeNotifier {
   ComicType get comicType;
 
   static DownloadTask? fromJson(Map<String, dynamic> json) {
-    switch (json["type"]) {
-      case "ImagesDownloadTask":
-        return ImagesDownloadTask.fromJson(json);
-      case "ArchiveDownloadTask":
-        return ArchiveDownloadTask.fromJson(json);
-      default:
-        return null;
-    }
+    final task = switch (json["type"]) {
+      "ImagesDownloadTask" => ImagesDownloadTask.fromJson(json),
+      "ArchiveDownloadTask" => ArchiveDownloadTask.fromJson(json),
+      _ => null,
+    };
+    return task?..held = json["held"] == true;
   }
 
   @override
@@ -864,6 +867,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
       "index": _index,
       "chapter": _chapter,
       if (nasConnectionId != null) "nasConnectionId": nasConnectionId,
+      if (held) "held": true,
     };
   }
 
@@ -1470,6 +1474,7 @@ class ArchiveDownloadTask extends DownloadTask {
       "comic": comic.toJson(),
       "path": path,
       if (nasConnectionId != null) "nasConnectionId": nasConnectionId,
+      if (held) "held": true,
     };
   }
 

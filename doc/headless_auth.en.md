@@ -88,6 +88,44 @@ Login and logout go through the exclusive write queue, so an account is never sw
 
 The underlying JS Promise of a search that timed out may also still be running. A new account operation waits for these calls to end, so that automatic renewal of the old account cannot overwrite the new one afterwards.
 
+## Typing the password on a web page (when an AI asks to log in)
+
+When an AI client needs to log in to a comic source, the gateway creates a login page. You type the account and password, or the cookies, in your browser. They go to the gateway and the worker and never enter the AI conversation.
+
+1. The AI calls the MCP tool `venera_source_login` with `{"sourceKey":"picacg"}`. If the source is already logged in, it returns `alreadyLoggedIn`; add `"replace": true` to switch accounts.
+2. The result has `loginUrl` and `loginId`, and the AI gives you the link. A client that declares URL mode elicitation (MCP `2025-11-25`, for example Claude Code) asks you directly whether to open the page. Each link is offered that way once; a later call with the same arguments waits up to 20 seconds for you and returns the current state.
+3. You fill in the page and submit it. The page shows the result, and you can retry there after a typo.
+4. The AI calls again with `{"loginId":"…"}` (a client that opened the page itself retries with the original arguments) and gets `waiting`, `logging_in`, `logged_in`, `failed`, or `expired`.
+
+If the client could not open the page, the AI adds `"link": true` to get the address as text.
+
+Rules for a link:
+
+- It works for one comic source only and expires after 10 minutes (`--login-ttl` or `VENERA_LOGIN_TTL`, in seconds).
+- It stops working after one successful login, or after 5 failures.
+- One token has at most one open link per source. A gateway restart forgets all links; call the tool again.
+- A read-only token cannot create links. Deleting the token file of the token that created a link also closes the link.
+- Anyone who has the link can submit an account for that source, so only open a link that you just asked the AI to create.
+
+The page supports passwords and cookies. A source that can only be logged in through a web view in the app window returns `interaction_required`.
+
+Without MCP, create and check links over the HTTP API:
+
+```http
+POST /v1/login-links          {"sourceKey":"picacg","replace":false}
+GET  /v1/login-links/<loginId>?wait=20
+```
+
+### The address in the link
+
+`--login-url` (or `VENERA_LOGIN_URL`) sets the address the browser opens. The default is `http://127.0.0.1:<port>`, for a browser on the same machine as the gateway. When the gateway runs on a NAS or another server, pick one of these:
+
+- **SSH tunnel** (no configuration change): on the computer with the browser, run `ssh -L 8080:127.0.0.1:8080 user@server` and open the default link.
+- **HTTPS reverse proxy**: `VENERA_LOGIN_URL=https://nas.example.com`. The address may have a path prefix (such as `https://nas.example.com/venera`); the proxy strips the prefix when it forwards.
+- **HTTP on a trusted LAN**: `VENERA_LOGIN_URL=http://192.168.1.10:8080` together with `VENERA_LOGIN_ALLOW_HTTP=true` (or `--login-allow-http`). The password crosses the network unencrypted, and the page says so. Without this setting the gateway refuses to create the link (`insecure_login_url`).
+
+The gateway must also listen on an address the browser can reach: use `--host 0.0.0.0` when running it directly, or set `VENERA_API_BIND=0.0.0.0` (or the server's LAN IP) with Docker Compose. That makes the whole API reachable on that network; the other endpoints still require the token.
+
 ## picacg renewal compatibility
 
 Headless provides an in-source transport adapter for picacg. When the API returns 401, concurrent logins are merged into one and the request is retried once with the new token. If another request has already replaced the token, the latest token is used directly. Searches, details, chapters, and other calls therefore share one renewal flow, which avoids the problem of older detail scripts still throwing the old 401 after a successful login. If logging in again is rejected, the state becomes `expired` and waits for an explicit action, so that frequent queries do not keep trying a wrong password. The adapter applies only to the API address configured by that source and does not modify the source script on disk.
@@ -106,6 +144,6 @@ Content-Type: application/json
 
 It returns HTTP 202 and a request ID. Wait for the result with `GET /v1/requests/<id>`, or cancel with `POST /v1/requests/<id>/cancel`. `action` can be `status`, `login`, `logout`, `verify`, or `reauth`. Only login may carry credentials/replace. Other actions need only sourceKey/action and optional time limits.
 
-Status, logout, verify, and reauth commands can be submitted through the ordinary `/v1/commands`. Login must use the dedicated endpoint, and a command request cannot read a credential file on the worker's machine. The API gateway forwards credentials in memory only, and the worker's request log records only the command, source, and time limits. Queued credentials are released on cancellation, expiry, completion, or shutdown. After a restart, unfinished account operations are marked `interrupted` and must be submitted again explicitly.
+Status, logout, verify, and reauth commands can be submitted through the ordinary `/v1/commands`. Login works there too: `{"args":["sources","login","picacg"],"secrets":{"username":"account","password":"password"}}`, with `--replace` in `args` to switch accounts; over MCP, pass the same to `venera_command` (see [Connecting AI to Headless](headless_ai.en.md#logging-in-and-other-commands-that-need-a-password)). Service mode does not read credential files on the worker's machine. The API gateway forwards credentials in memory only, and the worker's request log records only the command, source, and deadlines. Queued credentials are released on cancellation, expiry, completion, or shutdown; an unfinished account operation is marked `interrupted` after a restart and must be resubmitted explicitly.
 
 To support automatic re-login by sources, account passwords and tokens are stored in the worker's source data files, and Cookies in SQLite in the configuration directory, all in plaintext with mode `0600`. The source directory has mode `0700`, and writes atomically replace the file through a temporary file. The entire configuration directory and its backups should be accessible only to the deployment account, and must not be put into Git, images, or ordinary task logs, or given to an AI. Give the API key only to trusted clients, and use TLS for remote connections.

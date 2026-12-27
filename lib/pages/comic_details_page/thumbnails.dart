@@ -34,6 +34,7 @@ class _ComicThumbnailsState extends State<_ComicThumbnails> {
       return;
     }
     if (isLoading) return;
+    error = null;
     Future.microtask(() {
       setState(() {
         isLoading = true;

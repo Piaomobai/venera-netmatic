@@ -11,6 +11,7 @@ import 'package:venera_netmatic/foundation/local.dart';
 import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/pages/comic_details_page/comic_page.dart';
 import 'package:venera_netmatic/pages/comic_source_page.dart';
+import 'package:venera_netmatic/pages/data_problems_card.dart';
 import 'package:venera_netmatic/pages/downloading_page.dart';
 import 'package:venera_netmatic/pages/follow_updates_page.dart';
 import 'package:venera_netmatic/pages/history_page.dart';
@@ -34,6 +35,7 @@ class HomePage extends StatelessWidget {
       slivers: [
         SliverPadding(padding: EdgeInsets.only(top: context.padding.top)),
         const _SearchBar(),
+        const DataProblemsCard(),
         const _SyncDataWidget(),
         const _History(),
         const _Local(),

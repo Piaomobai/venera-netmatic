@@ -262,6 +262,7 @@ class _SingleExplorePageState extends AutomaticGlobalState<_SingleExplorePage>
   @override
   void initState() {
     super.initState();
+    appdata.settings.addListener(onSettingsChanged);
     for (var source in ComicSource.all()) {
       for (var d in source.explorePages) {
         if (d.title == widget.title) {
@@ -271,7 +272,6 @@ class _SingleExplorePageState extends AutomaticGlobalState<_SingleExplorePage>
         }
       }
     }
-    appdata.settings.addListener(onSettingsChanged);
     throw "Explore Page ${widget.title} Not Found!";
   }
 
@@ -381,7 +381,8 @@ class _MixedExplorePageState
             comics: (cache),
           );
           yield const SliverToBoxAdapter(child: Divider());
-          cache.clear();
+          // A new list, the grid above keeps the one it was given.
+          cache = [];
         }
         yield* _buildExplorePagePart(part, widget.sourceKey);
         yield const SliverToBoxAdapter(child: Divider());
@@ -402,7 +403,8 @@ class _MixedExplorePageState
       controller: widget.controller,
       slivers: [
         ...buildSlivers(context, data),
-        const SliverListLoadingIndicator(),
+        if (!haveNextPage && !data.any(_hasComics)) _emptyMessage(),
+        buildNextPageSliver(),
       ],
     );
   }
@@ -418,9 +420,21 @@ class _MixedExplorePageState
         return const Res.error("function loadMixed return invalid data");
       }
     }
+    if (res.subData is! int && !res.data.any(_hasComics)) {
+      // The source did not tell the number of pages and has nothing more.
+      return Res(res.data, subData: page);
+    }
     return res;
   }
 }
+
+bool _hasComics(Object part) => part is ExplorePagePart
+    ? part.comics.isNotEmpty
+    : (part as List<Comic>).isNotEmpty;
+
+Widget _emptyMessage() => SliverToBoxAdapter(
+  child: Center(child: Text("Empty Page".tl)).paddingVertical(48),
+);
 
 Iterable<Widget> _buildExplorePagePart(
     ExplorePagePart part, String sourceKey) sync* {
@@ -530,8 +544,14 @@ class _MultiPartExplorePageState extends State<_MultiPartExplorePage> {
     widget.refreshHandlerCallback(refresh);
   }
 
+  bool _requested = false;
+
   void load() async {
+    // The page can be built again while it is loading.
+    if (_requested) return;
+    _requested = true;
     var res = await data.loadMultiPart!();
+    _requested = false;
     loading = false;
     if (mounted) {
       setState(() {
@@ -580,5 +600,6 @@ class _MultiPartExplorePageState extends State<_MultiPartExplorePage> {
     for (var part in parts!) {
       yield* _buildExplorePagePart(part, widget.comicSourceKey);
     }
+    if (!parts!.any(_hasComics)) yield _emptyMessage();
   }
 }

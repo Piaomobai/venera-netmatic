@@ -3,10 +3,13 @@ part of 'comic_page.dart';
 class _CommentsPart extends StatefulWidget {
   const _CommentsPart({
     required this.comments,
+    required this.sourceKey,
     required this.showMore,
   });
 
   final List<Comment> comments;
+
+  final String sourceKey;
 
   final void Function() showMore;
 
@@ -73,7 +76,10 @@ class _CommentsPartState extends State<_CommentsPart> {
                     scrollDirection: Axis.horizontal,
                     itemCount: comments.length,
                     itemBuilder: (context, index) {
-                      return _CommentWidget(comment: comments[index]);
+                      return _CommentWidget(
+                        comment: comments[index],
+                        sourceKey: widget.sourceKey,
+                      );
                     },
                   ),
                 ),
@@ -98,9 +104,11 @@ class _CommentsPartState extends State<_CommentsPart> {
 }
 
 class _CommentWidget extends StatelessWidget {
-  const _CommentWidget({required this.comment});
+  const _CommentWidget({required this.comment, required this.sourceKey});
 
   final Comment comment;
+
+  final String sourceKey;
 
   @override
   Widget build(BuildContext context) {
@@ -127,7 +135,10 @@ class _CommentWidget extends StatelessWidget {
                   ),
                   clipBehavior: Clip.antiAlias,
                   child: Image(
-                    image: CachedImageProvider(comment.avatar!),
+                    image: CachedImageProvider(
+                      comment.avatar!,
+                      sourceKey: sourceKey,
+                    ),
                     width: 36,
                     height: 36,
                     fit: BoxFit.cover,

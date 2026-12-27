@@ -1590,7 +1590,10 @@ class _SmbNasClient implements NasRemoteClient, NasExclusiveDirectories {
           password: connection.password,
           domain: connection.domain,
           workers: 1,
-          timeoutSeconds: 30,
+          // libsmb2's own timeout frees the request twice and takes the whole
+          // app down, for example when a phone leaves the home network while
+          // connected. NasCallGuard limits every call instead.
+          timeoutSeconds: 0,
           seal: connection.smbEncryption,
           signing: true,
           version: connection.smbEncryption

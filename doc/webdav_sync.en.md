@@ -100,7 +100,7 @@ Otherwise the server refuses the data connection with `522 ... session reuse req
 
 1. On device A, enter the WebDAV address, user name, and password under "Settings → App → Data Sync". Prepare a dedicated directory that allows listing, uploading, downloading, and renaming with MOVE.
 2. Turn off "Auto Sync Data" first. Choosing "Save" only saves the connection settings. Choosing "Upload" and continuing uploads once. If a remote backup already exists, decide which side to keep first, and do not let an empty device upload before that.
-3. On device B, export its own app data first, then configure the same directory, choose "Download", and continue. Downloading replaces the corresponding history and favorites databases; it cannot automatically merge two sets of favorites. WebDAV restores scheduled tasks only if this device has none.
+3. On device B, export its own app data first, then configure the same directory, choose "Download", and continue. Downloading replaces the corresponding history and favorites databases; it cannot automatically merge two sets of favorites. Reading records are the exception; see "Reading records on two devices" below. WebDAV restores scheduled tasks only if this device has none.
 4. Compare a favorite you just added and the last page read. Downloading again should report that everything is up to date. Once confirmed, turn on automatic sync on each device as you need.
 
 With automatic sync off, saving settings, searching, logging in to a comic source, and leaving the reader do not upload a WebDAV backup automatically. Manual upload, manual download, NAS tasks, and explicit command-line operations still work. A failed transfer from the settings page leaves automatic sync off; after fixing the error, check the switch.
@@ -110,11 +110,20 @@ With automatic sync off, saving settings, searching, logging in to a comic sourc
 ./venera_netmatic --headless --json webdav down
 ```
 
-If two devices happen to upload the same version at the same time, the one that confirms later deletes the file it just uploaded and reports an error, and only the other device's backup remains on the server. On that device, download first and then upload. Downloading replaces local history and favorites, so if you want to keep what you added on this device, export the app data first.
+If two devices happen to upload the same version at the same time, the one that confirms later deletes the file it just uploaded and reports an error, and only the other device's backup remains on the server. On that device, download first and then upload. Downloading replaces local history and favorites (reading records that were never uploaded are kept), so if you want to keep favorites you added on this device, export the app data first.
 
 Importing an app backup manually, even a very old one, does not lower this device's sync version, so an automatic download at the next start does not overwrite what you just restored. The next upload uploads the restored data as a new version. Device-specific reader settings are stored on each device, and downloading another device's backup does not clear them.
 
 `data.result.synchronized` returned by a command is `true` when the data was committed or applied, and `false` when no new version was applied. Conflicts and invalid packages return an error. New package names have the form `<day>-<version>-<uuid>.venera`, and the version and revision inside the package must match. The local version advances only after the upload is confirmed, and normal rotation keeps the 10 most recent recognizable backups.
+
+### Reading records on two devices
+
+A download does not overwrite what you read on this device since its last upload or download and never uploaded: the app puts those records back, the newer reading time wins for the same comic, and with automatic sync on they are uploaded right away. For example, progress made on your phone while the server was out of reach survives downloading your computer's backup at home.
+
+- Only reading records are kept. Favorites and image favorites added offline, and changes such as deleting a history entry, still give way to the downloaded backup.
+- This relies on `webdav_sync_state.json` in the app data directory (local to the device, neither uploaded nor part of backups). Until this device has uploaded to or downloaded from the current server and account, there is no such record and a download takes the server's history as it is.
+- When an upload reached the server but its answer was lost with the connection, the app recognizes the backup as its own next time: it does not report a newer backup on the server, and does not overwrite later progress with it.
+- An interrupted upload leaves a `*.venera.uploading` file on the server; ones more than two days old are deleted by the next successful upload.
 
 ### Old packages, conflicts, and recovery
 
@@ -124,6 +133,7 @@ Importing an app backup manually, even a very old one, does not lower this devic
 | The file name and the inner version disagree | Keep the original package and a local export, and import it manually in an isolated configuration directory or on a spare device to inspect it. Do not force an overwrite by renaming the file. |
 | The remote is newer than this device | Export content that exists only on this device first, then download the remote and check it. |
 | The same version has two different revisions | Pause automatic sync on every device and copy both to separate directories. Compare favorites and progress, choose one, and move the other out of the sync directory. If a device still holds a different revision, keep its export first, then reconfigure the connection or restore manually from the chosen package. |
+| The history or favorites database is damaged or cannot be opened | Sync pauses. Follow the notice on the home page; see [Damaged data and recovery](data_recovery.en.md). |
 | A restore was interrupted or the disk is full | Free up space and restart the app, so that the recovery log rolls back the unfinished installation. Do not remove `.restore-pending` in the configuration directory by hand. |
 
 Importing an app backup manually replaces the existing scheduled tasks with those in the package. Before importing, wait for running tasks to finish and leave enough space for both the old and new data. Comic sources in the backup are loaded after the restore, so import only files from sources you trust.

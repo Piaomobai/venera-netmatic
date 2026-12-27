@@ -923,6 +923,7 @@ class _FilteredComicListState extends State<FilteredComicList> {
       ),
       loadPage: pager.loadPage,
       highlightTag: widget.highlight,
+      emptyMessage: null, // FilterEmptyView
     );
   }
 }

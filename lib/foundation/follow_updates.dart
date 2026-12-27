@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:venera_netmatic/foundation/favorites.dart';
 import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/foundation/scheduler/source_failure_guard.dart';
+import 'package:venera_netmatic/foundation/notify/webhook_notifier.dart';
 import 'package:venera_netmatic/utils/channel.dart';
 import 'package:venera_netmatic/utils/request_throttle.dart';
 import 'package:venera_netmatic/utils/translations.dart';
@@ -142,6 +143,7 @@ Future<void> _checkFolder(
   int current = 0;
   int errors = 0;
   int updated = 0;
+  final updatedTitles = <String>[];
 
   stream.add(UpdateProgress(total, current, errors, updated));
 
@@ -178,6 +180,7 @@ Future<void> _checkFolder(
     current++;
     if (result.updated) {
       updated++;
+      updatedTitles.add(comic.name);
     }
     if (result.errorMessage != null) {
       errors++;
@@ -265,6 +268,7 @@ Future<void> _checkFolder(
 
   if (updated > 0) {
     LocalFavoritesManager().notifyChanges();
+    unawaited(WebhookNotifier.updatesFound(folder, updatedTitles));
   }
 }
 

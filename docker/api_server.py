@@ -1,6 +1,7 @@
 """Authenticated HTTP gateway. The Flutter/scheduler process owns all data.
 This process has only the worker endpoint and API credentials, never the app
-volume. It also serves MCP (Streamable HTTP) on /mcp.
+volume. It also serves MCP (Streamable HTTP) on /mcp, and the one-time login
+pages of login_page.py on /login/<token>, which need no API token.
 """
 import argparse
 import hashlib
@@ -9,15 +10,17 @@ import http.server
 import json
 import os
 from pathlib import Path
+import secrets as random_secrets
 import signal
 import socket
 import threading
 import time
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, parse_qsl, urlsplit
 
 from ai_filter import (READ_COMMANDS, Profile, filter_comic_tags,  # noqa: F401
                        load_config, normalize_tag)
 from ipc_client import call_worker, read_token
+import login_page
 import mcp_tools
 
 MAX_BODY = 256 * 1024
@@ -151,7 +154,9 @@ class Gateway(http.server.BaseHTTPRequestHandler):
         status = (404 if code == 'not_found' else 429 if code == 'queue_full'
                   else 409 if code == 'idempotency_conflict'
                   # The worker is shutting down or has no free IPC slot.
-                  else 503 if code in ('stopping', 'busy') else 400)
+                  # Storage trouble is the server's fault, not the request's.
+                  else 503 if code in ('stopping', 'busy', 'persistence_failed')
+                  else 400)
         headers = {}
         if code in RETRY_AFTER:
             headers['Retry-After'] = str(RETRY_AFTER[code])
@@ -176,6 +181,88 @@ class Gateway(http.server.BaseHTTPRequestHandler):
             pass  # Summaries carry no command arguments or results.
         return result
 
+    # --- Login pages ---------------------------------------------------------
+    # The unguessable path is the permission; browsers cannot send the token.
+    def login_link(self, path):
+        link = self.server.logins.find(path[len('/login/'):])
+        if link is None:
+            return None
+        # Revoking the token that asked for a link also closes the link.
+        self.server.settings.profile_for('')  # reloads changed token files
+        for token, profile in self.server.settings.tokens.items():
+            if caller_id('Bearer ' + token) == link.owner and not profile.read_only:
+                return link
+        return None
+
+    def send_page(self, status, page, headers=None):
+        data = page.encode('utf-8', 'replace')
+        self.send_response(status)
+        if page:
+            self.send_header('Content-Type', 'text/html; charset=utf-8')
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Referrer-Policy', 'no-referrer')
+        self.send_header('Content-Security-Policy',
+                         "default-src 'none'; style-src 'unsafe-inline'; "
+                         "form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
+        if self.close_connection:
+            self.send_header('Connection', 'close')
+        self.end_headers()
+        self.wfile.write(data)
+
+    def show_login(self, path):
+        link = self.login_link(path)
+        self.send_page(*self.server.logins.page(link, self.headers.get('Accept-Language')))
+
+    def submit_login(self, path):
+        values = self.headers.get_all('Content-Length')
+        length = values[0] if values and len(values) == 1 else ''
+        if 'transfer-encoding' in self.headers or not (length.isascii() and length.isdigit()) \
+                or int(length) > login_page.MAX_FORM:
+            self.close_connection = True
+            return self.send_page(400, '')
+        try:
+            raw = self.rfile.read(int(length))
+            fields = dict(parse_qsl(raw.decode('ascii'), keep_blank_values=True,
+                                    errors='strict', max_num_fields=login_page.MAX_FIELDS))
+        except (OSError, ValueError):
+            self.close_connection = True
+            return self.send_page(400, '')
+        link = self.login_link(path)
+        if link is None:
+            return self.send_page(*self.server.logins.page(
+                None, self.headers.get('Accept-Language')))
+        self.server.logins.submit(link, fields)
+        # Reloading the result page must not send the password again. The
+        # address is relative so a proxy path prefix survives.
+        self.send_page(303, '', {'Location': link.token})
+
+    def login_request(self, source_key=None, replace=False, login_id=None, wait=0,
+                      offer=False):
+        """Start or follow a login link. Returns a worker-style reply."""
+        try:
+            if login_id is not None:
+                data = self.server.logins.status(self.caller, login_id, wait)
+            else:
+                data = self.server.logins.start(self.caller, source_key, replace, offer)
+        except login_page.LoginError as error:
+            return {'ok': False, 'code': error.code, 'message': error.message,
+                    'retryable': error.retryable}
+        return {'ok': True, 'data': data}
+
+    def reply_login(self, result):
+        if result['ok']:
+            return self.reply(200, result)
+        result.pop('retryable')
+        status, headers = self.failure(result)
+        if result['code'] == 'worker_unavailable':
+            status = 503
+            headers = {'Retry-After': '5'}
+        self.reply(status, result, headers)
+
     def authorized(self):
         profile = self.server.settings.profile_for(self.headers.get('Authorization', ''))
         if profile is None:
@@ -188,8 +275,7 @@ class Gateway(http.server.BaseHTTPRequestHandler):
             self.reply(403, {'ok': False, 'code': 'origin_not_allowed'})
             return False
         self.profile = profile
-        self.caller = hashlib.sha256(
-            self.headers.get('Authorization', '').encode()).hexdigest()
+        self.caller = caller_id(self.headers.get('Authorization', ''))
         return True
 
     def may_cancel(self, request_id):
@@ -243,7 +329,7 @@ class Gateway(http.server.BaseHTTPRequestHandler):
             time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
             delay = min(delay * 2, 0.5)
 
-    def submit(self, args, wait, idempotency_key=None):
+    def submit(self, args, wait, idempotency_key=None, secrets=None):
         """Submit a command and optionally wait. Returns (status, body, headers)."""
         if self.profile.read_only:
             command = mcp_tools.command_name(args)
@@ -257,6 +343,8 @@ class Gateway(http.server.BaseHTTPRequestHandler):
         message = {'op': 'submit', 'args': args}
         if idempotency_key is not None:
             message['idempotencyKey'] = idempotency_key
+        if secrets is not None:
+            message['secrets'] = secrets  # the worker checks what they hold
         try:
             result = self.worker(message, timeout=30)
         except (OSError, ValueError):
@@ -295,6 +383,8 @@ class Gateway(http.server.BaseHTTPRequestHandler):
             except (OSError, ValueError):
                 ready = False
             return self.reply(200 if ready else 503, {'ok': ready})
+        if path.startswith('/login/'):
+            return self.show_login(path)
         if not self.authorized():
             return
         if path == '/mcp':
@@ -304,6 +394,16 @@ class Gateway(http.server.BaseHTTPRequestHandler):
             return self.rpc({'op': 'status'})
         if path == '/v1/requests':
             return self.rpc({'op': 'list'})
+        if path.startswith('/v1/login-links/') and path.count('/') == 3:
+            if self.profile.read_only:
+                return self.reply(403, {'ok': False, 'code': 'read_only'})
+            try:
+                wait = self.wait_seconds(parts.query)
+            except ValueError as error:
+                return self.reply(400, {'ok': False, 'code': 'invalid_arguments',
+                                        'message': str(error)})
+            return self.reply_login(self.login_request(
+                login_id=path.rsplit('/', 1)[1], wait=wait))
         if path.startswith('/v1/requests/') and path.count('/') == 3:
             try:
                 wait = self.wait_seconds(parts.query)
@@ -344,7 +444,17 @@ class Gateway(http.server.BaseHTTPRequestHandler):
         except (ValueError, OSError, RecursionError):
             raise _BodyError(400, 'invalid_json')
 
+    def do_DELETE(self):
+        # MCP clients end a session with DELETE; there is nothing to end.
+        self.close_connection = True
+        if self.authorized():
+            self.reply(405, {'ok': False, 'code': 'method_not_allowed'},
+                       {'Allow': 'POST'})
+
     def do_POST(self):
+        path = urlsplit(self.path).path
+        if path.startswith('/login/'):
+            return self.submit_login(path)
         if not self.authorized():
             return
         try:
@@ -360,7 +470,8 @@ class Gateway(http.server.BaseHTTPRequestHandler):
             self.close_connection = True
             return self.reply(400, {'ok': False, 'code': 'invalid_json'})
         if path == '/v1/commands':
-            if set(body) - {'args'} or not isinstance(body.get('args'), list):
+            if set(body) - {'args', 'secrets'} or not isinstance(body.get('args'), list) \
+                    or not isinstance(body.get('secrets', {}), dict):
                 return self.reply(400, {'ok': False, 'code': 'invalid_arguments'})
             try:
                 wait = self.wait_seconds(parts.query)
@@ -372,8 +483,19 @@ class Gateway(http.server.BaseHTTPRequestHandler):
                                     or any(c.isspace() for c in key)):
                 return self.reply(400, {'ok': False, 'code': 'invalid_arguments',
                                         'message': 'Invalid Idempotency-Key'})
-            status, result, headers = self.submit(body['args'], wait, key)
+            status, result, headers = self.submit(body['args'], wait, key,
+                                                  body.get('secrets'))
             return self.reply(status, result, headers)
+        if path == '/v1/login-links':
+            if self.profile.read_only:
+                return self.reply(403, {'ok': False, 'code': 'read_only'})
+            source_key = body.get('sourceKey')
+            replace = body.get('replace', False)
+            offer = body.get('offer', False)
+            if set(body) - {'sourceKey', 'replace', 'offer'} or not isinstance(source_key, str) \
+                    or not isinstance(replace, bool) or not isinstance(offer, bool):
+                return self.reply(400, {'ok': False, 'code': 'invalid_arguments'})
+            return self.reply_login(self.login_request(source_key, replace, offer=offer))
         if path == '/v1/source-auth':
             if self.profile.read_only:
                 return self.reply(403, {'ok': False, 'code': 'read_only'})
@@ -394,7 +516,11 @@ class Gateway(http.server.BaseHTTPRequestHandler):
         self.reply(404, {'ok': False, 'code': 'not_found'})
 
     # --- MCP (Streamable HTTP, JSON responses) -------------------------------
-    def mcp_run(self, name, args):
+    def mcp_run(self, name, args, secrets=None):
+        if name == '__login__':
+            return self.login_request(args.get('sourceKey'), args.get('replace', False),
+                                      args.get('loginId'), wait=20,
+                                      offer=args.get('offer', False))
         if name == '__request__':
             request_id, cancel = args
             op = {'op': 'cancel' if cancel else 'get', 'id': request_id}
@@ -409,7 +535,7 @@ class Gateway(http.server.BaseHTTPRequestHandler):
                 except (OSError, ValueError):
                     pass  # report the record read above; it can be polled again
         else:
-            status, result, _ = self.submit(args, 25)
+            status, result, _ = self.submit(args, 25, secrets=secrets)
             if status == 503:
                 return _error_record('worker_unavailable', 'The worker is unavailable.', True)
         if not result.get('ok'):
@@ -419,21 +545,33 @@ class Gateway(http.server.BaseHTTPRequestHandler):
         return self.filtered(result)['data']
 
     def mcp(self, body):
-        def run(name, args):
+        def run(name, args, secrets=None):
             try:
-                return self.mcp_run(name, args)
+                return self.mcp_run(name, args, secrets)
             except (OSError, ValueError):
                 return _error_record('worker_unavailable', 'The worker is unavailable.', True)
 
         messages = body if isinstance(body, list) else [body]
+        # Client capabilities arrive only with initialize. Rather than keep
+        # sessions, remember URL elicitation in the session ID it sends back.
+        url_elicitation = self.headers.get('Mcp-Session-Id', '').startswith('url-')
+        headers = {}
+        if not isinstance(body, list) and mcp_tools.wants_url_elicitation(body):
+            headers['Mcp-Session-Id'] = 'url-' + random_secrets.token_urlsafe(18)
         responses = []
         for message in messages:
-            response = mcp_tools.handle(message, run, read_only=self.profile.read_only)
+            response = mcp_tools.handle(message, run, read_only=self.profile.read_only,
+                                        url_elicitation=url_elicitation)
             if response is not None:
                 responses.append(response)
         if not responses:
             return self.reply(202, None)
-        return self.reply(200, responses if isinstance(body, list) else responses[0])
+        return self.reply(200, responses if isinstance(body, list) else responses[0],
+                          headers)
+
+
+def caller_id(authorization):
+    return hashlib.sha256(authorization.encode()).hexdigest()
 
 
 def _error_record(code, message, retryable=False):
@@ -506,6 +644,14 @@ def main():
     parser.add_argument('--token-file', default=os.environ.get('VENERA_API_TOKEN_FILE', '/run/secrets/api_token'))
     parser.add_argument('--config-file', default=os.environ.get('VENERA_AI_CONFIG_FILE') or None,
                         help='Optional JSON file with client profiles and extra tokens')
+    parser.add_argument('--login-url', default=os.environ.get('VENERA_LOGIN_URL') or None,
+                        help='Address browsers use to reach this gateway, for login pages '
+                             '(default: http://127.0.0.1:PORT)')
+    parser.add_argument('--login-allow-http', action=argparse.BooleanOptionalAction, default=None,
+                        help='Offer login pages over plain HTTP on a network')
+    parser.add_argument('--login-ttl', type=int,
+                        default=int(os.environ.get('VENERA_LOGIN_TTL') or login_page.DEFAULT_TTL),
+                        help='Seconds a login link stays valid')
     parser.add_argument('--hide-tags', action=argparse.BooleanOptionalAction, default=None,
                         help='Enable tag filtering in HTTP comic results (default: disabled)')
     parser.add_argument('--hidden-tags', default=os.environ.get('VENERA_AI_HIDDEN_TAGS', '[]'),
@@ -555,12 +701,30 @@ def main():
     ipc_token = read_token(options.ipc_token_file) if options.ipc_token_file else None
     if options.socket.startswith('tcp://') and not ipc_token:
         parser.error('A tcp:// worker endpoint requires --ipc-token-file')
+    if not 1 <= options.login_ttl <= 86400:
+        parser.error('--login-ttl must be between 1 and 86400 seconds')
+    allow_http = switch(options.login_allow_http, 'VENERA_LOGIN_ALLOW_HTTP')
     family = socket.AF_INET6 if ':' in options.host else socket.AF_INET
     Server.address_family = family
     server = Server((options.host, options.port), Gateway)
     server.worker_socket = options.socket
     server.ipc_token = ipc_token
     server.settings = settings
+    login_url = options.login_url
+    if login_url is None:
+        host = options.host
+        if host in ('0.0.0.0', '::'):
+            host = '127.0.0.1'
+        host = f'[{host}]' if ':' in host else host
+        login_url = f'http://{host}:{server.server_port}'
+    try:
+        server.logins = login_page.LoginLinks(
+            lambda message, timeout: call_worker(
+                server.worker_socket, message, timeout=timeout, token=server.ipc_token),
+            login_url, allow_http=allow_http, ttl=options.login_ttl)
+    except ValueError as error:
+        server.server_close()
+        parser.error(f'--login-url: {error}')
 
     def stop(*_):
         threading.Thread(target=server.shutdown, daemon=True).start()

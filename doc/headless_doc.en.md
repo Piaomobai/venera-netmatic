@@ -20,7 +20,7 @@ On macOS, running Headless does not open a window, steal the foreground, or show
 
 On Windows the executable is `venera-netmatic.exe`. In PowerShell, run `.\venera-netmatic.exe --headless --json help` from the extracted directory. In the standalone CLI examples below, substitute the executable path for your platform. The resident worker uses a Unix socket on Linux/macOS and local TCP on Windows; see [Unified service entry point](#unified-service-entry-point).
 
-To let an AI assistant use Headless over MCP or HTTP, see [Connecting AI to Headless](headless_ai.en.md).
+To let an AI assistant use Headless over MCP or HTTP, see [Connecting AI to Headless](headless_ai.en.md). For favorites, reading history, installing sources from the list, explore pages, page images, and the follow-update overview, see [Headless management commands](headless_manage.en.md); for sending scheduled task results, see [Result notifications](task_notify.en.md).
 
 ## Output, states, and exit codes
 
@@ -37,7 +37,7 @@ Failed results contain a stable `code` field and `retryable` (whether retrying u
 | 0 | Success, nothing to do, or an explicitly requested enqueue-only operation has been persisted |
 | 1 | Business, network, initialization, or storage failure. A batch with failed items also returns 1 |
 | 2 | Invalid arguments |
-| 3 | The data directory is in use by another process |
+| 3 | The data directory is in use by another process, or a database cannot be opened for now (`data_unavailable`) |
 | 124 | Timeout |
 | 130 | Received a cancellation signal |
 
@@ -142,15 +142,22 @@ For endpoints, authentication, error codes, and deployment examples, see [Docker
 | `tags search <sourceKey> <namespace> <tag>` | Queries comics directly by the source's rule for tapping a tag in the app. Supports `--page/--cursor/--options`, and `--filter '["tag"]'` for additional tag filtering (can scan several pages in a row); `--with-description` returns descriptions |
 | `comic get <sourceKey> <comicId>` | Comic details. Descriptions are omitted by default; `--with-description` returns them |
 | `comic chapters <sourceKey> <comicId>` | Chapter list |
+| `comic pages <sourceKey> <comicId>` | Images of a chapter, `--chapter ID`; downloaded chapters are read from local files. See [Page images](headless_manage.en.md#page-images-letting-ai-look-at-a-page) |
+| `comic image <sourceKey> <comicId>` | Reads one page image (base64), `--chapter ID --page N --max-width PX` |
+| `explore list <sourceKey>` / `explore get <sourceKey> <title>` | Explore pages of a source; see [Explore pages](headless_manage.en.md#explore-pages) |
+| `sources available` | Sources in the source list with their update state; see [Installing or updating from the source list](headless_manage.en.md#installing-or-updating-from-the-source-list) |
 | `library list` | Local library |
 | `favorites list` | List of favorite folders; pass `--folder NAME` for the comics in one folder |
+| `favorites find <sourceKey> <comicId>` | The favorite folders that contain this comic |
 | `history list` | Reading history and progress |
-| `nas list` | NAS IDs, names, protocols, and the default connection flag, without user names or passwords |
+| `updates status` | Follow-update overview: new chapters, never checked, due, source missing. See [Follow-update overview](headless_manage.en.md#follow-update-overview) |
+| `nas list` | ID, name, protocol, address, and default mark of NAS connections, without user names or passwords; see [settings commands](headless_settings.en.md) to add or change them |
 | `nas library <connectionId>` | NAS library index |
 | `nas lock <connectionId>` | NAS write lock state and the device holding it |
 | `libraries list` | IDs, types, addresses, and `sourceKey` of remote libraries (OPDS, Komga, Kavita), without passwords or API keys |
 | `libraries test <id\|sourceKey>` | Tests a remote library connection and returns its libraries/sections |
 | `downloads list` | Saved download queue, progress, and associated jobId. Returns `total`, `offset`, `limit`, and `nextOffset`; page with `--offset N --limit 1..1000` (default 1000) |
+| `data status` | Damaged or unavailable data files, and whether sync is paused; see [Damaged data and recovery](data_recovery.en.md#headless-http-api-mcp-and-docker). `data dismiss <file>` (a write command) clears a damaged record |
 | `jobs list` | CLI job records |
 | `jobs get <jobId>` | State and result of one job |
 
@@ -317,7 +324,7 @@ echo '{"apiKey":"xxxx"}' | ./venera_netmatic --headless --json \
 ./venera_netmatic --headless --json libraries remove komga_1a2b3c4d5e
 ```
 
-- `libraries add <opds|komga|kavita> <name> <address>`: pass the credential JSON (`apiKey`, `username`, `password`) with `--credentials-file` (mode 0600/0400) or `--credentials-stdin`. The connection is tested before it is saved. The returned `sourceKey` works with every comic source command, such as `search`, `categories get`, `comic get`, `multi-search`, and `downloads add`. Service mode does not accept credential options; for servers that need authentication, configure them in the GUI and import the configuration, or pause the worker and add them with a one-off CLI command.
+- `libraries add <opds|komga|kavita> <name> <address>`: pass the credential JSON (`apiKey`, `username`, `password`) with `--credentials-file` (mode 0600/0400) or `--credentials-stdin`. The connection is tested before it is saved. The returned `sourceKey` works with every comic source command, such as `search`, `categories get`, `comic get`, `multi-search`, and `downloads add`. Over the resident service, the HTTP API, or MCP, send them as [`secrets`](headless_ai.en.md#logging-in-and-other-commands-that-need-a-password) with the request instead.
 - `libraries refresh` rereads the library list (categories). `libraries remove` deletes the connection and keeps downloaded comics.
 - `service serve --opds-listen 0.0.0.0:8081 --opds-credentials-file /private/opds.json` (or the environment variables `VENERA_OPDS_LISTEN` and `VENERA_OPDS_CREDENTIALS_FILE`) starts a read-only OPDS catalog inside the worker, so that readers such as KOReader, Panels, and Chunky can read the local and NAS libraries. Credentials are required when listening on a non-loopback address.
 
@@ -373,6 +380,23 @@ After starting, serve sends a `state: ready` progress event, continuously checks
 
 On SIGINT/SIGTERM it cancels cooperatively: downloads pause and are saved, and NAS work stops after the current file operation finishes safely. There may be a gap between progress output and the final result. Use `jobs get` to check the original job and `scheduler history` to check the scheduling result; they record the transfer job and the scheduled run respectively.
 
+## Management commands
+
+Write commands for favorites, history, comic source installation, and update marks:
+
+| Command | What it does |
+|---|---|
+| `favorites add/remove/move <sourceKey> <comicId>` | Adds to, removes from, or moves between local favorites; `--folder`, `--to`, `--create-folder` |
+| `favorites create-folder/delete-folder/rename-folder` | Manages favorite folders |
+| `history remove <sourceKey> <comicId>` | Removes one reading history entry |
+| `sources install/update/remove <sourceKey>` | Installs, updates, or removes a source from the source list |
+| `updates mark-read [<sourceKey> <comicId>]` | Clears the "has updates" mark |
+| `notify get/set/test/clear` | Sends scheduled task results to a webhook; see [Result notifications](task_notify.en.md) |
+
+For details, see [Headless management commands](headless_manage.en.md).
+
+To delete, import and export local comics, check disk space, pause and reorder downloads, clear history, manage image favorites or sync one comic to NAS, see [Headless local library and downloads](headless_library.en.md).
+
 ## Update commands
 
 ```bash
@@ -381,4 +405,4 @@ On SIGINT/SIGTERM it cancels cooperatively: downloads pause and are saved, and N
 ./venera_netmatic --headless --json updatesubscribe --update-comic-by-id-type comic-id mysource
 ```
 
-A batch update with failed items returns a non-zero exit code. The subscription command returns the number checked, updated, and failed, and the list of updated comics.
+A batch update with failed items returns a non-zero exit code. The subscription command returns the number checked, updated, and failed, the comics that could not be checked (`failures`), and the list of updated comics. When it finds new chapters and [result notifications](task_notify.en.md) are set up, it sends an `updatesFound` notification.
