@@ -44,19 +44,26 @@ class _ChapterCommentsPageState extends State<ChapterCommentsPage> {
   var controller = TextEditingController();
   bool sending = false;
 
+  /// The page can be built again while a request is under way.
+  bool _requested = false;
+
   void firstLoad() async {
+    if (_requested) return;
+    _requested = true;
     var res = await widget.source.chapterCommentsLoader!(
       widget.comicId,
       widget.epId,
       1,
       widget.replyComment?.id,
     );
+    _requested = false;
+    if (!mounted) return;
     if (res.error) {
       setState(() {
         _error = res.errorMessage;
         _loading = false;
       });
-    } else if (mounted) {
+    } else {
       var filteredComments = res.data.where((c) => !_shouldBlockComment(c)).toList();
       setState(() {
         _comments = filteredComments;
@@ -67,12 +74,16 @@ class _ChapterCommentsPageState extends State<ChapterCommentsPage> {
   }
 
   void loadMore() async {
+    if (_requested) return;
+    _requested = true;
     var res = await widget.source.chapterCommentsLoader!(
       widget.comicId,
       widget.epId,
       _page + 1,
       widget.replyComment?.id,
     );
+    _requested = false;
+    if (!mounted) return;
     if (res.error) {
       context.showMessage(message: res.errorMessage ?? "Unknown Error");
     } else {
@@ -116,6 +127,7 @@ class _ChapterCommentsPageState extends State<ChapterCommentsPage> {
         retry: () {
           setState(() {
             _loading = true;
+            _error = null;
           });
         },
         withAppbar: false,
@@ -255,8 +267,11 @@ class _ChapterCommentsPageState extends State<ChapterCommentsPage> {
                     controller.text,
                     widget.replyComment?.id,
                   );
+                  if (!mounted) return;
                   if (!b.error) {
                     controller.text = "";
+                    // The list just loaded does not have the new comment.
+                    NetworkCacheManager().clear();
                     setState(() {
                       sending = false;
                       _loading = true;
@@ -623,7 +638,12 @@ class _EmbeddedChapterCommentsPageState
     super.dispose();
   }
 
+  /// The page can be built again while a request is under way.
+  bool _requested = false;
+
   void firstLoad() async {
+    if (_requested) return;
+    _requested = true;
     var res = await widget.source.chapterCommentsLoader!(
       widget.comicId,
       widget.epId,
@@ -649,6 +669,8 @@ class _EmbeddedChapterCommentsPageState
   }
 
   void loadMore() async {
+    if (_requested) return;
+    _requested = true;
     var res = await widget.source.chapterCommentsLoader!(
       widget.comicId,
       widget.epId,
@@ -738,6 +760,7 @@ class _EmbeddedChapterCommentsPageState
         retry: () {
           setState(() {
             _loading = true;
+            _error = null;
             _error = null;
           });
         },

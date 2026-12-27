@@ -111,7 +111,7 @@ class _LocalFavoritesPageState extends State<_LocalFavoritesPage> {
     return curComics.where((comic) {
       var history = HistoryManager().find(
         comic.id,
-        ComicType(comic.sourceKey.hashCode),
+        ComicType.fromKey(comic.sourceKey),
       );
       if (readFilterSelect == "UnCompleted") {
         return history == null || history.page != history.maxPage;

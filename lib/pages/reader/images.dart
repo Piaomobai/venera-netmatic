@@ -658,10 +658,15 @@ class _GalleryModeState extends State<_GalleryMode>
         keyRepeatTimer!.cancel();
         keyRepeatTimer = null;
       }
+      // Like the mouse wheel. A held key stops at the end of the chapter.
       if (forward == true) {
-        reader.toPage(reader.page + 1);
+        if (!reader.toNextPage() && !reader.isLastChapterOfGroup) {
+          reader.toNextChapter();
+        }
       } else if (forward == false) {
-        reader.toPage(reader.page - 1);
+        if (!reader.toPrevPage() && !reader.isFirstChapterOfGroup) {
+          reader.toPrevChapter(toLastPage: true);
+        }
       }
     }
     if (event is KeyRepeatEvent && keyRepeatTimer == null) {
@@ -1348,7 +1353,11 @@ void _precacheImage(int page, BuildContext context) {
   if (page <= 0 || page > context.reader.images!.length) {
     return;
   }
-  precacheImage(_createImageProvider(page, context), context);
+  precacheImage(
+    _createImageProvider(page, context),
+    context,
+    onError: (_, _) {}, // Logged by the provider, and shown on the page itself.
+  );
 }
 
 /// [_preDownloadImage] is used to download the image for the given page.

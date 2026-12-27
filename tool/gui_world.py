@@ -4,6 +4,8 @@ import json
 import re
 import struct
 import threading
+import time
+import urllib.parse
 import zlib
 
 from headless_smoke_test import Dav
@@ -21,16 +23,35 @@ SOURCE = r'''class UpgradeFixture extends ComicSource {
       description: "desc " + i, stars: i % 6};
   }
   list(from, count) { return Array.from({length: count}, (_, i) => this.one(from + i)); }
+  // 每次加载都真的向网站要一次，才测得到断线、拒绝连线这类情况。
+  async visit(what) {
+    let res = await Network.get("SITE/api/" + what);
+    if (res.status === 401) throw "Login expired";
+    if (res.status !== 200) throw "Invalid status code: " + res.status;
+    return JSON.parse(res.body);
+  }
+  // 每个账号在网站上有自己的收藏；登录过期由网站决定。
   account = {
-    login: async (account, password) => { if (password == "bad") throw "Wrong password"; return "ok"; },
-    logout: () => {}, registerWebsite: null
+    login: async (account, password) => {
+      if (password == "bad") throw "Wrong password";
+      let res = await Network.post("SITE/api/login/" + account, {}, "");
+      if (res.status !== 200) throw "Invalid status code: " + res.status;
+      this.saveData("user", account);
+      return "ok";
+    },
+    logout: () => this.deleteData("user"), registerWebsite: null
   };
+  async mine(what) {
+    let user = this.loadData("user");
+    if (!user) throw "Login expired";
+    return await this.visit(`mine/${user}/${what}`);
+  }
   explore = [
-    {title: "Multi", type: "multiPartPage", load: async () => [
+    {title: "Multi", type: "multiPartPage", load: async () => await this.visit("explore/multi") && [
       {title: "Part A", comics: this.list(1, 6), viewMore: {page: "search", attributes: {text: "abc"}}},
       {title: "Part B", comics: this.list(7, 6)}]},
-    {title: "Pages", type: "multiPageComicList", load: async (page) => ({comics: this.list(page * 20, 20), maxPage: 3})},
-    {title: "Mixed", type: "mixed", load: async (page) => ({maxPage: 2, data: [this.list(page * 10, 4),
+    {title: "Pages", type: "multiPageComicList", load: async (page) => await this.visit("explore/pages/" + page) && ({comics: this.list(page * 20, 20), maxPage: 3})},
+    {title: "Mixed", type: "mixed", load: async (page) => await this.visit("explore/mixed/" + page) && ({maxPage: 2, data: [this.list(page * 10, 4),
       {title: "Block", comics: this.list(page * 10 + 4, 4), viewMore: {page: "category", attributes: {category: "School", param: "school"}}}]})},
     {title: "Broken", type: "multiPageComicList", load: async () => { throw "Server exploded"; }}
   ];
@@ -38,12 +59,13 @@ SOURCE = r'''class UpgradeFixture extends ComicSource {
     {name: "Theme", type: "fixed", categories: ["All", "School"], itemType: "category", categoryParams: ["all", "school"]},
     {name: "Random", type: "random", randomNumber: 2, categories: ["a", "b", "c"], itemType: "search"}]};
   categoryComics = {
-    load: async (category, param, options, page) => ({comics: this.list(page * 30, 12), maxPage: 3}),
+    load: async (category, param, options, page) => await this.visit(`category/${param}/${options}/${page}`) && ({comics: this.list(page * 30, 12), maxPage: 3}),
     optionList: [{label: "sort", options: ["new-New", "old-Old"]}],
-    ranking: {options: ["day-Day", "week-Week"], load: async (option) => ({comics: this.list(option == "day" ? 100 : 200, 10), maxPage: 1})}
+    ranking: {options: ["day-Day", "week-Week"], load: async (option) => await this.visit("ranking/" + option) && ({comics: this.list(option == "day" ? 100 : 200, 10), maxPage: 1})}
   };
   search = {
     load: async (keyword, options, page) => {
+      await this.visit(`search/${encodeURIComponent(keyword)}/${options}/${page}`);
       if (keyword == "empty") return {comics: [], maxPage: 0};
       if (keyword == "error") throw "Search failed";
       return {comics: this.list(page * 40 + 1, 15), maxPage: 4};
@@ -53,18 +75,16 @@ SOURCE = r'''class UpgradeFixture extends ComicSource {
       {type: "multi-select", label: "multi", options: ["a-Multi A", "b-Multi B"]},
       {type: "dropdown", label: "drop", options: ["x-X", "y-Y"]}]
   };
-  folders = {f1: ["c1", "c2"], f2: []};
   favorites = {
     multiFolder: true,
-    addOrDelFavorite: async (id, folder, adding) => {
-      let old = this.folders[folder] ?? [];
-      this.folders[folder] = adding ? [...old, id] : old.filter(e => e != id);
-      return "ok";
-    },
-    loadFolders: async (id) => ({folders: {f1: "Folder 1", f2: "Folder 2"},
-      favorited: Object.keys(this.folders).filter(e => this.folders[e].includes(id))}),
-    addFolder: async () => "ok", deleteFolder: async () => "ok",
-    loadComics: async (page, folder) => ({comics: (this.folders[folder] ?? []).map(id => this.one(parseInt(id.slice(1)))), maxPage: 1})
+    addOrDelFavorite: async (id, folder, adding) => { await this.mine(`${adding ? "add" : "remove"}/${folder}/${id}`); return "ok"; },
+    loadFolders: async (id) => await this.mine("folders/" + (id ?? "")),
+    addFolder: async (name) => { await this.mine("create/" + encodeURIComponent(name)); return "ok"; },
+    deleteFolder: async (folder) => { await this.mine("delete/" + folder); return "ok"; },
+    loadComics: async (page, folder) => {
+      let result = await this.mine(`favorites/${folder}/${page}`);
+      return {comics: result.ids.map(id => this.one(parseInt(id.slice(1)))), maxPage: result.maxPage};
+    }
   };
   comment(i, isReply) {
     return {id: "m" + i, userName: "User " + i, avatar: "SITE/avatar/" + i % 12 + ".png", time: "2025-01-0" + (i % 9 + 1),
@@ -73,19 +93,23 @@ SOURCE = r'''class UpgradeFixture extends ComicSource {
   comic = {
     loadInfo: async (id) => {
       let i = parseInt(id.slice(1)) || 0, comic = this.one(i);
+      let info = await this.visit("info/" + id);
       if (i && i % 13 == 0) throw "Comic removed";
       return {title: comic.title, subtitle: comic.subtitle, cover: comic.cover, description: "A long description. ".repeat(10),
         tags: {Author: [comic.subtitle], Tags: comic.tags},
         chapters: i % 4 == 3 ? null : i % 4 == 2 ? {"Group A": {a1: "A 1", a2: "A 2"}, "Group B": {b1: "B 1"}}
-          : {e1: "Ch 1", e2: "Ch 2", e3: "Ch 3 / name: \\ ?"},
+          : {e1: "Ch 1", e2: "Ch 2", e3: "Ch 3 / name: \\ ?", ...info.added},
         isFavorite: false, subId: "s" + i, recommend: this.list(300, 5), commentCount: 5, likesCount: 3, isLiked: false,
-        uploader: "Up", updateTime: "2025-01-01", uploadTime: "2024-01-01", url: "https://example.com/" + id, stars: 3, maxPage: 6};
+        uploader: "Up", updateTime: info.updateTime ?? "2025-01-01", uploadTime: "2024-01-01", url: "https://example.com/" + id, stars: 3, maxPage: 6};
     },
-    loadThumbnails: async () => ({thumbnails: [1, 2, 3, 4, 5, 6].map(n => `SITE/thumbnail/${n}.png`), next: null}),
-    loadEp: async (id, episode) => ({images: [1, 2, 3, 4, 5, 6].map(n => `SITE/page/${id}/${episode}/${n}.png`)}),
-    starRating: async () => "ok", likeComic: async (id, isLike) => { await Network.get(`SITE/like/${id}/${isLike}`); }, sendComment: async () => "ok", sendChapterComment: async () => "ok",
-    loadComments: async (id, subId, page, replyTo) => ({comments: [1, 2, 3, 4, 5].map(n => this.comment(n + page * 5, replyTo)), maxPage: 2}),
-    loadChapterComments: async (id, episode, page, replyTo) => ({comments: [1, 2, 3].map(n => this.comment(n, replyTo)), maxPage: 1}),
+    loadThumbnails: async (id) => await this.visit("thumbnails/" + id) && ({thumbnails: [1, 2, 3, 4, 5, 6].map(n => `SITE/thumbnail/${n}.png`), next: null}),
+    loadEp: async (id, episode) => await this.visit(`episode/${id}/${episode}`) && ({images: [1, 2, 3, 4, 5, 6].map(n => `SITE/page/${id}/${episode}/${n}.png`)}),
+    starRating: async (id, rating) => await this.visit(`rate/${id}/${rating}`), likeComic: async (id, isLike) => { await Network.get(`SITE/like/${id}/${isLike}`); }, 
+    sendComment: async (id, subId, content, replyTo) => await this.visit(`send/${id}/${replyTo}/${encodeURIComponent(content)}`),
+    sendChapterComment: async (id, episode, content, replyTo) => await this.visit(`send/${id}/${episode}/${replyTo}/${encodeURIComponent(content)}`),
+    link: {domains: ["example.com"], linkToId: (url) => url.split("/").pop()},
+    loadComments: async (id, subId, page, replyTo) => await this.visit(`comments/${id}/${replyTo}/${page}`) && ({comments: [1, 2, 3, 4, 5].map(n => this.comment(n + page * 5, replyTo)), maxPage: 2}),
+    loadChapterComments: async (id, episode, page, replyTo) => await this.visit(`comments/${id}/${episode}/${replyTo}/${page}`) && ({comments: [1, 2, 3].map(n => this.comment(n, replyTo)), maxPage: 1}),
     likeComment: async (id, subId, commentId, isLike) => isLike ? 1 : 0, voteComment: async () => 3,
     onClickTag: (namespace, tag) => ({page: "search", attributes: {text: tag}}), enableTagsTranslate: true
   };
@@ -107,16 +131,122 @@ def png(red, green, blue, width=60, height=90):
             + chunk(b'IDAT', zlib.compress(row * height)) + chunk(b'IEND', b''))
 
 
+# 第二个漫画源：用来测多个漫画源一起搜索，以及安装和更新。分类的选项要向网站要。
+SECOND = r'''class SecondSource extends ComicSource {
+  name = "Second Source";
+  key = "second_source";
+  version = "1.0.0";
+  minAppVersion = "1.0.0";
+  url = "SITE/second_source.js";
+  async visit(what) {
+    let res = await Network.get("SITE/second/" + what);
+    if (res.status !== 200) throw "Invalid status code: " + res.status;
+  }
+  search = {load: async (keyword, options, page) => {
+    await this.visit("search/" + page);
+    return {comics: [{id: "x1", title: "Second " + keyword, cover: "SITE/cover/7.png"}], maxPage: 1};
+  }};
+  category = {title: "Second Cats", parts: [
+    {name: "Kind", type: "fixed", categories: ["Food"], itemType: "category", categoryParams: ["food"]}]};
+  categoryComics = {
+    optionLoader: async () => { await this.visit("options"); return [{label: "order", options: ["asc-Up", "desc-Down"]}]; },
+    load: async (category, param, options, page) => {
+      await this.visit(`category/${options}/${page}`);
+      return {comics: [{id: "x2", title: "Food " + options, cover: "SITE/cover/8.png"}], maxPage: 1};
+    }
+  };
+  comic = {
+    loadInfo: async (id) => { await this.visit("info"); return {title: "Second Comic", cover: "SITE/cover/7.png", tags: {}, chapters: {e1: "Only"}}; },
+    loadEp: async () => ({images: ["SITE/page/x1/e1/1.png"]})
+  };
+}
+'''
+
+
 class World:
     """一个网站加一台 NAS。图片颜色就是页码：第 n 页的红色值是 20n。"""
 
     def __init__(self):
         likes = self.likes = []  # 漫画源收到的点赞：(漫画, 'true' 或 'false')
+        requests = self.requests = []  # 收到的每个请求的路径，依先后排
+        # 让某些路径出问题：{路径的正则: 状态码，或 trouble() 认得的一种}。清空就恢复正常。
+        faults = self.faults = {}
+        updates = self.updates = {}  # 有更新的漫画：{编号: 更新时间}
+        added = self.added = {}  # 新增的章节：{漫画编号: {章节编号: 名称}}
+        # 每个账号在网站上的收藏夹：{账号: {收藏夹编号: 漫画编号}}，每页 10 本；放进 expired 的账号要重新登录。
+        favorites = self.favorites = {'alice': {'f1': ['c1', 'c2', 'c3'], 'f2': []}, 'bob': {'f1': ['c5'], 'f2': []}}
+        expired = self.expired = set()
+        names = {'f1': 'Folder 1', 'f2': 'Folder 2'}
+
+        def mine(user, action, folder='', comic=''):
+            """一个账号对自己收藏的操作；没有登录时是 None。"""
+            if user in expired:
+                return None
+            folders = favorites[user]
+            if action == 'folders':
+                return {'folders': {key: names[key] for key in folders},
+                        'favorited': [key for key, ids in folders.items() if folder in ids]}
+            if action == 'favorites':
+                page = int(comic)
+                return {'ids': folders[folder][page * 10 - 10:page * 10], 'maxPage': max(1, -(-len(folders[folder]) // 10))}
+            if action == 'create':
+                key = f'f{len(names) + 1}'
+                names[key] = urllib.parse.unquote(folder)
+                folders[key] = []
+            elif action == 'delete':
+                del folders[folder]
+            elif action == 'add':
+                folders[folder].append(comic)
+            else:
+                assert action == 'remove', action
+                folders[folder].remove(comic)
+            return {}
 
         class Handler(Dav):
             files, dirs = {}, {'/', '/Venera'}
 
+            def trouble(self, kind):
+                if isinstance(kind, int):
+                    return self.reply(kind, b'<html>Blocked</html>', {'Content-Type': 'text/html'})
+                if kind == 'cloudflare':
+                    return self.reply(403, b'<html>Just a moment...</html>', {'cf-mitigated': 'challenge'})
+                if kind == 'html':  # 登录页或公告代替了原本的内容
+                    return self.reply(200, b'<html>Please log in</html>', {'Content-Type': 'text/html'})
+                if kind == 'empty':
+                    return self.reply(200, b'')
+                self.close_connection = True
+                if kind == 'cut':  # 传到一半断线
+                    self.send_response(200)
+                    self.send_header('Content-Length', '100000')
+                    self.end_headers()
+                    self.wfile.write(png(1, 2, 3)[:40])
+                elif kind == 'hang':  # 接受连接但不回应
+                    while kind in faults.values():
+                        time.sleep(0.2)
+                else:
+                    assert kind == 'drop', kind  # 不回应就断线
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get('Content-Length') or 0))
+                self.do_GET()
+
             def do_GET(self):
+                requests.append(self.path)
+                for pattern, kind in list(faults.items()):
+                    if re.search(pattern, self.path):
+                        return self.trouble(kind)
+                if self.path.startswith('/api/'):
+                    parts = self.path.split('/')[2:]
+                    answer = {'added': added.get(parts[-1], {})}
+                    if parts[-1] in updates:
+                        answer['updateTime'] = updates[parts[-1]]
+                    if parts[0] == 'mine':
+                        answer = mine(*parts[1:])
+                    elif parts[0] == 'login':
+                        expired.discard(parts[1])
+                    return self.reply(200 if answer is not None else 401, json.dumps(answer).encode())
+                if self.path.startswith('/second/'):
+                    return self.reply(200, b'{}')
                 if self.path.startswith('/like/'):
                     likes.append(tuple(self.path.split('/')[2:]))
                     return self.reply(200, b'ok')
@@ -140,6 +270,8 @@ class World:
     def install(self, app, auto_sync=False):
         """让 App 的漫画源、WebDAV 同步和 NAS 都连到这里。"""
         (app.data / 'comic_source/upgrade_fixture.js').write_text(SOURCE.replace('SITE', self.url))
+        (app.data / 'comic_source/upgrade_fixture.data').write_text(
+            json.dumps({'account': ['alice', 'secret'], 'user': 'alice'}))
         path = app.data / 'appdata.json'
         data = json.loads(path.read_text())
         settings = data['settings']
@@ -150,3 +282,19 @@ class World:
         path = app.data / 'implicitData.json'
         path.write_text(json.dumps(json.loads(path.read_text()) | {'webdavAutoSync': auto_sync}))
         app.extra_env['no_proxy'] = '127.0.0.1'
+
+    def second(self, version='1.0.0'):
+        """第二个漫画源的脚本，指定版本。"""
+        return SECOND.replace('SITE', self.url).replace('version = "1.0.0"', f'version = "{version}"', 1)
+
+    def publish(self, version='1.0.0'):
+        """把两个漫画源放上网站的漫画源列表。"""
+        scripts = {'second_source': ('Second Source', self.second(version)),
+                   'upgrade_fixture': ('Upgrade Fixture', re.sub(r'(?m)^  version = .*', f'  version = "{version}";',
+                                                                 SOURCE.replace('SITE', self.url), count=1))}
+        for key, (_, script) in scripts.items():
+            self.files[f'/{key}.js'] = script.encode()
+        self.files['/source.js'] = self.files['/upgrade_fixture.js']
+        self.files['/index.json'] = json.dumps([
+            {'name': name, 'fileName': key + '.js', 'key': key, 'version': version}
+            for key, (name, _) in scripts.items()]).encode()

@@ -108,7 +108,7 @@ class App:
             try:
                 if app is not None and app.get_process_id() == self.process.pid:
                     walk(app)
-            except GLib.Error:
+            except (GLib.Error, RuntimeError):
                 # 画面正在重建，节点在读的途中消失；下一轮再读。
                 continue
         return found
@@ -220,7 +220,7 @@ class App:
             ['xdotool', 'search', '--onlyvisible', '--all', '--pid', str(self.process.pid),
              '--name', '^(Open File|Save File|Choose Directory)$'], capture_output=True, text=True).stdout.split()
 
-    def click_at(self, x, y):
+    def click_at(self, x, y, button='1'):
         """按窗口内的座标，先等画面停下来。"""
         self.settle()
         window = self.window()  # 窗口不在前台时，第一下点击只会切到前台
@@ -228,8 +228,11 @@ class App:
                         'mousemove', '--window', window, str(x), str(y)], check=True, timeout=10)
         time.sleep(0.3)
         before = self.pixels()
-        subprocess.run(['xdotool', 'click', '1'], check=True, timeout=10)
+        subprocess.run(['xdotool', 'click', button], check=True, timeout=10)
         self.wait_for_change(before)
+
+    def right_click(self, x, y):
+        self.click_at(x, y, '3')
 
     def click_screen(self, x, y):
         """按整个屏幕的座标，给系统的文件窗口用，先等画面停下来。"""

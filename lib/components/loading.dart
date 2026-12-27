@@ -46,7 +46,7 @@ class NetworkError extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            cfe == null ? message : "Cloudflare verification required".tl,
+            cfe == null ? message.tl : "Cloudflare verification required".tl,
             textAlign: TextAlign.center,
             maxLines: 3,
           ),
@@ -62,12 +62,15 @@ class NetworkError extends StatelessWidget {
           const SizedBox(height: 8),
           if (retry != null)
             if (cfe != null)
-              FilledButton(
-                onPressed: () => passCloudflare(
-                  CloudflareException.fromString(message)!,
-                  retry!,
-                ),
-                child: Text('Verify'.tl),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (action != null) action!.paddingRight(8),
+                  FilledButton(
+                    onPressed: () => passCloudflare(cfe, retry!),
+                    child: Text('Verify'.tl),
+                  ),
+                ],
               )
             else
               Row(
@@ -76,7 +79,12 @@ class NetworkError extends StatelessWidget {
                   if (action != null)
                     action!.paddingRight(8),
                   FilledButton(
-                    onPressed: retry,
+                    onPressed: () {
+                      // An error page can come with a normal status, and would
+                      // be answered from the cache for some seconds.
+                      NetworkCacheManager().clear();
+                      retry!();
+                    },
                     child: Text(buttonText ?? 'Retry'.tl),
                   ),
                 ],
@@ -134,13 +142,17 @@ abstract class LoadingState<T extends StatefulWidget, S extends Object>
 
   Future<Res<S>> loadDataWithRetry() async {
     int retry = 0;
+    final started = DateTime.now();
     while (true) {
       var res = await loadData();
       if (res.success) {
         return res;
       } else {
         if (!mounted) return res;
-        if (retry >= 3) {
+        // A website that does not answer takes a request timeout each time.
+        // Say so instead of keeping the reader waiting for minutes.
+        if (retry >= 3 ||
+            DateTime.now().difference(started) > const Duration(seconds: 10)) {
           return res;
         }
         retry++;
@@ -169,9 +181,11 @@ abstract class LoadingState<T extends StatefulWidget, S extends Object>
       error = null;
     });
     loadDataWithRetry().then((value) async {
+      if (!mounted) return;
       if (value.success) {
         data = value.data;
         await onDataLoaded();
+        if (!mounted) return;
         setState(() {
           isLoading = false;
         });
@@ -198,6 +212,7 @@ abstract class LoadingState<T extends StatefulWidget, S extends Object>
         if (value.success) {
           data = value.data;
           await onDataLoaded();
+        if (!mounted) return;
           setState(() {
             isLoading = false;
           });
@@ -242,6 +257,13 @@ abstract class MultiPageLoadingState<T extends StatefulWidget, S extends Object>
 
   int? _maxPage;
 
+  /// Why the next page could not be loaded. The pages before it stay visible.
+  String? _nextPageError;
+
+  /// Counts [reset], so an answer to an earlier request is not used.
+  int _generation = 0;
+
+  /// The result's [Res.subData] is the number of pages, if known.
   Future<Res<List<S>>> loadData(int page);
 
   Widget? buildFrame(BuildContext context, Widget child) => null;
@@ -256,28 +278,53 @@ abstract class MultiPageLoadingState<T extends StatefulWidget, S extends Object>
 
   void nextPage() {
     if (_maxPage != null && _page > _maxPage!) return;
-    if (_isLoading) return;
+    if (_isLoading || _nextPageError != null) return;
     _isLoading = true;
+    final generation = _generation;
     loadData(_page).then((value) {
+      if (!mounted || generation != _generation) return;
       _isLoading = false;
-      if (mounted) {
+      setState(() {
         if (value.success) {
           _page++;
           if (value.subData is int) {
             _maxPage = value.subData as int;
           }
-          setState(() {
-            data!.addAll(value.data);
-          });
+          data!.addAll(value.data);
         } else {
-          var message = value.errorMessage ?? "Network Error";
-          if (message.length > 20) {
-            message = "${message.substring(0, 20)}...";
-          }
-          context.showMessage(message: message);
+          _nextPageError = value.errorMessage ?? "Network Error".tl;
         }
-      }
+      });
     });
+  }
+
+  /// The end of the list. Loads the next page when it comes into view.
+  Widget buildNextPageSliver() {
+    if (!haveNextPage) return const SliverToBoxAdapter();
+    final error = _nextPageError;
+    if (error != null) {
+      return SliverToBoxAdapter(
+        child: Column(
+          children: [
+            Text(error.tl, maxLines: 3),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: () => setState(() => _nextPageError = null),
+              child: Text("Retry".tl),
+            ),
+          ],
+        ).paddingHorizontal(16).paddingVertical(8),
+      );
+    }
+    return SliverList.builder(
+      itemCount: 1,
+      itemBuilder: (context, index) {
+        Future.microtask(() {
+          if (mounted) nextPage();
+        });
+        return const ListLoadingIndicator();
+      },
+    );
   }
 
   void reset() {
@@ -286,15 +333,19 @@ abstract class MultiPageLoadingState<T extends StatefulWidget, S extends Object>
       _isLoading = false;
       data = null;
       _error = null;
+      _nextPageError = null;
       _page = 1;
+      _maxPage = null;
+      _generation++;
     });
     firstLoad();
   }
 
   void firstLoad() {
+    final generation = _generation;
     Future.microtask(() {
       loadData(_page).then((value) {
-        if (!mounted) return;
+        if (!mounted || generation != _generation) return;
         if (value.success) {
           _page++;
           if (value.subData is int) {
@@ -339,16 +390,7 @@ abstract class MultiPageLoadingState<T extends StatefulWidget, S extends Object>
     } else if (_error != null) {
       child = buildError(context, _error!);
     } else {
-      child = NotificationListener<ScrollNotification>(
-        onNotification: (notification) {
-          if (notification.metrics.pixels ==
-              notification.metrics.maxScrollExtent) {
-            nextPage();
-          }
-          return false;
-        },
-        child: buildContent(context, data!),
-      );
+      child = buildContent(context, data!);
     }
 
     return buildFrame(context, child) ?? child;

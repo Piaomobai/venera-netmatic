@@ -160,11 +160,11 @@ class ComicTile extends StatelessWidget {
     var isFavorite = appdata.settings['showFavoriteStatusOnTile']
         ? LocalFavoritesManager().isExist(
             comic.id,
-            ComicType(comic.sourceKey.hashCode),
+            ComicType.fromKey(comic.sourceKey),
           )
         : false;
     var history = appdata.settings['showHistoryStatusOnTile']
-        ? HistoryManager().find(comic.id, ComicType(comic.sourceKey.hashCode))
+        ? HistoryManager().find(comic.id, ComicType.fromKey(comic.sourceKey))
         : null;
     if (history?.page == 0) {
       history!.page = 1;
@@ -1066,7 +1066,11 @@ class ComicList extends StatefulWidget {
     this.highlightTag,
     this.initialPage = 1,
     this.loadingWidget,
+    this.emptyMessage = "Empty Page",
   });
+
+  /// Shown when a list has nothing in it. Null when the caller says so itself.
+  final String? emptyMessage;
 
   final String? Function(Comic)? badgeBuilder;
 
@@ -1323,7 +1327,8 @@ class ComicListState extends State<ComicList> {
         }
       } else {
         try {
-          while (_data[page] == null) {
+          while (_data[page] == null &&
+              (_maxPage == null || _data.length < _maxPage!)) {
             await _fetchNext();
           }
           if (mounted) {
@@ -1344,11 +1349,20 @@ class ComicListState extends State<ComicList> {
     }
   }
 
+  Widget _buildEmptyMessage() {
+    return SliverToBoxAdapter(
+      child: Center(child: Text(widget.emptyMessage!.tl)).paddingVertical(48),
+    );
+  }
+
   Future<void> _fetchNext() async {
     var res = await widget.loadNext!(_nextUrl);
+    if (res.error) throw res.errorMessage!;
     _data[_data.length + 1] = res.data;
     if (res.subData == null) {
       _maxPage = _data.length;
+      // A page number beyond the end was entered.
+      if (_page > _maxPage!) _page = _maxPage!;
     } else {
       _nextUrl = res.subData;
     }
@@ -1405,6 +1419,10 @@ class ComicListState extends State<ComicList> {
           badgeBuilder: widget.badgeBuilder,
           highlightTag: widget.highlightTag,
         ),
+        if (_data[_page]!.isEmpty &&
+            !_morePending &&
+            widget.emptyMessage != null)
+          _buildEmptyMessage(),
         if (_data[_page]!.length > 6 && _maxPage != 1)
           _buildSliverPageSelector(),
         if (widget.trailingSliver != null) widget.trailingSliver!,
@@ -1463,6 +1481,13 @@ class ComicListState extends State<ComicList> {
             }
           },
         ),
+        if (_error == null &&
+            _maxPage != null &&
+            _data.length >= _maxPage! &&
+            _data.values.every((page) => page.isEmpty) &&
+            !_morePending &&
+            widget.emptyMessage != null)
+          _buildEmptyMessage(),
         if (_error != null)
           SliverToBoxAdapter(
             child: Column(

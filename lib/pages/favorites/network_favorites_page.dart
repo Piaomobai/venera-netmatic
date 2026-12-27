@@ -205,8 +205,15 @@ class _MultiFolderFavoritesPageState extends State<_MultiFolderFavoritesPage> {
         .showFolderSelector();
   }
 
+  /// The page can be built again while a request is under way.
+  bool _requested = false;
+
   void loadPage() async {
+    if (_requested) return;
+    _requested = true;
     var res = await widget.data.loadFolders!();
+    _requested = false;
+    if (!mounted) return;
     _loading = false;
     if (res.error) {
       setState(() {
@@ -581,7 +588,7 @@ class _FavoriteFolder extends StatelessWidget {
             onClick: () async {
               var res = await _deleteComic(
                 comic.id,
-                null,
+                folderID,
                 comic.sourceKey,
                 comic.favoriteId,
               );

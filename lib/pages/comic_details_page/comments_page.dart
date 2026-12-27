@@ -40,15 +40,22 @@ class _CommentsPageState extends State<CommentsPage> {
   var controller = TextEditingController();
   bool sending = false;
 
+  /// The page can be built again while a request is under way.
+  bool _requested = false;
+
   void firstLoad() async {
+    if (_requested) return;
+    _requested = true;
     var res = await widget.source.commentsLoader!(
         widget.data.comicId, widget.data.subId, 1, widget.replyComment?.id);
+    _requested = false;
+    if (!mounted) return;
     if (res.error) {
       setState(() {
         _error = res.errorMessage;
         _loading = false;
       });
-    } else if (mounted) {
+    } else {
       var filteredComments = res.data.where((c) => !_shouldBlockComment(c)).toList();
       setState(() {
         _comments = filteredComments;
@@ -59,12 +66,16 @@ class _CommentsPageState extends State<CommentsPage> {
   }
 
   void loadMore() async {
+    if (_requested) return;
+    _requested = true;
     var res = await widget.source.commentsLoader!(
       widget.data.comicId,
       widget.data.subId,
       _page + 1,
       widget.replyComment?.id,
     );
+    _requested = false;
+    if (!mounted) return;
     if (res.error) {
       context.showMessage(message: res.errorMessage ?? "Unknown Error");
     } else {
@@ -103,6 +114,7 @@ class _CommentsPageState extends State<CommentsPage> {
         retry: () {
           setState(() {
             _loading = true;
+            _error = null;
           });
         },
         withAppbar: false,
@@ -245,8 +257,11 @@ class _CommentsPageState extends State<CommentsPage> {
                       widget.data.subId,
                       controller.text,
                       widget.replyComment?.id);
+                  if (!mounted) return;
                   if (!b.error) {
                     controller.text = "";
+                    // The list just loaded does not have the new comment.
+                    NetworkCacheManager().clear();
                     setState(() {
                       sending = false;
                       _loading = true;

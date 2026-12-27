@@ -187,6 +187,7 @@ class _NetworkSectionState extends State<_NetworkSection> {
 
   void loadFolders() async {
     var res = await widget.comicSource.favoriteData!.loadFolders!(widget.cid);
+    if (!mounted) return;
     if (res.error) {
       context.showMessage(message: res.errorMessage!);
       setState(() {
@@ -366,7 +367,18 @@ class _NetworkSectionState extends State<_NetworkSection> {
             ),
           ),
         ),
-        ...folders!.entries.map((entry) {
+        if (folders == null)
+          ListTile(
+            title: Text("Failed to load".tl),
+            trailing: OutlinedButton(
+              onPressed: () {
+                setState(() => isLoadingFolders = true);
+                loadFolders();
+              },
+              child: Text("Retry".tl),
+            ),
+          ),
+        ...?folders?.entries.map((entry) {
           var name = entry.value;
           var id = entry.key;
           var isAdded = addedFolders.contains(id);
@@ -527,7 +539,7 @@ class _LocalSectionState extends State<_LocalSection> {
                   setState(() {
                     localAdded.remove(folder);
                   });
-                  widget.onFavorite(false);
+                  widget.onFavorite(localAdded.isNotEmpty);
                 } else {
                   LocalFavoritesManager().addComic(
                     folder,

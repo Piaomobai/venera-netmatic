@@ -466,9 +466,7 @@ extension HeadlessManageCommands on HeadlessCommands {
   Future<ChapterPageList> pageList() async {
     final sourceKey = args[0];
     final id = args[1];
-    final type = sourceKey == 'local'
-        ? ComicType.local
-        : ComicType(sourceKey.hashCode);
+    final type = ComicType.fromKey(sourceKey);
     final local = LocalManager().find(id, type);
     ComicChapters? chapters;
     ComicSource? s;
@@ -738,8 +736,7 @@ extension HeadlessManageCommands on HeadlessCommands {
 
   // --- 收藏 ---------------------------------------------------------------
 
-  ComicType typeOf(String sourceKey) =>
-      sourceKey == 'local' ? ComicType.local : ComicType(sourceKey.hashCode);
+  ComicType typeOf(String sourceKey) => ComicType.fromKey(sourceKey);
 
   /// 收藏夹名称用于数据库表名，拒绝空名、引号、保留名和过长名称。
   String folderName(String value) {

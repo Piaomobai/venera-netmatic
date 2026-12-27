@@ -49,8 +49,8 @@ SIDEBAR = ['主页', '收藏', '发现', '分类', 'NAS 漫画库', '文件管�
 PAGE_TEXT = {
     '主页': ('历史', 'History'),
     '收藏': ('网络', 'Network'),
-    '发现': ('没有探索页面', 'No Explore Pages'),
-    '分类': ('没有分类页面', 'No Category Pages'),
+    '发现': ('没有探索页面', 'No Explore Pages', 'Multi'),
+    '分类': ('没有分类页面', 'No Category Pages', 'Cats'),
     'NAS': ('家裡 NAS · WEBDAV', '尚未添加 NAS 连接', 'No NAS connections yet'),
     '文件管理': ('清除缓存', 'Clear Cache'),
     '设置': ('外观', 'Appearance'),
@@ -1268,6 +1268,11 @@ def hanging_nas(app, _):
     expect_library(app)
     visit_every_page(app)
     app.close()
+
+
+# 连网漫画源的情境另放一个文件，用同一份登记表。
+sys.modules['gui_test'] = sys.modules[__name__]
+import gui_online  # noqa: E402,F401  要在上面的共用函数都定义之后
 
 
 # --- 运行 -------------------------------------------------------------------

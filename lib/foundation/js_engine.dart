@@ -31,6 +31,7 @@ import 'package:venera_netmatic/network/proxy.dart';
 import 'package:venera_netmatic/network/user_agent.dart';
 import 'package:venera_netmatic/utils/init.dart';
 import 'package:venera_netmatic/utils/request_throttle.dart';
+import 'package:venera_netmatic/utils/translations.dart';
 
 import 'comic_source/comic_source.dart';
 import 'log.dart';
@@ -68,7 +69,14 @@ class JsEngine with _JSEngineApi, JsUiApi, Init {
   /// What a website said along with an unusual status, by source and status.
   final _siteMessages = <(String, int), String>{};
 
+  /// The last answer to each source: its status, and whether it was a web page.
+  final _lastAnswers = <String, (int?, bool)>{};
+
   void _noteAnswer(String sourceKey, int? status, Object? body) {
+    _lastAnswers[sourceKey] = (
+      status,
+      body is String && body.trimLeft().startsWith('<'),
+    );
     if (status == null || status == 429 || status >= 500) {
       _failedRequests[sourceKey] = failedRequests(sourceKey) + 1;
     }
@@ -99,6 +107,22 @@ class JsEngine with _JSEngineApi, JsUiApi, Init {
   /// Scripts often report only "Invalid status code: 210". Adds what the
   /// website said with that status.
   String describeError(String sourceKey, String error) {
+    if (error.contains('SyntaxError')) {
+      // The script expected data. Say what came instead, the error itself only
+      // names an unexpected character.
+      final (status, isPage) = _lastAnswers[sourceKey] ?? (200, false);
+      final reason = status == null
+          ? "The website did not answer.".tl
+          : status < 200 || status > 299
+          ? "The website refused the request (HTTP @a).".tlParams({
+              "a": status,
+            })
+          : isPage
+          ? "The website answered with a web page instead of data. It may have moved, or need a login."
+                .tl
+          : null;
+      return reason == null ? error : '$reason\n$error';
+    }
     final lines = error.split('\n');
     final status = RegExp(
       r'status(?:\s*code)?\D{0,3}(\d{3})\s*$',
