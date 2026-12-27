@@ -714,6 +714,62 @@ def change_chapter(app, _):
     app.wait_for('上次阅读: Ch 1 P6')
 
 
+def progress(app):
+    """阅读器角落的章节和页数，例如 Ch 1 : 2/6。"""
+    for text in app.texts():
+        if match := re.search(r'(?m)^Ch \d+ : \d+/\d+$', text):
+            return match[0]
+
+
+def reading_modes(app, modes):
+    """每种阅读方式都从第 1 页看到最后一页，再往回一页，然后换到下一章。"""
+    site(app)
+    path = app.data / 'appdata.json'
+    for mode, forward, backward in modes:
+        app.kill()
+        data = json.loads(path.read_text())
+        data['settings'].update(readerMode=mode)
+        path.write_text(json.dumps(data, ensure_ascii=False))
+        opened(app)
+        detail(app)
+        scroll_to(app, 'Ch 1')
+        app.tap('Ch 1')
+        app.wait_until(lambda: progress(app), f'{mode} 打开阅读器')
+        time.sleep(1)
+
+        def press(key, until, what):
+            for _ in range(35):
+                if progress(app) == until:
+                    return
+                app.key(key)
+            raise GuiError(f'{mode}：{what}，停在 {progress(app)}')
+
+        press(forward, 'Ch 1 : 6/6', '看不到最后一页')
+        time.sleep(1.2)
+        check(history(app, 'c1') == (1, 6), f'{mode}：看完第 1 章，记录却是 {history(app, "c1")}')
+        press(backward, 'Ch 1 : 3/6', '不能往回看')
+        press(forward, 'Ch 1 : 6/6', '往回后看不到最后一页')
+        if mode.startswith('gallery'):
+            app.key(forward)
+        else:
+            for _ in range(4):
+                app.key(forward)
+            app.click_at(864, 545)  # 右下角的“下一章”
+        app.wait_until(lambda: progress(app) == 'Ch 2 : 1/6', f'{mode} 换到下一章', detail=lambda: str(progress(app)))
+        leave_reader(app)
+
+
+@scenario('联网：由右到左、由上到下翻页的阅读方式，都能看完一章换到下一章')
+def gallery_modes(app, _):
+    reading_modes(app, [('galleryRightToLeft', 'Left', 'Right'), ('galleryTopToBottom', 'Down', 'Up')])
+
+
+@scenario('联网：三种连续卷动的阅读方式，都能看完一章换到下一章，记住最后一页')
+def continuous_modes(app, _):
+    reading_modes(app, [('continuousTopToBottom', 'Down', 'Up'), ('continuousLeftToRight', 'Right', 'Left'),
+                        ('continuousRightToLeft', 'Left', 'Right')])
+
+
 @scenario('联网：分组章节从第二组开始看，记住组别')
 def grouped_chapters(app, _):
     world = site(app)
@@ -814,6 +870,71 @@ def follow_updates(app, _):
     app.wait_until(lambda: record()[0][1] == 0, '看过后不再算更新', detail=lambda: str(record()))
 
 
+@scenario('联网：追更发现更新时送出推送通知')
+def push_updates(app, _):
+    unpack(app)
+    world = World()
+    world.install(app)
+    path = app.data / 'appdata.json'
+    data = json.loads(path.read_text())
+    data['settings']['taskNotifyWebhook'] = {
+        'enabled': True, 'url': world.url + '/hook/updates', 'format': 'generic', 'events': ['updatesFound']}
+    path.write_text(json.dumps(data, ensure_ascii=False))
+    world.updates['net-1'] = '2025-04-04'
+    opened(app)
+    app.tap('追更')
+    app.wait_for('立即检查')
+    if not world.posts:  # 启动时就会检查一次，那次可能已经送出
+        time.sleep(5)
+        app.tap('立即检查')
+    app.wait_until(lambda: world.posts, '收到推送', 30)
+    body = json.loads(world.posts[0][1])
+    check(world.posts[0][0] == '/hook/updates' and body['event'] == 'updatesFound' and body['data']['count'] == 1,
+          f'推送的内容：{world.posts[0]}')
+    time.sleep(6)
+    app.tap('立即检查')
+    time.sleep(4)
+    check(len(world.posts) == 1, '同一次更新推送了两次')
+
+
+@scenario('联网：下载的漫画同步到 NAS，换一台装置从 NAS 取回后，仍能回到原详情页')
+def nas_back_to_source(app, _):
+    world = site(app)
+    kind = source_hash(app)
+    detail(app)
+    download_all(app, 'c1')
+    go(app, 'NAS')
+    app.wait_for('此 NAS 上还没有已同步的漫画')
+    app.click_at(804, 62)  # 全库同步
+    index = '/Venera/_venera/library-index.json'
+    app.wait_until(lambda: 'Comic 1' in world.files.get(index, b'').decode(), '上传到 NAS', 60)
+    time.sleep(2)
+    app.kill()
+    shutil.rmtree(app.data / 'local')
+    for name in ('local.db', 'local_index.db', 'history.db', 'downloading_tasks.json'):
+        for suffix in ('', '-wal', '-shm'):
+            (app.data / f'{name}{suffix}').unlink(missing_ok=True)
+    opened(app)
+    go(app, 'NAS')
+    app.tap('Comic 1')
+    app.tap('下载到本地')
+    app.wait_until(lambda: query(app, 'local.db', "select 1 from comics where id = 'c1'"), '从 NAS 下载', 60)
+    found = query(app, 'local.db', "select comic_type from comics where id = 'c1'")
+    check(found == [(kind,)], f'从 NAS 取回后认不得漫画源：{found}')
+    go(app, '主页')
+    app.tap('本地')
+    app.tap('Comic 1')
+    expect_colour(app, 20, '从 NAS 取回的漫画读不到')
+    leave_reader(app)
+    go(app, '主页')
+    app.tap('历史')
+    app.wait_for('[6P]Comic 1')
+    world.requests.clear()
+    app.tap('[6P]Comic 1')
+    app.wait_for('描述')
+    check('/api/info/c1' in world.requests, '没有向网站读详情')  # 封面也可能要读一次
+
+
 # --- 漫画源管理 -----------------------------------------------------------------
 
 @scenario('联网：从列表安装漫画源，更新后登录、设置和收藏都在')
@@ -907,6 +1028,89 @@ def second_device(app, _):
     app.wait_for('Comic 3')
 
 
+def third(app):
+    """装上第三个漫画源并打开。"""
+    unpack(app)
+    world = World()
+    world.install(app)
+    (app.data / 'comic_source/third_source.js').write_text(world.third())
+    path = app.data / 'appdata.json'
+    data = json.loads(path.read_text())
+    data['settings'].update(favorites=['upgrade_fixture', 'third_source'], searchSources=['third_source'])
+    path.write_text(json.dumps(data, ensure_ascii=False))
+    opened(app)
+    return world
+
+
+@scenario('联网：用 Cookie 登录；只有一个收藏夹、按标记翻页的漫画源，收藏能看能转换')
+def cookie_login(app, _):
+    world = third(app)
+    sources(app)
+    scroll(app, 20)
+    app.tap('登录')
+    app.wait_for('sid')
+    fill(app, 500, 347, 'bad')
+    app.tap('继续')
+    shows(app, 'Cookie 无效')
+    time.sleep(5)  # 5 秒内同一个网址用缓存
+    world.faults['third/session'] = 500
+    fill(app, 500, 347, 'good')
+    app.tap('继续')
+    shows(app, 'Invalid status code: 500')  # 网站出问题，不能说成 Cookie 无效
+    world.faults.clear()
+    app.tap('继续')
+    app.wait_for('漫画源列表')
+    restart(app)
+    go(app, '收藏')
+    app.tap('預設')
+    app.tap('Third Source')
+    app.wait_for('Third 1')
+    app.tap('前进')
+    app.wait_for('Third 3')
+    asked(app, world, '/third/favorites/more')
+    app.click_at(874, 62)
+    app.tap('转换为本地')
+    app.wait_until(lambda: ('Third Source', 'third_source') in [row[:2] for row in world_folders(app)], '新的本地收藏夹')
+    time.sleep(2)
+    found = query(app, 'local_favorite.db', 'select id from "Third Source" order by display_order')
+    check(found == [('t1',), ('t2',), ('t3',)], f'应依网站由旧到新的顺序转换三本，实际 {found}')
+
+
+@scenario('联网：图片有防盗链又被打乱的漫画源，线上看和下载后断网看都正确；搜索按标记翻页、用编号打开')
+def guarded_images(app, _):
+    world = third(app)
+    go(app, '主页')
+    app.tap('搜索')
+    app.wait_for('搜索于')
+    app.tap('Third Source')
+    app.click_at(300, 62)
+    app.type('word')
+    app.key('Return')
+    app.wait_for('Third 1')
+    app.tap('前进')
+    app.wait_for('Third 3')
+    asked(app, world, '/third/search/more')
+    go(app, '主页')
+    app.tap('搜索')
+    app.wait_for('搜索于')
+    app.click_at(300, 62)
+    app.type('t12')
+    app.wait_for('打开漫画: Third Source')
+    app.tap('打开漫画: Third Source')
+    app.wait_for('第三标签')  # 漫画源自己的翻译
+    app.tap('开始')
+    expect_colour(app, 20, '第 1 页没有还原')
+    app.key('Right')
+    expect_colour(app, 40, '第 2 页没有还原')
+    leave_reader(app)
+    download_all(app, 't12')
+    world.faults['.'] = 'drop'
+    restart(app)
+    app.tap('本地')
+    app.tap('Third 12')
+    expect_colour(app, 40, '下载的第 2 页没有还原')
+
+
 # --- 网站出问题 ------------------------------------------------------------------
 
 TROUBLE = {
@@ -977,3 +1181,40 @@ def unreachable_site(app, _):
         time.sleep(1)
     go(app, '主页')
     app.wait_for('历史')
+
+
+@scenario('联网：设置了代理时，漫画源的请求和图片都经过代理')
+def through_proxy(app, _):
+    unpack(app)
+    world = World()
+    world.install(app)
+    script = app.data / 'comic_source/upgrade_fixture.js'
+    script.write_text(script.read_text().replace(world.url, 'http://comics.invalid'))  # 只有代理找得到这个网站
+    opened(app)
+    go(app, '发现')
+    app.wait_for('错误', timeout=30)
+    go(app, '设置')
+    app.tap('网络')
+    app.tap('代理')
+    app.wait_for('手动')
+    app.tap('手动')
+    app.settle()
+    host, port = world.url.removeprefix('http://').split(':')
+    fill(app, 460, 280, host)
+    fill(app, 460, 336, port)
+    app.tap('保存')
+    app.tap('代理')
+    app.settle()
+    app.tap('保存')  # 再打开时要带出存好的设置，不能存成空的
+    time.sleep(1)
+    saved = json.loads((app.data / 'appdata.json').read_text())['settings']['proxy']
+    check(saved == f'{host}:{port}', f'代理存成了 {saved}')
+    go(app, '发现')
+    app.tap('重试')
+    app.wait_for('Comic 1')
+    check('http://comics.invalid/api/explore/multi' in world.requests, f'请求没有经过代理：{world.requests[-3:]}')
+    detail(app)
+    scroll_to(app, 'Ch 1')
+    app.tap('Ch 1')
+    expect_colour(app, 20, '经过代理时图片读不到')
+    check('http://comics.invalid/page/c1/e1/1.png' in world.requests, '图片没有经过代理')

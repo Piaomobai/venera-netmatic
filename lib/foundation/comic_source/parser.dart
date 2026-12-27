@@ -365,7 +365,8 @@ class ComicSourceParser {
         } catch (e, s) {
           if (App.isHeadless) rethrow;
           Log.error("Network", "$e\n$s");
-          return false;
+          // The cookies may be fine while the website is not.
+          throw _errorText(e);
         }
       };
     }

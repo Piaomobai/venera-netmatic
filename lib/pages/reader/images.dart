@@ -820,12 +820,38 @@ class _ContinuousModeState extends State<_ContinuousMode>
     super.dispose();
   }
 
+  /// Whether the reader scrolled to the end. When several pages fit on the
+  /// screen the last one never becomes the first visible page, and without this
+  /// the chapter would never count as read to its last page.
+  late bool _atEnd = reader.page == reader.maxPage;
+
+  bool get _isScrolledToEnd {
+    final controller = _scrollController;
+    if (controller == null || !controller.hasClients) return false;
+    final position = controller.position;
+    return position.hasContentDimensions &&
+        position.pixels >= position.maxScrollExtent;
+  }
+
+  int get _firstVisiblePage => itemPositionsListener.itemPositions.value
+      .map((e) => e.index)
+      .reduce(math.min)
+      .clamp(1, reader.maxPage);
+
+  /// Going back from the end must leave the pages already on the screen.
+  int _scrollTarget(int page) =>
+      _atEnd &&
+          page == reader.maxPage - 1 &&
+          itemPositionsListener.itemPositions.value.isNotEmpty
+      ? math.max(1, math.min(page, _firstVisiblePage - 1))
+      : page;
+
   void onPositionChanged() {
     if (itemPositionsListener.itemPositions.value.isEmpty) {
       return;
     }
-    var page = itemPositionsListener.itemPositions.value.first.index;
-    page = page.clamp(1, reader.maxPage);
+    _atEnd = _atEnd && _isScrolledToEnd;
+    final page = _atEnd ? reader.maxPage : _firstVisiblePage;
     if (page != reader.page) {
       reader.setPage(page);
       context.readerScaffold.update();
@@ -1078,6 +1104,11 @@ class _ContinuousModeState extends State<_ContinuousMode>
           delayedSetIsScrolling(false);
         }
 
+        if (notification is ScrollUpdateNotification && !_atEnd) {
+          _atEnd = _isScrolledToEnd;
+          if (_atEnd) onPositionChanged();
+        }
+
         var scale = photoViewController.scale ?? 1.0;
 
         if (notification is ScrollUpdateNotification &&
@@ -1164,11 +1195,15 @@ class _ContinuousModeState extends State<_ContinuousMode>
 
   @override
   Future<void> animateToPage(int page) {
-    return itemScrollController.scrollTo(
-      index: page,
+    final scrolling = itemScrollController.scrollTo(
+      index: _scrollTarget(page),
       duration: const Duration(milliseconds: 200),
       curve: Curves.ease,
     );
+    // The page is not updated during the animation. At the end of a chapter
+    // nothing moves afterwards that would update it.
+    scrolling.then((_) => Timer.run(() => mounted ? onPositionChanged() : null));
+    return scrolling;
   }
 
   @override
@@ -1228,7 +1263,7 @@ class _ContinuousModeState extends State<_ContinuousMode>
 
   @override
   void toPage(int page) {
-    itemScrollController.jumpTo(index: page);
+    itemScrollController.jumpTo(index: _scrollTarget(page));
     _futurePosition = null;
   }
 

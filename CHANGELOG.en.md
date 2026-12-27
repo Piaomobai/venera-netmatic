@@ -10,6 +10,30 @@
 - **Sync overwriting reading progress**: records read on this device and not yet uploaded were lost when another device's backup was downloaded. They are now kept and uploaded afterwards; see [Reading records on two devices](doc/webdav_sync.en.md#reading-records-on-two-devices).
 - **Lost upload answer**: when a backup was stored but the answer was lost with the connection, uploads kept reporting a newer backup on the server, and the automatic download at the next start overwrote newer progress with it. The app now recognizes its own upload.
 - **Leftovers on the server**: `*.venera.uploading` files from interrupted uploads were never removed.
+- **Crash when a website is unreachable**: When a comic website did not answer the connection at all, the app exited after about 15 seconds. It now explains the problem and can retry.
+- **First sync on a new device**: If the home page was being redrawn while data was downloaded from WebDAV, the whole interface froze until the app was restarted.
+- **Network favorites**
+  - When converting to or updating a local folder failed, the reason vanished after a moment. It now stays on the screen.
+  - After a folder was created or deleted, or a comic added or removed, opening the list again within 5 seconds showed the previous content.
+  - Removing a comic from one folder did not tell the source which folder it was.
+  - Creating and deleting folders logs in again when the login has expired.
+  - When the network favorites could not be read on the details page, the favorites panel was unusable. Local favorites now keep working and the network part can be retried.
+- **Without the comic source**: After a source was removed, downloaded comics opened from favorites or history had no "Read" button, and adding them to favorites stored the wrong source.
+- **Rankings**: When one ranking failed to load, the others could not be chosen. Categories whose value starts with "-" were reduced to the last one.
+- **Categories**: A failure to load the options showed a spinner forever. The reason is now shown and it can be retried.
+- **Explore pages**: Mixed pages lost their first comics, did not load the next page when the first one did not fill the screen, and were blank without content.
+- **Search**: A search without results showed a blank page. It now says "No search results found".
+- **Follow updates**: Updates were never found for sources that add the chapter after the date, such as MangaDex.
+- **Reader**
+  - The arrow keys stopped at the end of a chapter. They now go to the next or previous chapter like the mouse wheel.
+  - In horizontal continuous mode the progress stopped a few pages before the end of a chapter, and tapping did not reach the next chapter.
+- **Comments**: Comments appeared twice, or a page that failed could not be retried.
+- **Rating**: Submitting without dragging sent 0 instead of the rating on the screen.
+- **Error messages**: When a website refused access, sent nothing or answered with a web page, only `SyntaxError` was shown. The answer of the website is now explained.
+- **Cookie login**: "Invalid cookies" was shown when the website had an error. The actual reason is now shown.
+- **Proxy settings**: A proxy with a prefix such as `socks5://` was shown as empty when the settings were opened again, and got a wrong format with a username.
+- **Details page**: It did not open when the update date was not a date, such as "Today". The like count was off by one for comics already liked.
+- **MangaDex**: titles were empty when the system language was neither Chinese nor English. English is now used.
 
 ## 2.8.11
 
