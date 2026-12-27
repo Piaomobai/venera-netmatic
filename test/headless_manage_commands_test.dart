@@ -61,6 +61,11 @@ class _ManageSource implements ComicSource {
   @override
   LoadComicPagesFunc? get loadComicPages => (id, ep) async {
     pageRequests++;
+    if (id == 'offline') {
+      return const Res.error(
+        'Error: auth_network_error {api.example.com: timed out}',
+      );
+    }
     return Res(['https://example.invalid/$id/$ep/1.jpg', '$ep-2']);
   };
 
@@ -391,6 +396,15 @@ void main() {
     expect(source.pageRequests, before, reason: 'page list is cached');
   });
 
+  test('an unreachable source is reported with its host and reason', () async {
+    final result = await run(['comic', 'pages', _key, 'offline']);
+    expect(result.code, 'network_error');
+    expect(
+      result.message,
+      'The source could not be reached (api.example.com: timed out).',
+    );
+  });
+
   test('comic image reads downloaded pages and resizes on request', () async {
     final recorder = ui.PictureRecorder();
     ui.Canvas(recorder).drawRect(
@@ -456,6 +470,73 @@ void main() {
     expect(data(saved)['output'], File(output).absolute.path);
     expect(data(saved), isNot(contains('image')));
     expect(await File(output).length(), data(full)['bytes']);
+  });
+
+  test('comic image keeps both sides within 8000 pixels', () async {
+    Future<List<int>> blank(int width, int height) async {
+      final recorder = ui.PictureRecorder();
+      ui.Canvas(recorder).drawRect(
+        ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+        ui.Paint()..color = const ui.Color(0xff3366cc),
+      );
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(width, height);
+      final png = (await image.toByteData(format: ui.ImageByteFormat.png))!;
+      picture.dispose();
+      image.dispose();
+      return png.buffer.asUint8List();
+    }
+
+    final dir = Directory('${temp.path}/local/strip');
+    await dir.create(recursive: true);
+    // A long webtoon strip, a wide spread, a very narrow strip and a page at
+    // exactly the limit.
+    await File('${dir.path}/1.png').writeAsBytes(await blank(1000, 10000));
+    await File('${dir.path}/2.png').writeAsBytes(await blank(9000, 900));
+    await File('${dir.path}/3.png').writeAsBytes(await blank(200, 10000));
+    await File('${dir.path}/4.png').writeAsBytes(await blank(100, 8000));
+    await LocalManager().add(
+      LocalComic(
+        id: 'strip',
+        title: 'Strip',
+        subtitle: '',
+        tags: const [],
+        directory: dir.path,
+        chapters: null,
+        cover: '1.png',
+        comicType: ComicType.local,
+        downloadedChapters: const [],
+        createdAt: DateTime.now(),
+      ),
+    );
+
+    Future<Map> page(int number, [List<String> more = const []]) async {
+      final result = await run([
+        'comic',
+        'image',
+        'local',
+        'strip',
+        '--page',
+        '$number',
+        ...more,
+      ]);
+      expect(result.exitCode, 0, reason: result.message);
+      return data(result);
+    }
+
+    for (final (number, width, height) in [
+      (1, 800, 8000),
+      (2, 1600, 160),
+      (3, 160, 8000),
+    ]) {
+      final shrunk = await page(number);
+      expect((shrunk['width'], shrunk['height']), (width, height));
+      expect(shrunk['resized'], isTrue);
+    }
+    // Asking for a width cannot push the height over the limit.
+    final asked = await page(1, ['--max-width', '1000']);
+    expect((asked['width'], asked['height']), (800, 8000));
+    expect((await page(4))['resized'], isFalse);
   });
 
   test('comic image returns AVIF pages of any header size', () async {

@@ -30,6 +30,14 @@ String? get engineUnavailable {
   }
 }
 
+/// The tests share one engine, and the file's `const` cannot be declared twice.
+Future<void> _loadHeadlessRuntime() async {
+  await JsEngine().init();
+  if (JsEngine().runCode('typeof HeadlessSourceRuntime') == 'undefined') {
+    JsEngine().runCode(File('assets/headless_source.js').readAsStringSync());
+  }
+}
+
 String script(String key, {String version = '1.0.0', String body = ''}) =>
     '''
 class Fixture_$key extends ComicSource {
@@ -471,8 +479,7 @@ void main() {
   }, skip: engineUnavailable);
 
   test('a rate limited login is not reported as a wrong password', () async {
-    await JsEngine().init();
-    JsEngine().runCode(File('assets/headless_source.js').readAsStringSync());
+    await _loadHeadlessRuntime();
     String failure(String error) => JsEngine().runCode(
       'HeadlessSourceRuntime.failure(${jsonEncode(error)}, null).message',
     );
@@ -481,5 +488,39 @@ void main() {
     expect(failure('Invalid status code: 503'), 'auth_network_error');
     expect(failure('Request timed out'), 'auth_network_error');
     expect(failure('Invalid password'), 'authentication_failed');
+  }, skip: engineUnavailable);
+
+  test('an unreachable source says which host and why', () async {
+    await _loadHeadlessRuntime();
+    String message(String url, String error) => JsEngine().runCode(
+      'HeadlessSourceRuntime.unreachable('
+      '${jsonEncode(url)}, ${jsonEncode(error)}).message',
+    );
+    // The address can carry a token, so only the host is kept.
+    const url = 'https://user:secret@api.example.com:8443/a/token123?key=abc';
+    expect(
+      message(
+        url,
+        'DioException: [RhttpConnectionException] Connection error. '
+        'URL: $url (error sending request for url ($url): client error '
+        '(Connect): dns error: failed to lookup address information)',
+      ),
+      'auth_network_error {api.example.com:8443: DNS lookup failed}',
+    );
+    for (final (raw, reason) in [
+      ('tcp connect error: Connection refused (os error 111)',
+          'connection refused'),
+      ('[RhttpTimeoutException] Request timed out. URL: $url', 'timed out'),
+      ('DioException [receive timeout]', 'timed out'),
+      ('[RhttpInvalidCertificateException] Invalid certificate. bad URL: $url',
+          'certificate not accepted'),
+      ('something else at $url', 'connection failed'),
+    ]) {
+      expect(
+        message(url, raw),
+        'auth_network_error {api.example.com:8443: $reason}',
+      );
+    }
+    expect(message('', 'x'), 'auth_network_error {connection failed}');
   }, skip: engineUnavailable);
 }

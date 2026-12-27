@@ -118,7 +118,7 @@ comic image picacg 5f1a2b --page 1 --output /tmp/page1.png
 
 - 章节已下载到本地书库时直接读取本地文件（`local: true`），不访问漫画源；本地导入的漫画用 `sourceKey` `local`。未下载时按阅读器的方式向漫画源请求，包括源脚本提供的请求头和图片解扰，并经过与其他查询相同的按源节流。
 - `comic pages` 返回 `totalPages` 和每页的 `page` 序号（网络章节另附源提供的 `imageKey`）。同一章节的图片列表在 worker 内缓存 10 分钟，逐页调用 `comic image` 不会重复请求章节列表。
-- `comic image` 返回 `mimeType`、`width`、`height`、`bytes`、`originalBytes`、`resized` 与 `image: {mimeType, base64}`。原图超过约 1.2 MB 时会自动缩小（最宽 1600 像素，必要时继续缩小）并转为 PNG，保证结果能通过 worker 与网关之间的通道；指定 `--max-width` 时按该宽度缩小。仍然过大时返回 `image_too_large`。
+- `comic image` 返回 `mimeType`、`width`、`height`、`bytes`、`originalBytes`、`resized` 与 `image: {mimeType, base64}`。原图超过约 1.2 MB 时会自动缩小（最宽 1600 像素，必要时继续缩小）并转为 PNG，保证结果能通过 worker 与网关之间的通道；指定 `--max-width` 时按该宽度缩小。宽或高超过 8000 像素的图片（例如条漫长图）也会等比缩小到 8000 像素以内，因为有些 AI 模型不接收更大的图片。仍然过大时返回 `image_too_large`。
 - MCP 工具 `venera_comic_image` 会把图片作为 MCP 图片内容返回，支持看图的 AI 客户端可以直接看到这一页；`venera_comic_pages` 返回页数。
 - 网关的输出规则（标签隐藏、整本排除等）只作用于文字字段，不会检查或遮挡图片内容；只读 token 也可以读取图片。如果某个客户端不应看到漫画图片，请不要让它使用 `comic image`。
 - `--output` 会写入本机文件，因此仅限单次 CLI，`service serve` 和 HTTP 网关会拒绝。

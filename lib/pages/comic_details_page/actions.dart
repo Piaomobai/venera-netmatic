@@ -1,5 +1,14 @@
 part of 'comic_page.dart';
 
+/// The like number on the details page. The source's [count] was taken when the
+/// page loaded and already includes this account if it had liked the comic by
+/// then, so only a change made on this page moves it.
+int displayedLikes(
+  int count, {
+  required bool likedWhenLoaded,
+  required bool isLiked,
+}) => math.max(0, count - (likedWhenLoaded ? 1 : 0)) + (isLiked ? 1 : 0);
+
 abstract mixin class _ComicPageActions {
   void update();
 

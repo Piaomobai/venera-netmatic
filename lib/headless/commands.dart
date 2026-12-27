@@ -151,9 +151,15 @@ class HeadlessCommands {
         );
       }
       if (message.contains('auth_network_error')) {
-        throw const CliException(
+        // `{host: reason}`, see HeadlessSourceRuntime.unreachable.
+        final detail = RegExp(
+          r'auth_network_error \{([^{}]*)\}',
+        ).firstMatch(message)?.group(1);
+        throw CliException(
           'network_error',
-          'The source could not be reached.',
+          detail == null
+              ? 'The source could not be reached.'
+              : 'The source could not be reached ($detail).',
         );
       }
       if (message.contains('auth_rate_limited')) {

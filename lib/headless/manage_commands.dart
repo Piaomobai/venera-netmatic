@@ -570,6 +570,9 @@ extension HeadlessManageCommands on HeadlessCommands {
   /// 图片超过此大小时自动缩小，保证 base64 结果能通过 worker 的 2 MiB IPC。
   static const maxImageBytes = 1200 * 1024;
 
+  /// Some AI models refuse a picture with a side longer than this.
+  static const maxImageSide = 8000;
+
   Future<CliResult> comicImage() async {
     final list = await pageList();
     final number = request.integer('page', 1, min: 1);
@@ -654,7 +657,8 @@ extension HeadlessManageCommands on HeadlessCommands {
     }
   }
 
-  /// 读取尺寸；需要时按宽度缩小并转为 PNG，直到不超过 [maxImageBytes]。
+  /// 读取尺寸；需要时等比缩小并转为 PNG，直到宽高不超过 [maxImageSide]、
+  /// 大小不超过 [maxImageBytes]。
   Future<(Uint8List, int?, int?, bool)> _fitImage(
     Uint8List data,
     int? maxWidth,
@@ -678,15 +682,22 @@ extension HeadlessManageCommands on HeadlessCommands {
       final width = descriptor.width;
       final height = descriptor.height;
       if ((maxWidth == null || width <= maxWidth) &&
+          width <= maxImageSide &&
+          height <= maxImageSide &&
           data.length <= maxImageBytes) {
         return (data, width, height, false);
       }
       var target = maxWidth == null || maxWidth > width ? width : maxWidth;
       if (maxWidth == null && target > 1600) target = 1600;
+      // The widest this picture can be while its height still fits.
+      final widest = (width * maxImageSide / height).floor();
+      if (target > widest) target = widest < 1 ? 1 : widest;
+      // A long strip starts out narrow, so it may need to go below 400 too.
+      final narrowest = target ~/ 2 < 400 ? target ~/ 2 : 400;
       while (true) {
         final targetHeight = (height * target / width).round().clamp(
           1,
-          1 << 20,
+          maxImageSide,
         );
         final codec = await descriptor.instantiateCodec(
           targetWidth: target,
@@ -711,7 +722,7 @@ extension HeadlessManageCommands on HeadlessCommands {
         if (png.length <= maxImageBytes) {
           return (png, target, targetHeight, true);
         }
-        if (target <= 400) {
+        if (target <= narrowest) {
           throw const CliException(
             'image_too_large',
             'The page is too large even after resizing. Use --output in the local CLI.',

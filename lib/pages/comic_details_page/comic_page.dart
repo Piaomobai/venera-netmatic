@@ -394,7 +394,11 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
                   isActive: isLiked,
                   text:
                       ((data!.likesCount != null)
-                              ? (data!.likesCount! + (isLiked ? 1 : 0))
+                              ? displayedLikes(
+                                  data!.likesCount!,
+                                  likedWhenLoaded: data!.isLiked ?? false,
+                                  isLiked: isLiked,
+                                )
                               : (isLiked ? 'Liked'.tl : 'Like'.tl))
                           .toString(),
                   isLoading: isLiking,

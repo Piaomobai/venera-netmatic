@@ -16,6 +16,9 @@ abstract class ImageDownloader {
     String? cid,
     CancelToken? cancelToken,
   ]) async* {
+    // A comic, comment or avatar without a picture has an empty address. There
+    // is nothing to request.
+    if (url.trim().isEmpty) throw const NoImageUrlException();
     final cacheKey = "$url@$sourceKey${cid != null ? '@$cid' : ''}";
     final cache = await CacheManager().findCache(cacheKey);
 
@@ -446,4 +449,11 @@ class ImageDownloadProgress {
     required this.totalBytes,
     this.imageBytes,
   });
+}
+
+class NoImageUrlException implements Exception {
+  const NoImageUrlException();
+
+  @override
+  String toString() => "Error: No image address.";
 }
