@@ -156,6 +156,90 @@ class AppDio with DioMixin {
   }
 }
 
+/// One request to the Rust client, which can be given up at any time.
+///
+/// The client aborts the whole app when a request is cancelled while it is
+/// handing over a response or an error, and Dart cannot see that moment: a site
+/// that never accepts the connection reaches the connect timeout just when the
+/// caller stops waiting. So a request without an answer is only left alone at
+/// first, and cancelled once an answer is no longer to be expected.
+class _RhttpCall {
+  _RhttpCall({
+    required String method,
+    required Uri uri,
+    required rhttp.ClientSettings settings,
+    required Map<String, String> headers,
+    required Stream<Uint8List>? body,
+  }) : _bodySent = body == null {
+    response = rhttp.Rhttp.request(
+      cancelToken: _token,
+      method: rhttp.HttpMethod(method),
+      url: uri.toString(),
+      settings: settings,
+      expectBody: rhttp.HttpExpectBody.stream,
+      body: body == null ? null : rhttp.HttpBody.stream(_untilGivenUp(body)),
+      headers: rhttp.HttpHeaders.rawMap(Map<String, String>.from(headers)),
+    );
+    response.then((_) => _answered = true, onError: (_) => _failed = true);
+  }
+
+  static const _grace = Duration(seconds: 30);
+
+  /// A server does not answer an upload that has stopped halfway.
+  static const _uploadGrace = Duration(seconds: 2);
+
+  late final Future<rhttp.HttpResponse> response;
+  final _token = rhttp.CancelToken();
+  final _cancelled = Completer<void>();
+  bool _bodySent;
+  bool _answered = false;
+  bool _failed = false;
+  bool _givenUp = false;
+
+  void giveUp() {
+    if (_givenUp || _failed) return;
+    _givenUp = true;
+    if (_answered) {
+      _cancelAfterDelivery();
+      return;
+    }
+    final timer = Timer(_bodySent ? _grace : _uploadGrace, _cancel);
+    response.then(
+      (_) {
+        timer.cancel();
+        _cancelAfterDelivery();
+      },
+      onError: (_) {
+        timer.cancel();
+        if (!_cancelled.isCompleted) _cancelled.complete();
+      },
+    );
+  }
+
+  /// The client learns in the microtasks after the answer that it arrived.
+  void _cancelAfterDelivery() => Timer.run(_cancel);
+
+  void _cancel() {
+    if (_cancelled.isCompleted) return;
+    _cancelled.complete();
+    unawaited(_token.cancel());
+  }
+
+  /// Sends nothing more of an upload that was given up. Ending the stream
+  /// instead could make the server keep a truncated file.
+  Stream<Uint8List> _untilGivenUp(Stream<Uint8List> body) async* {
+    await for (final chunk in body) {
+      if (_givenUp) {
+        await _cancelled.future;
+        return;
+      }
+      yield chunk;
+    }
+    if (_givenUp) await _cancelled.future;
+    _bodySent = true;
+  }
+}
+
 class RHttpAdapter implements HttpClientAdapter {
   Future<rhttp.ClientSettings> get settings async {
     var proxy = await getProxy();
@@ -222,19 +306,26 @@ class RHttpAdapter implements HttpClientAdapter {
     );
     final sourceKey = options.extra['source_key'] as String?;
 
+    var cancelled = false;
+    _RhttpCall? current;
+    cancelFuture?.then((_) {
+      cancelled = true;
+      current?.giveUp();
+    });
+
     while (true) {
-      final token = rhttp.CancelToken();
-      cancelFuture?.then((_) => unawaited(token.cancel()));
-      final response = rhttp.Rhttp.request(
-        cancelToken: token,
-        method: rhttp.HttpMethod(currentMethod),
-        url: currentUri.toString(),
+      if (cancelled) {
+        throw DioException.requestCancelled(
+          requestOptions: options,
+          reason: null,
+        );
+      }
+      final call = current = _RhttpCall(
+        method: currentMethod,
+        uri: currentUri,
         settings: clientSettings,
-        expectBody: rhttp.HttpExpectBody.stream,
-        body: hasStreamBody ? rhttp.HttpBody.stream(requestStream!) : null,
-        headers: rhttp.HttpHeaders.rawMap(
-          Map<String, String>.from(currentHeaders),
-        ),
+        headers: currentHeaders,
+        body: hasStreamBody ? requestStream : null,
       );
       // Requests with a body get a longer header deadline that also covers
       // the upload, instead of none at all.
@@ -245,10 +336,10 @@ class RHttpAdapter implements HttpClientAdapter {
               const Duration(seconds: 60),
             )
           : options.receiveTimeout ?? const Duration(seconds: 15);
-      final res = await response.timeout(
+      final res = await call.response.timeout(
         headerDeadline,
         onTimeout: () {
-          unawaited(token.cancel());
+          call.giveUp();
           throw DioException.receiveTimeout(
             timeout: headerDeadline,
             requestOptions: options,
@@ -293,7 +384,7 @@ class RHttpAdapter implements HttpClientAdapter {
             : currentMethod;
         if (nextMethod != 'GET' && hasStreamBody) {
           return ResponseBody(
-            _idleLimited(res.body, options, token),
+            _idleLimited(res.body, options, call),
             res.statusCode,
             statusMessage: _getStatusMessage(res.statusCode),
             isRedirect: redirects.isNotEmpty,
@@ -353,7 +444,7 @@ class RHttpAdapter implements HttpClientAdapter {
       }
 
       return ResponseBody(
-        _idleLimited(res.body, options, token),
+        _idleLimited(res.body, options, call),
         res.statusCode,
         statusMessage: _getStatusMessage(res.statusCode),
         isRedirect: redirects.isNotEmpty,
@@ -371,7 +462,7 @@ class RHttpAdapter implements HttpClientAdapter {
   static Stream<Uint8List> _idleLimited(
     Stream<Uint8List> body,
     RequestOptions options,
-    rhttp.CancelToken token,
+    _RhttpCall call,
   ) {
     final idle = _atLeast(
       options.receiveTimeout ?? Duration.zero,
@@ -380,7 +471,7 @@ class RHttpAdapter implements HttpClientAdapter {
     return body.timeout(
       idle,
       onTimeout: (sink) {
-        unawaited(token.cancel());
+        call.giveUp();
         sink.addError(
           DioException.receiveTimeout(timeout: idle, requestOptions: options),
         );
