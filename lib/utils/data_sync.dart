@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:venera_netmatic/components/components.dart';
 import 'package:venera_netmatic/components/window_frame.dart';
@@ -6,10 +8,12 @@ import 'package:venera_netmatic/foundation/appdata.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/data_recovery.dart';
 import 'package:venera_netmatic/foundation/favorites.dart';
+import 'package:venera_netmatic/foundation/history.dart';
 import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/foundation/res.dart';
 import 'package:venera_netmatic/network/app_dio.dart';
 import 'package:venera_netmatic/utils/data.dart';
+import 'package:venera_netmatic/utils/sync_state.dart';
 import 'package:uuid/uuid.dart';
 import 'package:webdav_client/webdav_client.dart' hide File;
 import 'package:venera_netmatic/utils/webdav_paths.dart';
@@ -48,12 +52,8 @@ class DataSync with ChangeNotifier {
   /// See [webDavPut]: the client's own write gives up on servers that do not
   /// answer OPTIONS with 200 for a file that does not exist yet.
   Future<void> Function(Client client, String name, Uint8List data) _put =
-      (client, name, data) => webDavPut(
-        client,
-        '/$name',
-        () => Stream.value(data),
-        data.length,
-      );
+      (client, name, data) =>
+          webDavPut(client, '/$name', () => Stream.value(data), data.length);
   int _generation = 0;
 
   /// Invalidates queued automatic work, including work for another endpoint.
@@ -159,7 +159,9 @@ class DataSync with ChangeNotifier {
     // download could overwrite a file that is only unavailable. Downloading
     // is still how the user brings damaged data back.
     final recovery = DataRecovery.instance;
-    final restore = upload || automatic ? const <String>{} : recovery.restorable;
+    final restore = upload || automatic
+        ? const <String>{}
+        : recovery.restorable;
     if (recovery.holdsSync && restore.isEmpty) {
       if (automatic) return Future.value(const Res(false));
       _lastError = App.isHeadless
@@ -179,9 +181,10 @@ class DataSync with ChangeNotifier {
       notifyListeners();
       try {
         final client = _client ?? _newClient(config);
+        final state = SyncState.load('${config[0]}\n${config[1]}');
         final changed = upload
-            ? await _upload(client, allowed)
-            : await _download(client, allowed, restore);
+            ? await _upload(client, allowed, state)
+            : await _download(client, allowed, restore, state);
         return Res(changed);
       } catch (error, stack) {
         Log.error(upload ? 'Upload Data' : 'Download Data', error, stack);
@@ -239,13 +242,55 @@ class DataSync with ChangeNotifier {
     return backups;
   }
 
-  Future<bool> _upload(Client client, bool Function() allowed) async {
+  /// An upload whose answer was lost is on the server, and this device has to
+  /// take its version. Otherwise it counts as another device's newer backup,
+  /// and downloading it would undo everything done here since.
+  Future<void> _adoptOwnUpload(Client client, SyncState state) async {
+    if (!state.hasPending) return;
+    final backups = await _read(client);
+    if (backups.isEmpty) return;
+    final latest = backups.first;
+    if (latest.version <= (appdata.settings['dataVersion'] as int) ||
+        !state.isOwnUpload(latest.version, latest.revision) ||
+        (backups.length > 1 && backups[1].version == latest.version)) {
+      return;
+    }
+    appdata.settings['dataVersion'] = latest.version;
+    appdata.settings['dataRevision'] = latest.revision;
+    await appdata.saveData(false);
+    state.pendingArrived();
+    Log.info('Data Sync', 'Revision ${latest.version} was already uploaded');
+  }
+
+  /// The reading progress on this device, or null when it cannot be read.
+  static Future<List<History>?> _localHistory() async {
+    try {
+      final history = HistoryManager();
+      await history.init();
+      await history.flushProgress();
+      return history.getAll();
+    } catch (error, stack) {
+      Log.error('Data Sync', 'Could not read the history: $error', stack);
+      return null;
+    }
+  }
+
+  Future<bool> _upload(
+    Client client,
+    bool Function() allowed,
+    SyncState state,
+  ) async {
+    await _adoptOwnUpload(client, state);
     final current = appdata.settings['dataVersion'] as int;
     final nextVersion = current + 1;
     final revision = const Uuid().v4();
     final day = DateTime.now().millisecondsSinceEpoch ~/ 86400000;
     final name = '$day-$nextVersion-$revision.venera';
     final temporary = '$name.uploading';
+    // Taken before the export, so that progress made meanwhile still counts as
+    // not uploaded.
+    final history = await _localHistory();
+    final progress = history == null ? null : SyncState.progressOf(history);
     final data = await exportAppData(true, true, nextVersion, revision);
     try {
       final bytes = await data.readAsBytes();
@@ -256,6 +301,7 @@ class DataSync with ChangeNotifier {
         );
       }
       if (!allowed()) return false;
+      state.uploading(nextVersion, revision, progress);
       try {
         await _put(client, temporary, bytes);
         if (!allowed()) {
@@ -304,6 +350,8 @@ class DataSync with ChangeNotifier {
         appdata.settings['dataRevision'] = previousRevision;
         rethrow;
       }
+      state.synced(progress);
+      await _removeAbandonedUploads(client, day, allowed);
       for (final old in confirmed.skip(10)) {
         if (!allowed()) break;
         try {
@@ -317,13 +365,58 @@ class DataSync with ChangeNotifier {
     }
   }
 
+  /// The download replaced the history. What was read here and never reached
+  /// the server is put back, the newer entry winning, and then uploaded.
+  Future<void> _keepProgress(List<History> unsent, SyncState state) async {
+    final history = await _localHistory();
+    if (history == null) return;
+    state.synced(SyncState.progressOf(history));
+    final downloaded = SyncState.progressOf(history);
+    var kept = 0;
+    for (final item in unsent) {
+      final time = downloaded['${item.type.value}:${item.id}'];
+      if (time != null && time >= item.time.millisecondsSinceEpoch) continue;
+      HistoryManager().addHistory(item);
+      kept++;
+    }
+    if (kept == 0) return;
+    Log.info('Data Sync', 'Kept $kept reading records not uploaded before');
+    // Queued behind this download; does nothing unless auto sync is on.
+    unawaited(uploadData(automatic: true));
+  }
+
+  /// Uploads cut off by a lost connection stay behind under their temporary
+  /// name. Ones from before yesterday cannot still be in progress.
+  Future<void> _removeAbandonedUploads(
+    Client client,
+    int today,
+    bool Function() allowed,
+  ) async {
+    try {
+      for (final file in await client.readDir('/')) {
+        final match = _abandonedUpload.firstMatch(file.name ?? '');
+        if (file.isDir == true || match == null) continue;
+        if (int.parse(match[1]!) >= today - 1 || !allowed()) continue;
+        await client.remove(file.name!);
+      }
+    } catch (error, stack) {
+      Log.error('Upload Data', 'Could not remove old uploads: $error', stack);
+    }
+  }
+
+  static final _abandonedUpload = RegExp(
+    r'^(\d{1,9})-\d+-[\da-f-]{36}\.venera\.uploading$',
+  );
+
   /// With [restore], only those databases are taken from the newest backup,
   /// whatever its version.
   Future<bool> _download(
     Client client,
     bool Function() allowed,
     Set<String> restore,
+    SyncState state,
   ) async {
+    if (restore.isEmpty) await _adoptOwnUpload(client, state);
     final files = await _list(client);
     if (files.isEmpty) throw StateError('No WebDAV backup found');
     final latest = files.first;
@@ -338,6 +431,8 @@ class DataSync with ChangeNotifier {
     try {
       await client.read2File(latest.name, localFile.path);
       if (!allowed()) return false;
+      // A damaged database has nothing worth keeping.
+      var unsent = const <History>[];
       final result = await importAppData(
         localFile,
         restore.isEmpty,
@@ -345,9 +440,16 @@ class DataSync with ChangeNotifier {
         latest.revision,
         allowed,
         restore,
+        restore.isNotEmpty
+            ? null
+            : () async {
+                final history = await _localHistory();
+                if (history != null) unsent = state.changedSince(history);
+              },
       );
       if (result == ImportResult.applied) {
         Log.info('Data Sync', 'Applied WebDAV revision ${latest.version}');
+        await _keepProgress(unsent, state);
         return true;
       }
       return false;

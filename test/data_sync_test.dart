@@ -20,11 +20,14 @@ class _Client extends Fake implements dav.Client {
   bool fail = false;
   void Function()? beforePut;
   void Function()? afterMove;
+  bool offlineAfterMove = false;
+  bool offline = false;
   int writes = 0;
 
   @override
   Future<List<dav.File>> readDir(String path, [Object? cancelToken]) async {
     beforePut?.call();
+    if (offline) throw const FileSystemException('Offline');
     return remote.keys.map((name) => dav.File(name: name)).toList();
   }
 
@@ -55,6 +58,10 @@ class _Client extends Fake implements dav.Client {
     expect(overwrite, isFalse);
     remote[newPath.substring(1)] = remote.remove(oldPath.substring(1))!;
     afterMove?.call();
+    if (offlineAfterMove) {
+      offline = true;
+      throw const FileSystemException('Connection lost');
+    }
   }
 
   @override
@@ -68,10 +75,10 @@ class _Client extends Fake implements dav.Client {
   }
 }
 
-History _item(int page) => History.fromMap({
-  'id': '1',
+History _item(int page, {String id = '1', int time = 123}) => History.fromMap({
+  'id': id,
   'type': 0,
-  'time': 123,
+  'time': time,
   'title': 'Comic',
   'subtitle': '',
   'cover': '',
@@ -167,8 +174,9 @@ void main() {
       client.fail = false;
       for (final revision in ['0', '1']) {
         client.remote['123-1-$revision${'0' * 7}-0000-0000-0000-${'0' * 12}'
-                '.venera'] =
-            Uint8List(0);
+            '.venera'] = Uint8List(
+          0,
+        );
       }
       expect((await sync.downloadData()).error, isTrue);
       expect((await sync.uploadData()).error, isTrue);
@@ -329,5 +337,123 @@ void main() {
     expect((await sync.uploadData()).error, isTrue);
     expect(appdata.settings['dataVersion'], 0);
     expect(client.remote.keys, [rival]);
+  });
+
+  /// Reading progress as page numbers by comic id.
+  Map<String, int> pages() => {
+    for (final item in HistoryManager().getAll()) item.id: item.page,
+  };
+
+  /// Puts a backup from another device on the server: its history, one
+  /// revision newer.
+  Future<void> uploadFromOtherDevice(List<History> history) async {
+    final version = appdata.settings['dataVersion'] as int;
+    final revision = appdata.settings['dataRevision'] as String;
+    final mine = HistoryManager().getAll();
+    HistoryManager().clearHistory();
+    for (final item in history) {
+      HistoryManager().addHistory(item);
+    }
+    final state = local('webdav_sync_state.json');
+    final saved = state.existsSync() ? state.readAsStringSync() : null;
+    expect((await sync.uploadData()).data, isTrue);
+    if (saved != null) {
+      state.writeAsStringSync(saved);
+    } else if (state.existsSync()) {
+      state.deleteSync();
+    }
+    appdata.settings['dataVersion'] = version;
+    appdata.settings['dataRevision'] = revision;
+    HistoryManager().clearHistory();
+    for (final item in mine) {
+      HistoryManager().addHistory(item);
+    }
+  }
+
+  test(
+    'an upload whose answer was lost is not downloaded over newer progress',
+    () async {
+      await HistoryManager().init();
+      HistoryManager().addHistory(_item(2, time: 100));
+      client.offlineAfterMove = true;
+      expect((await sync.uploadData()).error, isTrue);
+      expect(client.remote.length, 1);
+      client
+        ..offlineAfterMove = false
+        ..offline = false;
+      HistoryManager().addHistory(_item(9, time: 200));
+
+      expect((await sync.downloadData()).data, isFalse);
+      expect(pages(), {'1': 9});
+      expect(appdata.settings['dataVersion'], 1);
+      expect((await sync.uploadData()).data, isTrue);
+      expect(appdata.settings['dataVersion'], 2);
+    },
+  );
+
+  test('the next upload goes through after an answer was lost', () async {
+    client.offlineAfterMove = true;
+    expect((await sync.uploadData()).error, isTrue);
+    client
+      ..offlineAfterMove = false
+      ..offline = false;
+    expect((await sync.uploadData()).data, isTrue);
+    expect(appdata.settings['dataVersion'], 2);
+  });
+
+  test('a download keeps the progress that was never uploaded', () async {
+    await HistoryManager().init();
+    for (final id in ['both', 'deleted', 'mine']) {
+      HistoryManager().addHistory(_item(1, id: id, time: 100));
+    }
+    expect((await sync.uploadData()).data, isTrue);
+    // The other device reads on, and drops one entry.
+    await uploadFromOtherDevice([
+      _item(5, id: 'both', time: 300),
+      _item(1, id: 'mine', time: 100),
+      _item(7, id: 'theirs', time: 300),
+    ]);
+    // This one reads offline meanwhile.
+    HistoryManager().addHistory(_item(3, id: 'both', time: 200));
+    HistoryManager().addHistory(_item(8, id: 'mine', time: 400));
+    HistoryManager().addHistory(_item(4, id: 'new', time: 400));
+
+    expect((await sync.downloadData()).data, isTrue);
+    expect(pages(), {'both': 5, 'mine': 8, 'theirs': 7, 'new': 4});
+
+    // What was kept survives the next download too, until it is uploaded.
+    await uploadFromOtherDevice([_item(5, id: 'both', time: 300)]);
+    expect((await sync.downloadData()).data, isTrue);
+    expect(pages(), {'both': 5, 'mine': 8, 'new': 4});
+  });
+
+  test('a device that never synced takes the server history', () async {
+    await HistoryManager().init();
+    await uploadFromOtherDevice([_item(5, id: 'theirs')]);
+    HistoryManager().addHistory(_item(2, id: 'mine'));
+    expect((await sync.downloadData()).data, isTrue);
+    expect(pages(), {'theirs': 5});
+  });
+
+  test('a damaged sync state does not stop syncing', () async {
+    await HistoryManager().init();
+    local('webdav_sync_state.json').writeAsStringSync('{"endpoint":');
+    expect((await sync.uploadData()).data, isTrue);
+    await uploadFromOtherDevice([_item(5, id: 'theirs')]);
+    expect((await sync.downloadData()).data, isTrue);
+    expect(pages(), {'theirs': 5});
+  });
+
+  test('uploads abandoned days ago are removed from the server', () async {
+    final today = DateTime.now().millisecondsSinceEpoch ~/ 86400000;
+    String leftover(int day) =>
+        '$day-1-00000000-0000-0000-0000-000000000000.venera.uploading';
+    client.remote[leftover(today - 3)] = Uint8List(0);
+    client.remote[leftover(today)] = Uint8List(0);
+    client.remote['notes.uploading'] = Uint8List(0);
+    expect((await sync.uploadData()).data, isTrue);
+    expect(client.remote, isNot(contains(leftover(today - 3))));
+    expect(client.remote, contains(leftover(today)));
+    expect(client.remote, contains('notes.uploading'));
   });
 }

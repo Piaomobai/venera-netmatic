@@ -2,6 +2,15 @@
 
 [简体中文](CHANGELOG.md) | **English**
 
+## Unreleased
+
+### Fixes
+
+- **SMB crash**: the app crashed when an SMB server stopped responding, for example when a phone left the home network while connected. It now reports a timeout, and works again after reconnecting.
+- **Sync overwriting reading progress**: records read on this device and not yet uploaded were lost when another device's backup was downloaded. They are now kept and uploaded afterwards; see [Reading records on two devices](doc/webdav_sync.en.md#reading-records-on-two-devices).
+- **Lost upload answer**: when a backup was stored but the answer was lost with the connection, uploads kept reporting a newer backup on the server, and the automatic download at the next start overwrote newer progress with it. The app now recognizes its own upload.
+- **Leftovers on the server**: `*.venera.uploading` files from interrupted uploads were never removed.
+
 ## 2.8.11
 
 ### Fixes
