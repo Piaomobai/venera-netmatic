@@ -31,4 +31,18 @@ void main() {
       expect(normalizeLocale(Locale(code)), const Locale('en', 'US'));
     }
   });
+
+  // MangaDex left titles empty for a Japanese or Korean system.
+  test('comic sources see English for languages they have no titles for', () {
+    for (final code in ['ja', 'ko', 'fr']) {
+      expect(sourceLocale(Locale(code, 'XX')), const Locale('en', 'US'));
+    }
+    for (final locale in const [
+      Locale('zh', 'CN'),
+      Locale('zh', 'TW'),
+      Locale('en', 'GB'),
+    ]) {
+      expect(sourceLocale(locale), locale);
+    }
+  });
 }

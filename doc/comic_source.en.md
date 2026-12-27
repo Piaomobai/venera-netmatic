@@ -106,7 +106,7 @@ Notes:
     }
 ```
 
-The function will be called when the source is initialized. You can do some initialization work here.
+The function will be called when the source is initialized. You can do some initialization work here. If a request made while `init` runs cannot connect or is answered with 429 or 5xx, the app calls `init` again the next time the source is used after 5 minutes (scheduled tasks, downloads and Headless commands), so `init` should be safe to run more than once.
 
 Remove this function if not used.
 

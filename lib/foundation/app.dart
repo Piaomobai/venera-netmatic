@@ -13,6 +13,13 @@ import 'process_lock.dart';
 export "widget_utils.dart";
 export "context.dart";
 
+/// The locale comic source scripts see. The app and the scripts only have
+/// Chinese and English, and some scripts leave titles empty for anything else.
+Locale sourceLocale(Locale locale) =>
+    const {'zh', 'en'}.contains(locale.languageCode)
+    ? locale
+    : const Locale('en', 'US');
+
 /// Translations exist for zh_CN and zh_TW only. Systems also report plain
 /// `zh`, `zh_Hans`, `zh_SG` or `zh_HK`, which would leave the app in English.
 Locale normalizeLocale(Locale device) {

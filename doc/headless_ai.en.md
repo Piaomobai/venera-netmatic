@@ -202,7 +202,7 @@ A failed result contains the following in `result`:
 | `retryable` | Whether retrying unchanged after waiting may succeed |
 | `retryAfterMs` | Suggested wait in milliseconds (for source rate limits, busy states, and similar) |
 
-Retryable error codes are `network_error`, `timeout`, `queue_timeout`, `queue_full`, `rate_limited`, `auth_rate_limited`, `interrupted`, `stopping`, `busy`, `worker_unavailable`, `nas_locked` (another device is writing to the NAS; `retryAfterMs` is 60000), and `source_error` whose message indicates a timeout, connection error, or HTTP 429/5xx. For missing resources (404/410), invalid arguments, required login, or Cloudflare verification, `retryable` is false; correct the arguments or ask the user to act first.
+Retryable error codes are `network_error`, `timeout`, `queue_timeout`, `queue_full`, `rate_limited`, `auth_rate_limited`, `interrupted`, `stopping`, `busy`, `worker_unavailable`, `nas_locked` (another device is writing to the NAS; `retryAfterMs` is 60000), and `source_error` whose message indicates a timeout, connection error, or HTTP 429/5xx. For missing resources (404/410), invalid arguments, required login, or Cloudflare verification, `retryable` is false; correct the arguments or ask the user to act first. When a comic source cannot be reached, the `message` of `network_error` names the host and the reason, such as `The source could not be reached (api.example.com: DNS lookup failed).`
 
 When `retryable` is false, handle the common error codes as follows:
 
