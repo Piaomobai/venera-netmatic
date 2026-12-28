@@ -357,7 +357,8 @@ def command_name(args):
 _FLAGS = {'json', 'yes', 'ignore-disheadless-log', 'disabled', 'run-on-start', 'enqueue-only',
           'credentials-stdin', 'replace', 'no-fuzzy', 'partial', 'with-description',
           'create-folder', 'only-new', 'test', 'default',
-          'keep-files', 'keep-records', 'no-copy', 'unfavorited'}
+          'keep-files', 'keep-records', 'no-copy', 'unfavorited',
+          'builtin'}
 _SINGLE_COMMANDS = {'help', 'search', 'multi-search', 'updatesubscribe'}
 
 
