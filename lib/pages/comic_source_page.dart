@@ -915,8 +915,13 @@ class _BundledSourceListState extends State<_BundledSourceList> {
           entry,
     ];
     return ListView.builder(
-      itemCount: shown.length + 1,
+      itemCount: shown.length + (shown.isEmpty ? 2 : 1),
       itemBuilder: (context, index) {
+        if (index == 1 && shown.isEmpty) {
+          return Center(
+            child: Text("Nothing matches this search".tl),
+          ).paddingVertical(48);
+        }
         if (index == 0) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,

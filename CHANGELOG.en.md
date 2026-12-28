@@ -27,13 +27,14 @@
 - **Categories**: A failure to load the options showed a spinner forever. The reason is now shown and it can be retried.
 - **Explore pages**: Mixed pages lost their first comics, did not load the next page when the first one did not fill the screen, and were blank without content.
 - **Search**: A search without results showed a blank page. It now says "No search results found".
+- **Local page**: It was blank without comics or when a search found nothing. It now says so.
 - **Follow updates**: Updates were never found for sources that add the chapter after the date, such as MangaDex.
 - **Reader**
-  - The arrow keys stopped at the end of a chapter. They now go to the next or previous chapter like the mouse wheel.
+  - The arrow keys stopped at the end of a chapter. They now go to the next or previous chapter, in gallery and continuous modes.
   - In horizontal continuous mode the progress stopped a few pages before the end of a chapter, and tapping did not reach the next chapter.
 - **Comments**: Comments appeared twice, or a page that failed could not be retried.
 - **Rating**: Submitting without dragging sent 0 instead of the rating on the screen.
-- **Error messages**: When a website refused access, sent nothing or answered with a web page, only `SyntaxError` was shown. The answer of the website is now explained.
+- **Error messages**: When a website refused access, sent nothing or answered with a web page, only `SyntaxError` was shown. The answer of the website is now explained. A website that did not answer was described as "too busy"; the message now says what happened, and common network errors are translated.
 - **Cookie login**: "Invalid cookies" was shown when the website had an error. The actual reason is now shown.
 - **Proxy settings**: A proxy with a prefix such as `socks5://` was shown as empty when the settings were opened again, and got a wrong format with a username.
 - **Details page**: It did not open when the update date was not a date, such as "Today". The like count was off by one for comics already liked.

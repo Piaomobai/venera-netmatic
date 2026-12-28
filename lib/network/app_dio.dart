@@ -38,7 +38,8 @@ class MyLogInterceptor implements Interceptor {
         err = err.copyWith(
           message:
               "Receive Timeout: "
-              "This indicates that the server is too busy to respond",
+              "The website did not answer. Check your network, or try again "
+              "later.",
         );
       case DioExceptionType.unknown:
         if (err.toString().contains("Connection terminated during handshake")) {
@@ -60,6 +61,17 @@ class MyLogInterceptor implements Interceptor {
     }
     handler.next(err);
   }
+
+  /// What the messages of this class say in words. Pages show these translated.
+  static final explanations = <String>[
+    ...errorMessages.values,
+    "The website did not answer. Check your network, or try again later.",
+    "This is server-side error, please try again later. "
+        "Do not report this issue.",
+    "This may be caused by the firewall blocking the connection "
+        "or your requests are too frequent.",
+    "The error is unrelated to app, please check your network.",
+  ];
 
   static const errorMessages = <int, String>{
     400: "The Request is invalid.",

@@ -26,6 +26,7 @@ import 'package:venera_netmatic/foundation/local.dart';
 import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/foundation/res.dart';
 import 'package:venera_netmatic/network/cache.dart';
+import 'package:venera_netmatic/network/app_dio.dart';
 import 'package:venera_netmatic/network/cloudflare.dart';
 import 'package:venera_netmatic/pages/comic_details_page/comic_page.dart';
 import 'package:venera_netmatic/pages/favorites/favorites_page.dart';

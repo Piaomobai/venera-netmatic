@@ -1,5 +1,17 @@
 part of 'components.dart';
 
+/// [message] with the explanations of the app in the interface language. What
+/// came from the website or the system stays as it is.
+String translateError(String message) {
+  var res = message.tl;
+  if (res != message) return res;
+  res = res.replaceFirst(RegExp(r'DioException \[[^\]]*\]: '), '');
+  for (final text in MyLogInterceptor.explanations) {
+    res = res.replaceFirst(text, text.tl);
+  }
+  return res;
+}
+
 class NetworkError extends StatelessWidget {
   const NetworkError({
     super.key,
@@ -46,7 +58,9 @@ class NetworkError extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            cfe == null ? message.tl : "Cloudflare verification required".tl,
+            cfe == null
+                ? translateError(message)
+                : "Cloudflare verification required".tl,
             textAlign: TextAlign.center,
             maxLines: 3,
           ),
@@ -76,8 +90,7 @@ class NetworkError extends StatelessWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  if (action != null)
-                    action!.paddingRight(8),
+                  if (action != null) action!.paddingRight(8),
                   FilledButton(
                     onPressed: () {
                       // An error page can come with a normal status, and would
@@ -212,7 +225,7 @@ abstract class LoadingState<T extends StatefulWidget, S extends Object>
         if (value.success) {
           data = value.data;
           await onDataLoaded();
-        if (!mounted) return;
+          if (!mounted) return;
           setState(() {
             isLoading = false;
           });
@@ -306,7 +319,7 @@ abstract class MultiPageLoadingState<T extends StatefulWidget, S extends Object>
       return SliverToBoxAdapter(
         child: Column(
           children: [
-            Text(error.tl, maxLines: 3),
+            Text(translateError(error), maxLines: 3),
             const SizedBox(height: 8),
             OutlinedButton(
               onPressed: () => setState(() => _nextPageError = null),

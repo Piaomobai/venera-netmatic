@@ -448,6 +448,15 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
   /// each group keeps the page's current sort order inside it.
   Iterable<Widget> buildComicSlivers() sync* {
     if (comics.isEmpty) {
+      yield SliverToBoxAdapter(
+        child: Center(
+          child: Text(
+            keyword.isEmpty && LocalManager().count == 0
+                ? "No downloaded comics yet".tl
+                : "Nothing matches this search".tl,
+          ),
+        ).paddingVertical(48),
+      );
       return;
     }
     if (!groupBySource) {

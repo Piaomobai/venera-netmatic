@@ -749,13 +749,9 @@ def reading_modes(app, modes):
         check(history(app, 'c1') == (1, 6), f'{mode}：看完第 1 章，记录却是 {history(app, "c1")}')
         press(backward, 'Ch 1 : 3/6', '不能往回看')
         press(forward, 'Ch 1 : 6/6', '往回后看不到最后一页')
-        if mode.startswith('gallery'):
-            app.key(forward)
-        else:
-            for _ in range(4):
-                app.key(forward)
-            app.click_at(864, 545)  # 右下角的“下一章”
-        app.wait_until(lambda: progress(app) == 'Ch 2 : 1/6', f'{mode} 换到下一章', detail=lambda: str(progress(app)))
+        press(forward, 'Ch 2 : 1/6', '不能换到下一章')
+        time.sleep(1)
+        press(backward, 'Ch 1 : 6/6', '不能往回换到上一章的最后一页')
         leave_reader(app)
 
 
@@ -1174,6 +1170,7 @@ def unreachable_site(app, _):
     go(app, '发现')
     for _ in range(2):
         app.wait_for('错误', timeout=40)
+        app.wait_until(lambda: any('网站没有回应' in text for text in app.texts()), '说明网站没有回应')
         time.sleep(2)
         check(app.process.poll() is None, f'App 结束了，结束码 {app.process.poll()}')
         app.wait_for('重试')
@@ -1237,3 +1234,6 @@ def add_builtin_source(app, _):
     check(script.startswith('// venera-netmatic: bundled source\n'), f'脚本没有内置标记：{script[:60]!r}')
     check(all(p.exists() for p in before), '原有的漫画源不见了')
     app.screenshot(app.data / 'builtin-added.png')
+    app.click_at(450, 125)
+    app.type('zzzz')
+    app.wait_for('没有匹配的结果')

@@ -1200,6 +1200,8 @@ def delete_chapter_then_all(app, _):
     app.wait_until(lambda: not library(app) and not list((app.data / 'local').iterdir()), '全部删掉')
     restart(app)
     expect_library(app, 1, 0)
+    app.tap('本地')
+    app.wait_for('还没有已下载的漫画')
 
 
 # --- 磁盘、文件夹、网络 -----------------------------------------------------

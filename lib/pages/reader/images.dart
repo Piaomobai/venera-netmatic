@@ -833,6 +833,16 @@ class _ContinuousModeState extends State<_ContinuousMode>
         position.pixels >= position.maxScrollExtent;
   }
 
+  bool get _isScrolledToStart {
+    final controller = _scrollController;
+    if (controller == null || !controller.hasClients) return false;
+    final position = controller.position;
+    return position.hasContentDimensions &&
+        position.pixels <= position.minScrollExtent &&
+        itemPositionsListener.itemPositions.value.isNotEmpty &&
+        _firstVisiblePage == 1;
+  }
+
   int get _firstVisiblePage => itemPositionsListener.itemPositions.value
       .map((e) => e.index)
       .reduce(math.min)
@@ -1202,7 +1212,9 @@ class _ContinuousModeState extends State<_ContinuousMode>
     );
     // The page is not updated during the animation. At the end of a chapter
     // nothing moves afterwards that would update it.
-    scrolling.then((_) => Timer.run(() => mounted ? onPositionChanged() : null));
+    scrolling.then(
+      (_) => Timer.run(() => mounted ? onPositionChanged() : null),
+    );
     return scrolling;
   }
 
@@ -1302,19 +1314,26 @@ class _ContinuousModeState extends State<_ContinuousMode>
         event.logicalKey == LogicalKeyboardKey.arrowRight) {
       forward = false;
     }
-    if (forward == true) {
-      scrollController.animateTo(
-        scrollController.offset + context.height * 0.25,
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.ease,
-      );
-    } else if (forward == false) {
-      scrollController.animateTo(
-        scrollController.offset - context.height * 0.25,
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.ease,
-      );
+    if (forward == null) return;
+    // Like the gallery modes. A held key stops at the end of the chapter.
+    if (event is KeyDownEvent) {
+      if (forward && _isScrolledToEnd) {
+        if (!reader.isLastChapterOfGroup) reader.toNextChapter();
+        return;
+      }
+      if (!forward && _isScrolledToStart) {
+        if (!reader.isFirstChapterOfGroup) {
+          reader.toPrevChapter(toLastPage: true);
+        }
+        return;
+      }
     }
+    final step = context.height * 0.25;
+    scrollController.animateTo(
+      scrollController.offset + (forward ? step : -step),
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.ease,
+    );
   }
 
   @override
