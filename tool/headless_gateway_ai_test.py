@@ -928,6 +928,15 @@ class McpArgsTest(unittest.TestCase):
                          ['sources', 'available', '--query', 'x'])
         self.assertEqual(build('venera_source_manage', {'action': 'install', 'sourceKey': '-s'}),
                          ['sources', 'install', '--', '-s'])
+        self.assertEqual(build('venera_sources', {'available': True, 'builtin': True}),
+                         ['sources', 'available', '--builtin'])
+        self.assertEqual(
+            build('venera_source_manage', {'action': 'install', 'sourceKey': '-s', 'builtin': True}),
+            ['sources', 'install', '--builtin', '--', '-s'])
+        with self.assertRaises(mcp_tools.ToolError):
+            build('venera_sources', {'builtin': True})
+        with self.assertRaises(mcp_tools.ToolError):
+            build('venera_source_manage', {'action': 'update', 'sourceKey': 's', 'builtin': True})
         self.assertEqual(build('venera_explore', {'sourceKey': 's'}), ['explore', 'list', 's'])
         self.assertEqual(build('venera_explore', {'sourceKey': 's', 'title': '--首页', 'page': 2}),
                          ['explore', 'get', '--page', '2', 's', '--', '--首页'])
