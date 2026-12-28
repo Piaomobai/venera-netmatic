@@ -87,6 +87,9 @@ class _Profile extends HistoryMixin {
 }
 
 void main() {
+  // The built-in sources are read from the asset bundle.
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   late Directory temp;
   late _ManageSource source;
 
@@ -161,6 +164,37 @@ void main() {
     App.isInitialized = false;
     App.isHeadless = false;
     await temp.delete(recursive: true);
+  });
+
+  test('built-in sources are listed without a source list', () async {
+    // An unusable list address must not matter.
+    appdata.settings['comicSourceListUrl'] = 'not a url';
+    final listed = await run([
+      'sources',
+      'available',
+      '--builtin',
+      '--query',
+      '包子',
+    ]);
+    expect(listed.exitCode, 0, reason: listed.message);
+    expect(data(listed)['builtin'], isTrue);
+    expect(data(listed)['listUrl'], isNull);
+    final baozi = (data(listed)['items'] as List).cast<Map>().firstWhere(
+      (e) => e['key'] == 'baozi',
+    );
+    expect(baozi['installed'], isFalse);
+    expect(baozi['shipped'], isTrue);
+
+    final unknown = await run(['sources', 'install', 'nope', '--builtin']);
+    expect(unknown.code, 'not_found');
+    final both = await run([
+      'sources',
+      'install',
+      '--builtin',
+      '--url',
+      'https://example.invalid/a.js',
+    ]);
+    expect(both.code, 'invalid_arguments');
   });
 
   test(

@@ -139,21 +139,24 @@ extension HeadlessManageCommands on HeadlessCommands {
   Future<CliResult> sourcesAvailable() async {
     final builtin = request.options.containsKey('builtin');
     final list = builtin ? await BundledSources.list() : await sourceList();
-    // Only sources installed from the app's copy are updated from it.
-    final shippedUpdates = builtin
-        ? await ComicSourcePage.bundledUpdates()
-        : const <String, String>{};
+    // Newer copies in the app, for sources that were installed from it.
+    final shippedUpdates = await ComicSourcePage.bundledUpdates();
     control.check();
-    final updates = <String, String>{};
+    final updates = <String, String>{...shippedUpdates};
     final items = <Map<String, dynamic>>[];
     for (final entry in list) {
       final key = entry['key'] as String;
       final version = entry['version']?.toString();
       final installed = ComicSource.find(key);
-      final update = builtin
-          ? shippedUpdates.containsKey(key)
-          : installed != null && newerVersion(version, installed.version);
-      if (update) updates[key] = version!;
+      final shipped = shippedUpdates[key];
+      final listed =
+          !builtin &&
+          installed != null &&
+          newerVersion(version, installed.version);
+      final update = listed || shipped != null;
+      if (listed && (shipped == null || newerVersion(version, shipped))) {
+        updates[key] = version!;
+      }
       items.add({
         'key': key,
         'name': entry['name']?.toString() ?? key,
