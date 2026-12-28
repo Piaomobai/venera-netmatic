@@ -46,4 +46,9 @@ python3 -I tool/source_audit/build_bundle.py --results tool/source_audit/results
 
 ## 来源与许可
 
-每个脚本的版权归原作者所有，来源仓库与提交号见合集列表。多数 fork 没有许可证文件，标明来源并不等于取得再发布授权；公开分发前请先确认。
+每个脚本的版权归原作者所有。下载来源、提交号、许可证和更早的出处见[合集列表](../comic_sources/README.md)。
+
+- 只有 `NONO-ChisaKotegawa/venera-sources` 带开源许可证（MIT），其余来源（含上游 `venera-app/venera-configs`）没有许可证文件。上游 App 的 GPL-3.0 许可证属于另一个仓库。
+- 移植自 keiyoushi/extensions-source 的部分（Apache-2.0）和内含的库（MIT）按各自许可证署名，原文在 `comic_sources/licenses/`。
+- `LX7kM9/venera-configs` 声明原创源允许二次修改发布，不允许直接搬运，这类脚本只提供原文件地址。
+- 公开分享列表时使用 `comic_sources/index_links.json`：每一项的地址指向原作者仓库的固定提交，不含脚本副本。用上面的本机服务器时，仓库地址填 `http://127.0.0.1:18300/index_links.json`；放到公开网址后填该网址。

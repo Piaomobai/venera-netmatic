@@ -1,0 +1,312 @@
+{
+ "acg51.js": {},
+ "aiman.js": {
+  "sameContentFirstSeen": {
+   "repo": "137syh/venera-syh",
+   "date": "2026-10-05"
+  }
+ },
+ "aman8.js": {
+  "sameContentFirstSeen": {
+   "repo": "137syh/venera-syh",
+   "date": "2026-08-07"
+  }
+ },
+ "aman92.js": {},
+ "asuratoons.js": {},
+ "banana.js": {
+  "sameContentFirstSeen": {
+   "repo": "LX7kM9/venera-configs",
+   "date": "2026-08-30"
+  }
+ },
+ "baozi.js": {},
+ "baozi_fixed.js": {},
+ "baozimanhuaplus.js": {},
+ "blmh3.js": {},
+ "buondua.js": {},
+ "ccc.js": {},
+ "comick.js": {},
+ "copy_manga.js": {},
+ "copy_manga_hot.js": {},
+ "copy_manga_multi_accounts.js": {},
+ "copy_manga_next.js": {},
+ "cxc.js": {
+  "sameContentFirstSeen": {
+   "repo": "handahao666-boop/venera_comic_source",
+   "date": "2026-10-18"
+  },
+  "part": {
+   "zh": "内含 opentype.js、fflate（MIT，声明在脚本内）",
+   "en": "Includes opentype.js and fflate (MIT, notices inside the script)"
+  }
+ },
+ "cycomic.js": {
+  "sameContentFirstSeen": {
+   "repo": "LX7kM9/venera-configs",
+   "date": "2026-09-18"
+  }
+ },
+ "dingmanhua.js": {},
+ "dogemanga.js": {},
+ "dongman.js": {
+  "sameContentFirstSeen": {
+   "repo": "LX7kM9/venera-configs",
+   "date": "2026-09-11"
+  }
+ },
+ "dongman_la.js": {
+  "sameContentFirstSeen": {
+   "repo": "handahao666-boop/venera_comic_source",
+   "date": "2026-10-22"
+  }
+ },
+ "dongmanla.js": {
+  "sameContentFirstSeen": {
+   "repo": "Souitou-iop/venerax-configs-enhanced",
+   "date": "2026-11-14"
+  }
+ },
+ "dongmanmanhua.js": {
+  "sameContentFirstSeen": {
+   "repo": "handahao666-boop/venera_comic_source",
+   "date": "2026-09-01"
+  }
+ },
+ "dumanwu.js": {},
+ "ehentai.js": {},
+ "ffppt.js": {
+  "sameContentFirstSeen": {
+   "repo": "handahao666-boop/venera_comic_source",
+   "date": "2026-11-19"
+  }
+ },
+ "goda.js": {
+  "part": {
+   "zh": "图片解码器移植自 keiyoushi/extensions-source（Apache-2.0）",
+   "en": "Image decoder ported from keiyoushi/extensions-source (Apache-2.0)"
+  }
+ },
+ "guazimanhua.js": {
+  "sameContentFirstSeen": {
+   "repo": "handahao666-boop/venera_comic_source",
+   "date": "2026-09-01"
+  }
+ },
+ "guixiu_pic.js": {},
+ "hanabi.js": {},
+ "hanime1_comics.js": {},
+ "haokan_txt.js": {},
+ "hcomic.js": {},
+ "hentaifox.js": {},
+ "hipmh.js": {
+  "sameContentFirstSeen": {
+   "repo": "Souitou-iop/venerax-configs-enhanced",
+   "date": "2026-10-02"
+  }
+ },
+ "hitomi.js": {},
+ "hot_manga.js": {},
+ "ikmmh.js": {},
+ "isamanhua.js": {},
+ "jcomic.js": {},
+ "jm.js": {},
+ "jmx.js": {},
+ "kanman.js": {
+  "sameContentFirstSeen": {
+   "repo": "Souitou-iop/venerax-configs-enhanced",
+   "date": "2026-10-02"
+  }
+ },
+ "Komiic.js": {},
+ "komiic_2.js": {
+  "part": {
+   "zh": "移植自 keiyoushi/extensions-source 的扩展（Apache-2.0）",
+   "en": "Ported from a keiyoushi/extensions-source extension (Apache-2.0)"
+  }
+ },
+ "KomiicH.js": {},
+ "kuaikan.js": {},
+ "kxkmh.js": {},
+ "lizimh.js": {},
+ "manga18fx.js": {},
+ "manga_dex.js": {},
+ "manga_district.js": {},
+ "mangaforfree.js": {},
+ "mangaraw.js": {},
+ "mangaread.js": {},
+ "ManHuaGui.js": {
+  "part": {
+   "zh": "内含 lz-string（MIT）",
+   "en": "Includes lz-string (MIT)"
+  }
+ },
+ "manhuagui_2.js": {
+  "part": {
+   "zh": "内含 lz-string（MIT）",
+   "en": "Includes lz-string (MIT)"
+  }
+ },
+ "manhuapi.js": {
+  "sameContentFirstSeen": {
+   "repo": "Souitou-iop/venerax-configs-enhanced",
+   "date": "2026-11-14"
+  }
+ },
+ "manhuauo_banana_v2.js": {
+  "sameContentFirstSeen": {
+   "repo": "handahao666-boop/venera_comic_source",
+   "date": "2026-09-01"
+  }
+ },
+ "manhwa18cc.js": {},
+ "manwaba.js": {
+  "sameContentFirstSeen": {
+   "repo": "Souitou-iop/venerax-configs-enhanced",
+   "date": "2026-11-15"
+  }
+ },
+ "mengteen.js": {},
+ "mh1234.js": {
+  "sameContentFirstSeen": {
+   "repo": "LX7kM9/venera-configs",
+   "date": "2026-09-11"
+  }
+ },
+ "mh1234_fixed.js": {},
+ "mh160.js": {},
+ "mh92.js": {},
+ "mhjia.js": {},
+ "mhkan.js": {
+  "sameContentFirstSeen": {
+   "repo": "Souitou-iop/venerax-configs-enhanced",
+   "date": "2026-11-21"
+  }
+ },
+ "mkzhan.js": {
+  "sameContentFirstSeen": {
+   "repo": "Souitou-iop/venerax-configs-enhanced",
+   "date": "2026-10-02"
+  }
+ },
+ "mojoin.js": {
+  "sameContentFirstSeen": {
+   "repo": "LX7kM9/venera-configs",
+   "date": "2026-09-04"
+  }
+ },
+ "mojoin_v2.js": {
+  "sameContentFirstSeen": {
+   "repo": "handahao666-boop/venera_comic_source",
+   "date": "2026-09-01"
+  }
+ },
+ "momomh.js": {},
+ "mxs.js": {},
+ "mycomic.js": {},
+ "nhentai.js": {},
+ "nnhanman.js": {},
+ "nnhm.js": {
+  "sameContentFirstSeen": {
+   "repo": "137syh/venera-syh",
+   "date": "2026-10-05"
+  }
+ },
+ "nonhentai.js": {},
+ "nonjm.js": {},
+ "pandatoons.js": {},
+ "picacg.js": {},
+ "pixiv_token.js": {},
+ "qq_comic_official.js": {},
+ "qq_comic_official_v1.js": {
+  "sameContentFirstSeen": {
+   "repo": "handahao666-boop/venera_comic_source",
+   "date": "2026-09-01"
+  }
+ },
+ "rawdevart.js": {
+  "part": {
+   "zh": "依据 keiyoushi/extensions-source 的扩展编写（Apache-2.0）",
+   "en": "Written after a keiyoushi/extensions-source extension (Apache-2.0)"
+  }
+ },
+ "remenmanhua.js": {
+  "sameContentFirstSeen": {
+   "repo": "Souitou-iop/venerax-configs-enhanced",
+   "date": "2026-11-14"
+  }
+ },
+ "roum27.js": {
+  "sameContentFirstSeen": {
+   "repo": "Souitou-iop/venerax-configs-enhanced",
+   "date": "2026-11-21"
+  }
+ },
+ "rumanhua.js": {
+  "sameContentFirstSeen": {
+   "repo": "Souitou-iop/venerax-configs-enhanced",
+   "date": "2026-12-05"
+  }
+ },
+ "rumanhua2.js": {},
+ "rumanhua_fixed_v15.js": {
+  "sameContentFirstSeen": {
+   "repo": "handahao666-boop/venera_comic_source",
+   "date": "2026-10-04"
+  }
+ },
+ "shenqimanhua.js": {
+  "sameContentFirstSeen": {
+   "repo": "Souitou-iop/venerax-configs-enhanced",
+   "date": "2026-10-02"
+  }
+ },
+ "shonen_jump_plus.js": {},
+ "sisimanhua.js": {},
+ "sunday_webry.js": {
+  "sameContentFirstSeen": {
+   "repo": "handahao666-boop/venera_comic_source",
+   "date": "2026-10-19"
+  }
+ },
+ "tencent_comics.js": {},
+ "tuku_cc.js": {
+  "sameContentFirstSeen": {
+   "repo": "handahao666-boop/venera_comic_source",
+   "date": "2026-09-01"
+  }
+ },
+ "webtoon.js": {},
+ "weebcentral.js": {},
+ "wmanhua.js": {
+  "sameContentFirstSeen": {
+   "repo": "Souitou-iop/venerax-configs-enhanced",
+   "date": "2026-11-14"
+  }
+ },
+ "wmtt5.js": {},
+ "wnacg.js": {},
+ "xmanhua.js": {
+  "sameContentFirstSeen": {
+   "repo": "Souitou-iop/venerax-configs-enhanced",
+   "date": "2026-10-02"
+  }
+ },
+ "yaimer.js": {
+  "part": {
+   "zh": "参考 keiyoushi/extensions-source 的实现（Apache-2.0）",
+   "en": "Refers to a keiyoushi/extensions-source implementation (Apache-2.0)"
+  }
+ },
+ "yemancomic.js": {},
+ "ykmh.js": {},
+ "yymanhua.js": {},
+ "zerobyw.js": {},
+ "zerobyw33.js": {},
+ "zymk.js": {
+  "sameContentFirstSeen": {
+   "repo": "Souitou-iop/venerax-configs-enhanced",
+   "date": "2026-11-14"
+  }
+ }
+}

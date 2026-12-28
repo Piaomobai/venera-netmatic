@@ -44,6 +44,11 @@ python3 -I tool/source_audit/build_bundle.py --results tool/source_audit/results
 
 Adult gallery sources are verified up to the page list only: search results cannot be controlled, so the test downloads no images and records no titles.
 
-## Origin and licensing
+## Sources and licences
 
-Each script belongs to its authors; the repository and commit are in the collection list. Most forks have no licence file, and crediting the source is not the same as permission to redistribute; check before publishing.
+Each script belongs to its authors. The [collection list](../comic_sources/README.en.md) gives the download source, commit, licence and earlier origin of each.
+
+- Only `NONO-ChisaKotegawa/venera-sources` carries an open-source licence (MIT). The other sources, including upstream `venera-app/venera-configs`, have no licence file. The GPL-3.0 licence of the upstream App belongs to another repository.
+- Parts ported from keiyoushi/extensions-source (Apache-2.0) and bundled libraries (MIT) are credited under their licences; the texts are in `comic_sources/licenses/`.
+- `LX7kM9/venera-configs` allows modified re-publication of its original sources but not plain copies, so such a script is only listed by the address of the author's file.
+- To share a list publicly, use `comic_sources/index_links.json`: every entry points at a pinned commit in the author's repository, with no copy of the script. With the local server above, enter `http://127.0.0.1:18300/index_links.json` as the repository URL; once hosted publicly, enter that address.
