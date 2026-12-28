@@ -59,14 +59,17 @@ class _ProxySettingViewState extends State<_ProxySettingView> {
   String username = '';
   String password = '';
 
-  // USERNAME:PASSWORD@HOST:PORT
+  // [SCHEME://][USERNAME[:PASSWORD]@]HOST[:PORT]. The scheme, such as socks5,
+  // is entered in front of the host.
   String toProxyStr() {
     if (type == 'direct') {
       return 'direct';
     } else if (type == 'system') {
       return 'system';
     }
-    var res = '';
+    final schemeEnd = host.indexOf('://');
+    final hostStart = schemeEnd < 0 ? 0 : schemeEnd + 3;
+    var res = host.substring(0, hostStart);
     if (username.isNotEmpty) {
       res += username;
       if (password.isNotEmpty) {
@@ -74,7 +77,7 @@ class _ProxySettingViewState extends State<_ProxySettingView> {
       }
       res += '@';
     }
-    res += host;
+    res += host.substring(hostStart);
     if (port.isNotEmpty) {
       res += ':$port';
     }
@@ -90,25 +93,22 @@ class _ProxySettingViewState extends State<_ProxySettingView> {
       return;
     }
     type = 'manual';
-    var parts = proxy.split('@');
-    if (parts.length == 2) {
-      var auth = parts[0].split(':');
-      if (auth.length == 2) {
-        username = auth[0];
-        password = auth[1];
-      }
-      parts = parts[1].split(':');
-      if (parts.length == 2) {
-        host = parts[0];
-        port = parts[1];
-      }
-    } else {
-      parts = proxy.split(':');
-      if (parts.length == 2) {
-        host = parts[0];
-        port = parts[1];
-      }
+    final schemeEnd = proxy.indexOf('://');
+    final hostStart = schemeEnd < 0 ? 0 : schemeEnd + 3;
+    final scheme = proxy.substring(0, hostStart);
+    var rest = proxy.substring(hostStart);
+    final at = rest.lastIndexOf('@');
+    if (at >= 0) {
+      final auth = rest.substring(0, at);
+      final colon = auth.indexOf(':');
+      username = colon < 0 ? auth : auth.substring(0, colon);
+      password = colon < 0 ? '' : auth.substring(colon + 1);
+      rest = rest.substring(at + 1);
     }
+    final hasPort = RegExp(r':\d+$').hasMatch(rest);
+    final colon = hasPort ? rest.lastIndexOf(':') : rest.length;
+    host = scheme + rest.substring(0, colon);
+    port = hasPort ? rest.substring(colon + 1) : '';
   }
 
   @override

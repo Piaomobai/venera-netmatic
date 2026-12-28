@@ -365,7 +365,8 @@ class ComicSourceParser {
         } catch (e, s) {
           if (App.isHeadless) rethrow;
           Log.error("Network", "$e\n$s");
-          return false;
+          // The cookies may be fine while the website is not.
+          throw _errorText(e);
         }
       };
     }
@@ -1002,27 +1003,29 @@ class ComicSourceParser {
       return res;
     }
 
+    /// Runs a script that changes the favorites on the website. What was read
+    /// before the change is stale, though the cache would still answer with it.
+    Future<Res<bool>> change(String call) => retryZone(() async {
+      try {
+        await JsEngine().runCode("ComicSource.sources.$_key.favorites.$call");
+        return const Res(true);
+      } catch (e, s) {
+        Log.error("Network", "$e\n$s");
+        return Res.error(_errorText(e));
+      } finally {
+        NetworkCacheManager().clear();
+      }
+    });
+
     Future<Res<bool>> addOrDelFavFunc(
       String comicId,
       String folderId,
       bool isAdding,
       String? favId,
-    ) async {
-      func() async {
-        try {
-          await JsEngine().runCode("""
-            ComicSource.sources.$_key.favorites.addOrDelFavorite(
-              ${jsonEncode(comicId)}, ${jsonEncode(folderId)}, ${jsonEncode(isAdding)}, ${jsonEncode(favId)})
-          """);
-          return const Res(true);
-        } catch (e, s) {
-          Log.error("Network", "$e\n$s");
-          return Res<bool>.error(e.toString());
-        }
-      }
-
-      return retryZone(func);
-    }
+    ) => change(
+      "addOrDelFavorite(${jsonEncode(comicId)}, ${jsonEncode(folderId)}, "
+      "${jsonEncode(isAdding)}, ${jsonEncode(favId)})",
+    );
 
     Future<Res<List<Comic>>> Function(int page, [String? folder])? loadComic;
 
@@ -1105,30 +1108,10 @@ class ComicSourceParser {
         return retryZone(func);
       };
       if (_checkExists("favorites.addFolder")) {
-        addFolder = (name) async {
-          try {
-            await JsEngine().runCode("""
-            ComicSource.sources.$_key.favorites.addFolder(${jsonEncode(name)})
-          """);
-            return const Res(true);
-          } catch (e, s) {
-            Log.error("Network", "$e\n$s");
-            return Res.error(_errorText(e));
-          }
-        };
+        addFolder = (name) => change("addFolder(${jsonEncode(name)})");
       }
       if (_checkExists("favorites.deleteFolder")) {
-        deleteFolder = (key) async {
-          try {
-            await JsEngine().runCode("""
-            ComicSource.sources.$_key.favorites.deleteFolder(${jsonEncode(key)})
-          """);
-            return const Res(true);
-          } catch (e, s) {
-            Log.error("Network", "$e\n$s");
-            return Res.error(_errorText(e));
-          }
-        };
+        deleteFolder = (key) => change("deleteFolder(${jsonEncode(key)})");
       }
     }
 

@@ -1488,6 +1488,12 @@ class _LoginPageState extends State<_LoginPage> {
             loading = false;
           });
         }
+      }, onError: (Object e) {
+        if (!mounted) return;
+        context.showMessage(message: e.toString());
+        setState(() {
+          loading = false;
+        });
       });
     }
   }

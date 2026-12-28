@@ -2,6 +2,7 @@
 import http.server
 import json
 import re
+import socket
 import struct
 import threading
 import time
@@ -123,12 +124,16 @@ SOURCE = r'''class UpgradeFixture extends ComicSource {
 '''
 
 
-def png(red, green, blue, width=60, height=90):
+def png(red, green, blue, width=60, height=90, swapped=False):
+    """单色图片。swapped：上面三分之一是这个颜色，其余是黄色，对调上、中两段后中央才是这个颜色。"""
     def chunk(kind, data):
         return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
     row = b'\0' + bytes([red, green, blue]) * width
+    rows = row * height
+    if swapped:
+        rows = row * (height // 3) + (b'\0' + bytes([250, 250, 0]) * width) * (height - height // 3)
     return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
-            + chunk(b'IDAT', zlib.compress(row * height)) + chunk(b'IEND', b''))
+            + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
 
 
 # 第二个漫画源：用来测多个漫画源一起搜索，以及安装和更新。分类的选项要向网站要。
@@ -163,12 +168,68 @@ SECOND = r'''class SecondSource extends ComicSource {
 '''
 
 
+# 第三个漫画源：用 Cookie 登录；收藏只有一个文件夹，按标记翻页，由旧到新排列；
+# 图片要带 Referer，而且上、中两段对调，要用 modifyImage 还原。
+THIRD = r'''class ThirdSource extends ComicSource {
+  name = "Third Source";
+  key = "third_source";
+  version = "1.0.0";
+  minAppVersion = "1.0.0";
+  url = "";
+  async visit(what) {
+    let res = await Network.get("SITE/third/" + what);
+    if (res.status === 401) throw "Login expired";
+    if (res.status !== 200) throw "Invalid status code: " + res.status;
+    return JSON.parse(res.body);
+  }
+  account = {
+    loginWithCookies: {fields: ["sid"], validate: async (values) => {
+      Network.setCookies("SITE/", [new Cookie({name: "sid", value: values[0], domain: "127.0.0.1"})]);
+      return (await this.visit("session")).ok;
+    }},
+    logout: () => Network.deleteCookies("SITE/")
+  };
+  one(i) { return {id: "t" + i, title: "Third " + i, cover: `SITE/guard/cover/${i}.png`}; }
+  favorites = {
+    multiFolder: false,
+    isOldToNewSort: true,
+    addOrDelFavorite: async (id, folder, isAdding, favId) => { await this.visit(`favorite/${id}/${isAdding}`); return "ok"; },
+    loadNext: async (next) => {
+      let result = await this.visit("favorites/" + (next ?? "start"));
+      return {comics: result.ids.map(i => this.one(i)), next: result.next};
+    }
+  };
+  search = {loadNext: async (keyword, options, next) => {
+    let result = await this.visit(`search/${next ?? "start"}`);
+    return {comics: result.ids.map(i => this.one(i)), next: result.next};
+  }};
+  comic = {
+    idMatch: "^t[0-9]+$",
+    loadInfo: async (id) => ({title: "Third " + id.slice(1), cover: "SITE/guard/cover/1.png", tags: {"Third Tag": ["x"]},
+      chapters: {e1: "Only"}, isFavorite: false}),
+    loadEp: async () => ({images: [1, 2, 3].map(n => `SITE/guard/page/${n}.png`)}),
+    onImageLoad: (url) => ({headers: {Referer: "third"}, modifyImage: `
+      function modifyImage(image) {
+        let third = Math.floor(image.height / 3), result = Image.empty(image.width, image.height);
+        result.fillImageRangeAt(0, 0, image, 0, 0, image.width, image.height);
+        result.fillImageRangeAt(0, 0, image, 0, third, image.width, third);
+        result.fillImageRangeAt(0, third, image, 0, 0, image.width, third);
+        return result;
+      }`}),
+    onThumbnailLoad: (url) => ({headers: {Referer: "third"}})
+  };
+  translation = {"zh_CN": {"Third Tag": "第三标签"}};
+}
+'''
+
+
 class World:
     """一个网站加一台 NAS。图片颜色就是页码：第 n 页的红色值是 20n。"""
 
     def __init__(self):
         likes = self.likes = []  # 漫画源收到的点赞：(漫画, 'true' 或 'false')
         requests = self.requests = []  # 收到的每个请求的路径，依先后排
+        posts = self.posts = []  # 收到的推送：(路径, 内容)
         # 让某些路径出问题：{路径的正则: 状态码，或 trouble() 认得的一种}。清空就恢复正常。
         faults = self.faults = {}
         updates = self.updates = {}  # 有更新的漫画：{编号: 更新时间}
@@ -227,11 +288,15 @@ class World:
                     assert kind == 'drop', kind  # 不回应就断线
 
             def do_POST(self):
-                self.rfile.read(int(self.headers.get('Content-Length') or 0))
+                body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
+                if self.path.startswith('/hook/'):
+                    posts.append((self.path, body))
+                    return self.reply(200, b'ok')
                 self.do_GET()
 
             def do_GET(self):
                 requests.append(self.path)
+                self.path = re.sub(r'^http://comics\.invalid', '', self.path)  # 当代理用时，收到的是完整网址
                 for pattern, kind in list(faults.items()):
                     if re.search(pattern, self.path):
                         return self.trouble(kind)
@@ -247,6 +312,19 @@ class World:
                     return self.reply(200 if answer is not None else 401, json.dumps(answer).encode())
                 if self.path.startswith('/second/'):
                     return self.reply(200, b'{}')
+                if self.path.startswith('/third/'):
+                    parts = self.path.split('/')[2:]
+                    if 'sid=good' not in (self.headers.get('Cookie') or '') and parts[0] != 'search':
+                        return self.reply(200 if parts[0] == 'session' else 401, b'{"ok": false}')
+                    first = parts[-1] == 'start'
+                    return self.reply(200, json.dumps(
+                        {'ok': True, 'ids': [1, 2] if first else [3], 'next': 'more' if first else None}).encode())
+                if self.path.startswith('/guard/'):  # 防盗链
+                    if self.headers.get('Referer') != 'third':
+                        return self.trouble(403)
+                    page = int(re.search(r'(\d+)\.png$', self.path)[1])
+                    return self.reply(200, png(20 * page, 120, 255 - 20 * page, swapped='page' in self.path),
+                                      {'Content-Type': 'image/png'})
                 if self.path.startswith('/like/'):
                     likes.append(tuple(self.path.split('/')[2:]))
                     return self.reply(200, b'ok')
@@ -283,9 +361,25 @@ class World:
         path.write_text(json.dumps(json.loads(path.read_text()) | {'webdavAutoSync': auto_sync}))
         app.extra_env['no_proxy'] = '127.0.0.1'
 
+    def unreachable(self):
+        """一个网址，向它连线永远没有回应：等候接受的连线已经占满。"""
+        listener = socket.socket()
+        listener.bind(('127.0.0.1', 0))
+        listener.listen(0)
+        self.pending = [listener]
+        for _ in range(4):
+            client = socket.socket()
+            client.setblocking(False)
+            client.connect_ex(listener.getsockname())
+            self.pending.append(client)
+        return f'http://127.0.0.1:{listener.getsockname()[1]}'
+
     def second(self, version='1.0.0'):
         """第二个漫画源的脚本，指定版本。"""
         return SECOND.replace('SITE', self.url).replace('version = "1.0.0"', f'version = "{version}"', 1)
+
+    def third(self):
+        return THIRD.replace('SITE', self.url)
 
     def publish(self, version='1.0.0'):
         """把两个漫画源放上网站的漫画源列表。"""

@@ -381,7 +381,8 @@ abstract mixin class _ComicPageActions {
     if (!comicSource.isLogged) {
       return;
     }
-    var rating = 0.0;
+    const initialRating = 1.0;
+    var rating = initialRating;
     var isLoading = false;
     showDialog(
       context: App.rootContext,
@@ -401,7 +402,7 @@ abstract mixin class _ComicPageActions {
                       RatingWidget(
                         padding: 2,
                         onRatingUpdate: (value) => rating = value,
-                        value: 1,
+                        value: initialRating,
                         selectable: true,
                         size: 40,
                       ),
@@ -414,15 +415,17 @@ abstract mixin class _ComicPageActions {
                           });
                           comicSource.starRatingFunc!(comic.id, rating.round())
                               .then((value) {
+                                final isOpen = dialogContext.mounted;
                                 if (value.success) {
                                   App.rootContext.showMessage(
                                     message: "Success".tl,
                                   );
-                                  Navigator.of(dialogContext).pop();
+                                  if (isOpen) Navigator.of(dialogContext).pop();
                                 } else {
                                   App.rootContext.showMessage(
                                     message: value.errorMessage!,
                                   );
+                                  if (!isOpen) return;
                                   setState(() {
                                     isLoading = false;
                                   });

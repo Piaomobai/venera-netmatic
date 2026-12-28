@@ -24,6 +24,8 @@ import sys
 import tempfile
 import time
 
+from coverage_check import check_coverage
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LOGS = ROOT / 'build' / 'test-logs'
 BUNDLE = ROOT / 'build/linux/x64/release/bundle/venera_netmatic'
@@ -176,6 +178,7 @@ def main():
     runner.check('版本号一致', check_versions)
     runner.check('文档中英双版', check_docs)
     runner.check('各平台打包清单一致', check_package_lists)
+    runner.check('功能与测试的对照表没有遗漏', check_coverage)
     runner.command('依赖', ['flutter', 'pub', 'get', '--enforce-lockfile'])
 
     built = bool(options.executable)

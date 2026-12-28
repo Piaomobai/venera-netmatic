@@ -108,6 +108,23 @@ void main() {
     expect(parseSourceOptions(null), isEmpty);
   });
 
+  test('the update date is found when more follows it', () {
+    String? found(String? time) => ComicDetails.fromJson({
+      'title': 't',
+      'cover': '',
+      'tags': <String, dynamic>{},
+      'sourceKey': 's',
+      'comicId': 'c',
+      'updateTime': time,
+    }).findUpdateTime();
+    expect(found('2025-03-04'), '2025-3-4');
+    expect(found('2025-03-04 12:30'), '2025-3-4');
+    expect(found('2025-03-04T12:30:00Z'), '2025-3-4');
+    expect(found('2025-03-04|chapter-id|zh'), '2025-3-4');
+    expect(found('3 days ago'), isNull);
+    expect(found('2025-13-04'), isNull);
+  });
+
   group('versions from scripts and source lists', () {
     test('short, prefixed or empty versions do not throw', () {
       expect(compareSemVer('1.1', '1.0.0'), isTrue);

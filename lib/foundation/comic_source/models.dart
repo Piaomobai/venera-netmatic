@@ -284,14 +284,17 @@ class ComicDetails with HistoryMixin {
     return null;
   }
 
+  static final _leadingDate = RegExp(
+    r'^\s*(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)',
+  );
+
   String? _validateUpdateTime(String time) {
-    time = time.split(" ").first;
-    var segments = time.split("-");
-    if (segments.length != 3) return null;
-    var year = int.tryParse(segments[0]);
-    var month = int.tryParse(segments[1]);
-    var day = int.tryParse(segments[2]);
-    if (year == null || month == null || day == null) return null;
+    // Some sources add the time of day or the newest chapter after the date.
+    final match = _leadingDate.firstMatch(time);
+    if (match == null) return null;
+    var year = int.parse(match[1]!);
+    var month = int.parse(match[2]!);
+    var day = int.parse(match[3]!);
     if (year < 2000 || year > 3000) return null;
     if (month < 1 || month > 12) return null;
     if (day < 1 || day > 31) return null;
