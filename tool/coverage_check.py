@@ -84,7 +84,7 @@ PAGES = {
     'comic_details_page/cover_viewer': ('看封面大图', [], '低'),
     'comic_details_page/favorite': ('收藏面板', ['联网：在网站的收藏夹'], ''),
     'comic_details_page/thumbnails': ('缩略图', ['联网：缩略图读不到时能重试'], ''),
-    'comic_source_page': ('漫画源的安装、更新、删除、登录、设置，以及内置漫画源', ['联网：从列表安装漫画源', '联网：删掉漫画源再装回', '联网：漫画源的设置保存后', 'test/bundled_sources_test.dart'], '低：编辑漫画源脚本没有测；内置漫画源的画面没有自动操作'),
+    'comic_source_page': ('漫画源的安装、更新、删除、登录、设置，以及内置漫画源', ['联网：从列表安装漫画源', '联网：删掉漫画源再装回', '联网：漫画源的设置保存后', 'test/bundled_sources_test.dart', '联网：添加内置漫画源'], '低：编辑漫画源脚本没有测'),
     'data_problems_card': ('资料损坏的提示', ['损坏：'], ''),
     'downloading_page': ('下载中的任务', ['联网：下载中途失败会说明'], '低：调整顺序与删除任务只有 Headless 测过'),
     'explore_page': ('探索', ['联网：四种探索页'], ''),

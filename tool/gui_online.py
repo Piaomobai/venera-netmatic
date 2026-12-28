@@ -1218,3 +1218,22 @@ def through_proxy(app, _):
     app.tap('Ch 1')
     expect_colour(app, 20, '经过代理时图片读不到')
     check('http://comics.invalid/page/c1/e1/1.png' in world.requests, '图片没有经过代理')
+
+
+@scenario('联网：添加内置漫画源，不用仓库地址')
+def add_builtin_source(app, _):
+    site(app)
+    sources(app)
+    app.tap('内置漫画源')
+    app.wait_for('来源与版权')
+    before = set((app.data / 'comic_source').glob('*.js'))
+    app.screenshot(app.data / 'builtin-list.png')
+    app.tap('添加')
+    added = lambda: set((app.data / 'comic_source').glob('*.js')) - before
+    app.wait_until(added, '内置漫画源的脚本写进应用数据')
+    app.settle()
+    check(len(added()) == 1, f'按一次只应添加一个，实际 {sorted(p.name for p in added())}')
+    script = added().pop().read_text(encoding='utf-8')
+    check(script.startswith('// venera-netmatic: bundled source\n'), f'脚本没有内置标记：{script[:60]!r}')
+    check(all(p.exists() for p in before), '原有的漫画源不见了')
+    app.screenshot(app.data / 'builtin-added.png')
