@@ -1302,6 +1302,23 @@ class _ContinuousModeState extends State<_ContinuousMode>
         event.logicalKey == LogicalKeyboardKey.arrowRight) {
       forward = false;
     }
+    // Like the gallery modes: a key press at the end of a chapter goes on to
+    // the next one. A held key stops there.
+    if (event is KeyDownEvent && forward != null && !isZoomedIn) {
+      final position = scrollController.position;
+      if (forward &&
+          position.pixels >= position.maxScrollExtent - 1 &&
+          !reader.isLastChapterOfGroup) {
+        reader.toNextChapter();
+        return;
+      }
+      if (!forward &&
+          position.pixels <= position.minScrollExtent + 1 &&
+          !reader.isFirstChapterOfGroup) {
+        reader.toPrevChapter(toLastPage: true);
+        return;
+      }
+    }
     if (forward == true) {
       scrollController.animateTo(
         scrollController.offset + context.height * 0.25,

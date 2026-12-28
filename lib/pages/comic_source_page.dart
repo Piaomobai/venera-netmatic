@@ -915,7 +915,7 @@ class _BundledSourceListState extends State<_BundledSourceList> {
           entry,
     ];
     return ListView.builder(
-      itemCount: shown.length + 1,
+      itemCount: shown.length + 1 + (shown.isEmpty ? 1 : 0),
       itemBuilder: (context, index) {
         if (index == 0) {
           return Column(
@@ -939,6 +939,11 @@ class _BundledSourceListState extends State<_BundledSourceList> {
               ).paddingHorizontal(8),
             ],
           );
+        }
+        if (shown.isEmpty) {
+          return Center(
+            child: Text("No search results found".tl),
+          ).paddingVertical(48);
         }
         final entry = shown[index - 1];
         final key = entry['key'] as String;

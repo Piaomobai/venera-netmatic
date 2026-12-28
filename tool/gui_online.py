@@ -751,11 +751,17 @@ def reading_modes(app, modes):
         press(forward, 'Ch 1 : 6/6', '往回后看不到最后一页')
         if mode.startswith('gallery'):
             app.key(forward)
+        elif mode == 'continuousTopToBottom':
+            for _ in range(8):  # 滚轮到底不换章，右下角出现“下一章”
+                app.click_at(450, 300, '5')
+            app.click_at(864, 545)
         else:
-            for _ in range(4):
-                app.key(forward)
-            app.click_at(864, 545)  # 右下角的“下一章”
+            press(forward, 'Ch 2 : 1/6', '在章末按方向键没有换到下一章')
         app.wait_until(lambda: progress(app) == 'Ch 2 : 1/6', f'{mode} 换到下一章', detail=lambda: str(progress(app)))
+        if not mode.startswith('gallery'):
+            time.sleep(1)
+            app.key(backward)  # 章首再往回按，回到上一章末页
+            app.wait_until(lambda: progress(app) == 'Ch 1 : 6/6', f'{mode} 换回上一章', detail=lambda: str(progress(app)))
         leave_reader(app)
 
 
@@ -1237,3 +1243,7 @@ def add_builtin_source(app, _):
     check(script.startswith('// venera-netmatic: bundled source\n'), f'脚本没有内置标记：{script[:60]!r}')
     check(all(p.exists() for p in before), '原有的漫画源不见了')
     app.screenshot(app.data / 'builtin-added.png')
+    # 找不到时要说明，不能整片空白。
+    app.tap('搜索')
+    app.type('zzzzqq')
+    app.wait_for('未找到搜索结果')

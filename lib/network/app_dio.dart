@@ -35,10 +35,12 @@ class MyLogInterceptor implements Interceptor {
       case DioExceptionType.connectionTimeout:
         err = err.copyWith(message: "Connection Timeout");
       case DioExceptionType.receiveTimeout:
+        // Also what an unreachable or blocked site looks like, so no guess
+        // about the server is made here.
         err = err.copyWith(
           message:
-              "Receive Timeout: "
-              "This indicates that the server is too busy to respond",
+              "Receive Timeout: No response from the website. "
+              "Check your network or try again later.",
         );
       case DioExceptionType.unknown:
         if (err.toString().contains("Connection terminated during handshake")) {

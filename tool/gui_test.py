@@ -239,6 +239,32 @@ def container_moved(app, _):
     expect_colour(app, 60, '搬到新位置后读不到漫画')
 
 
+@scenario('阅读器：连续模式按方向键能换到下一章、上一章')
+def continuous_arrows(app, _):
+    unpack(app)
+    path = app.data / 'appdata.json'
+    data = json.loads(path.read_text())
+    data['settings']['readerMode'] = 'continuousTopToBottom'
+    path.write_text(json.dumps(data))
+    (app.data / 'appdata.json.bak').unlink(missing_ok=True)
+    opened(app)
+
+    def read(key, chapter):
+        app.tap('本地')
+        app.tap('本機章節漫畫')
+        time.sleep(1)
+        for _ in range(8):  # 每按一次滚四分之一屏；到章末（章首）再按才换章
+            app.key(key)
+        app.key('Escape')
+        app.key('Escape')
+        app.wait_for(*HOME)
+        progress = query(app, 'history.db', "SELECT ep FROM history WHERE id = 'local-chapters'")
+        check(progress == [(chapter,)], f'按 {key} 后应在第 {chapter} 个章节，实际 {progress}')
+
+    read('Down', 3)  # 旧资料停在第 2 章最后一页，第 3 章是最后一章
+    read('Up', 2)
+
+
 @scenario('重开：强制结束后再开')
 def killed(app, _):
     unpack(app)
