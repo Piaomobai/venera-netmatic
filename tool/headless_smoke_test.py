@@ -11,6 +11,7 @@ import json
 import os
 import pathlib
 import random
+import shutil
 import signal
 import sqlite3
 import struct
@@ -523,6 +524,35 @@ def main():
             assert [s['key'] for s in run(managed, 'sources', 'list')['data']['sources']] == ['fixture']
             assert run(managed, 'favorites', 'find', 'listed', 'book')['data']['favorited']
             passed.append('Source install, failed and good update, removal, page images and favorites')
+            # A source from the app itself. Only a script that is really newer
+            # may replace it, taken from where the list points.
+            shipped = {s['key']: s for s in run(managed, 'sources', 'available', '--builtin',
+                                                '--limit', '200')['data']['items']}
+            version = shipped['yymanhua']['version']
+            assert run(managed, 'sources', 'install', '--builtin', 'yymanhua')['data']['version'] == version
+            installed = managed / 'comic_source' / 'yymanhua.js'
+            original = installed.read_text(encoding='utf-8')
+            def list_newer(content):
+                Dav.files['/index.json'] = json.dumps([
+                    {'name': 'YY', 'fileName': 'listed.js', 'key': 'yymanhua', 'version': '99.0.0'}]).encode()
+                Dav.files['/listed.js'] = content.encode()
+            other = original.split('\n', 1)[1]
+            assert f'version = "{version}"' in other
+            list_newer(other.replace(f'version = "{version}"', 'version = "0.9.0"'))
+            assert run(managed, 'sources', 'update', 'yymanhua')['data']['version'] == version
+            assert installed.read_text(encoding='utf-8') == original
+            list_newer(other.replace(f'version = "{version}"', 'version = "99.0.0"'))
+            assert run(managed, 'sources', 'update', 'yymanhua')['data']['version'] == '99.0.0'
+            if sys.platform == 'linux':
+                # Every shipped script must load in the program that ships it.
+                everything = profile('everything')
+                for script_file in (pathlib.Path(executable).parent / 'data/flutter_assets/comic_sources').glob('*.js'):
+                    shutil.copy(script_file, everything / 'comic_source')
+                loaded = run(everything, 'sources', 'list')['data']
+                assert loaded['loadErrors'] == {}, loaded['loadErrors']
+                missing = {k for k, s in shipped.items() if s['shipped']} - {s['key'] for s in loaded['sources']}
+                assert not missing, missing
+            passed.append('Built-in sources: all load, install, and update only to something newer')
             check_settings(executable, scratch / 'settings', profile, run, port,
                            options.api_script)
             passed.append('NAS, WebDAV, app and source settings from the CLI, HTTP API and MCP')

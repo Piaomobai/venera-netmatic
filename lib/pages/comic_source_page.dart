@@ -49,26 +49,9 @@ class ComicSourcePage extends StatelessWidget {
     String script;
     try {
       // Asking the source list takes a while, so it happens under the dialog.
-      final local = fromApp == null
-          ? null
+      script = fromApp == null
+          ? await _downloadScript(source.url)
           : await _bundledUpdate(source, fromApp);
-      if (local != null) {
-        script = local;
-      } else {
-        var res = await AppDio().get<String>(
-          source.url,
-          options: Options(
-            responseType: ResponseType.plain,
-            headers: {"cache-time": "no"},
-          ),
-        );
-        if (res.data == null || (res.statusCode ?? 0) >= 400) {
-          throw Exception(
-            "Failed to download ${source.url}: ${res.statusCode}",
-          );
-        }
-        script = res.data!;
-      }
     } catch (e) {
       if (cancel) return;
       controller?.close();
@@ -113,33 +96,61 @@ class ComicSourcePage extends StatelessWidget {
     }
   }
 
-  /// The script that updates a source installed from the app's copy, or null
-  /// to download it from its `url` as usual. See [BundledSources.updateFrom].
-  static Future<String?> _bundledUpdate(
+  static Future<String> _downloadScript(String url) async {
+    final res = await AppDio().get<String>(
+      url,
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: {"cache-time": "no"},
+      ),
+    );
+    if (res.data == null || (res.statusCode ?? 0) >= 400) {
+      throw Exception("Failed to download $url: ${res.statusCode}");
+    }
+    return res.data!;
+  }
+
+  /// The script that updates a source installed from the app's copy. See
+  /// [BundledSources.updateFrom].
+  static Future<String> _bundledUpdate(
     ComicSource source,
     Map<String, dynamic> entry,
   ) async {
     final shipped = entry['version'] as String;
-    String? listed;
+    Map<String, dynamic>? listed;
     try {
-      listed =
-          (await fetchSourceList()).firstWhereOrNull(
-                (e) => e['key'] == source.key,
-              )?['version']
-              as String?;
+      listed = (await fetchSourceList()).firstWhereOrNull(
+        (e) => e['key'] == source.key,
+      );
     } catch (e) {
       // Offline, or no usable list: the app's copy is all there is.
       Log.warning("Update comic source", e.toString());
     }
-    return switch (BundledSources.updateFrom(
+    BundledUpdate choose(String? listedVersion) => BundledSources.updateFrom(
       installed: source.version,
       shipped: shipped,
-      listed: listed,
-    )) {
-      BundledUpdate.download => null,
-      BundledUpdate.keep => await File(source.filePath).readAsString(),
-      BundledUpdate.shipped => await BundledSources.script(entry),
-    };
+      listed: listedVersion,
+    );
+    var update = choose(listed?['version']?.toString());
+    if (update == BundledUpdate.download) {
+      // The newer version is the one the list points to. The script's own url
+      // can lead to another author's copy, or be missing.
+      final url = resolveSourceUrl(
+        appdata.settings['comicSourceListUrl'] as String,
+        listed!,
+      );
+      final script = await _downloadScript(url ?? source.url);
+      // A mirror can serve the new list with the old script, which must not
+      // replace the app's copy.
+      final version = BundledSources.versionOf(script);
+      if (version == null || choose(version) == BundledUpdate.download) {
+        return script;
+      }
+      update = choose(null);
+    }
+    return update == BundledUpdate.keep
+        ? await File(source.filePath).readAsString()
+        : await BundledSources.script(entry);
   }
 
   /// Newer versions the app itself ships for sources installed from it.
@@ -295,18 +306,9 @@ class ComicSourcePage extends StatelessWidget {
 
   /// Downloads a source script and installs it.
   static Future<ComicSource> installFromUrl(String url) async {
-    final res = await AppDio().get<String>(
-      url,
-      options: Options(
-        responseType: ResponseType.plain,
-        headers: {"cache-time": "no"},
-      ),
-    );
-    if (res.data == null || (res.statusCode ?? 0) >= 400) {
-      throw Exception("Failed to download $url: ${res.statusCode}");
-    }
+    final script = await _downloadScript(url);
     final fileName = url.split("/").lastWhere((e) => e.isNotEmpty);
-    return installFromScript(res.data!, fileName);
+    return installFromScript(script, fileName);
   }
 
   /// Installs a script and shows its explore, category, favorite and search
@@ -1714,25 +1716,28 @@ class _LoginPageState extends State<_LoginPage> {
       var cookies = widget.config.cookieFields!
           .map((e) => _cookies[e] ?? '')
           .toList();
-      widget.config.validateCookies!(cookies).then((value) {
-        if (value) {
-          widget.source.data['account'] = 'ok';
-          widget.source.saveData();
-          // Leaving during validation must not pop the page underneath.
-          if (mounted) context.pop();
-        } else if (mounted) {
-          context.showMessage(message: "Invalid cookies".tl);
+      widget.config.validateCookies!(cookies).then(
+        (value) {
+          if (value) {
+            widget.source.data['account'] = 'ok';
+            widget.source.saveData();
+            // Leaving during validation must not pop the page underneath.
+            if (mounted) context.pop();
+          } else if (mounted) {
+            context.showMessage(message: "Invalid cookies".tl);
+            setState(() {
+              loading = false;
+            });
+          }
+        },
+        onError: (Object e) {
+          if (!mounted) return;
+          context.showMessage(message: e.toString());
           setState(() {
             loading = false;
           });
-        }
-      }, onError: (Object e) {
-        if (!mounted) return;
-        context.showMessage(message: e.toString());
-        setState(() {
-          loading = false;
-        });
-      });
+        },
+      );
     }
   }
 

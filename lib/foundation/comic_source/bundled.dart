@@ -57,6 +57,12 @@ abstract final class BundledSources {
     return '$marker\n${js.startsWith('\uFEFF') ? js.substring(1) : js}';
   }
 
+  /// The version a script declares, without running it.
+  static String? versionOf(String script) => RegExp(
+    r'''^\s*version\s*=\s*["']([^"']+)["']''',
+    multiLine: true,
+  ).firstMatch(script)?.group(1);
+
   static bool isMarked(String script) => script.startsWith(marker);
 
   /// The app's copy wins unless the source list has something newer than it,

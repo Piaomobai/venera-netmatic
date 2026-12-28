@@ -243,6 +243,17 @@ class Own extends ComicSource {
       );
     });
 
+    test('every script declares the version the list gives', () async {
+      for (final entry in await BundledSources.list()) {
+        if (!BundledSources.isShipped(entry)) continue;
+        expect(
+          BundledSources.versionOf(await BundledSources.script(entry)),
+          entry['version'],
+          reason: entry['key'],
+        );
+      }
+    });
+
     test('the list file is the one the script installer reads', () async {
       final raw = jsonDecode(
         File('comic_sources/index.json').readAsStringSync(),
