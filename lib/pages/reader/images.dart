@@ -1316,7 +1316,7 @@ class _ContinuousModeState extends State<_ContinuousMode>
     }
     if (forward == null) return;
     // Like the gallery modes. A held key stops at the end of the chapter.
-    if (event is KeyDownEvent) {
+    if (event is KeyDownEvent && !isZoomedIn) {
       if (forward && _isScrolledToEnd) {
         if (!reader.isLastChapterOfGroup) reader.toNextChapter();
         return;

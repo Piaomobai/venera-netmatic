@@ -39,6 +39,9 @@
 - **Proxy settings**: A proxy with a prefix such as `socks5://` was shown as empty when the settings were opened again, and got a wrong format with a username.
 - **Details page**: It did not open when the update date was not a date, such as "Today". The like count was off by one for comics already liked.
 - **MangaDex**: titles were empty when the system language was neither Chinese nor English. English is now used.
+- **Website unreachable at start-up**: When a comic source's start-up request failed, built-in values were used until a restart (for example JM's list of domains). It is now tried again the next time the source is used after 5 minutes.
+- **Status codes**: When a source script only reports a status code, such as CopyManga's 210, the website's own words are added.
+- **Headless**: An unreachable comic source is reported with its host and reason, and `comic image` shrinks pictures wider or taller than 8000 pixels.
 
 ## 2.8.11
 

@@ -452,8 +452,8 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
         child: Center(
           child: Text(
             keyword.isEmpty && LocalManager().count == 0
-                ? "No downloaded comics yet".tl
-                : "Nothing matches this search".tl,
+                ? "No local comics yet".tl
+                : "No search results found".tl,
           ),
         ).paddingVertical(48),
       );

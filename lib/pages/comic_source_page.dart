@@ -919,7 +919,7 @@ class _BundledSourceListState extends State<_BundledSourceList> {
       itemBuilder: (context, index) {
         if (index == 1 && shown.isEmpty) {
           return Center(
-            child: Text("Nothing matches this search".tl),
+            child: Text("No search results found".tl),
           ).paddingVertical(48);
         }
         if (index == 0) {

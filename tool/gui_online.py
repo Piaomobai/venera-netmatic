@@ -752,6 +752,11 @@ def reading_modes(app, modes):
         press(forward, 'Ch 2 : 1/6', '不能换到下一章')
         time.sleep(1)
         press(backward, 'Ch 1 : 6/6', '不能往回换到上一章的最后一页')
+        if mode == 'continuousTopToBottom':
+            for _ in range(8):  # 滚轮到底不换章，右下角出现“下一章”
+                app.click_at(450, 300, '5')
+            app.click_at(864, 545)
+            app.wait_until(lambda: progress(app) == 'Ch 2 : 1/6', '按“下一章”换章', detail=lambda: str(progress(app)))
         leave_reader(app)
 
 
@@ -1236,4 +1241,4 @@ def add_builtin_source(app, _):
     app.screenshot(app.data / 'builtin-added.png')
     app.click_at(450, 125)
     app.type('zzzz')
-    app.wait_for('没有匹配的结果')
+    app.wait_for('未找到搜索结果')

@@ -428,6 +428,11 @@ void main() {
     });
   });
 
+  testWidgets('an empty local library says so', (tester) async {
+    await pumpPage(tester, const LocalComicsPage());
+    expect(find.text('No local comics yet'), findsOneWidget);
+  });
+
   group('LocalComicsPage groups the library by source', () {
     late ComicType unknownSource;
     setUpAll(() async {
@@ -466,6 +471,16 @@ void main() {
       // Group contents are covered precisely by the pure groupBySource tests;
       // asserting on tiles here would only re-test sliver laziness, since
       // SliverGridComics builds only the children inside the viewport.
+    });
+
+    testWidgets('a search that matches nothing says so', (tester) async {
+      await pumpPage(tester, const LocalComicsPage());
+      expect(find.text('No search results found'), findsNothing);
+      await tester.tap(find.byIcon(Icons.search));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'no such comic');
+      await tester.pumpAndSettle();
+      expect(find.text('No search results found'), findsOneWidget);
     });
 
     testWidgets('grouping can be turned off', (tester) async {
