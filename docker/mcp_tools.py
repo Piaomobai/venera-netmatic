@@ -68,13 +68,17 @@ def _read_variant(tool, description, **properties):
 TOOLS = [
     _tool('venera_sources', 'List installed comic sources, their search options '
           'and login state. Set available to list the configured source list '
-          'with installed and update state instead.',
+          'with installed and update state instead; add builtin to list the '
+          'sources shipped with the app.',
           {'available': {**_BOOL, 'description': 'List installable sources.'},
+           'builtin': {**_BOOL, 'description': 'With available: built-in ones.'},
            'query': _STR}),
     _tool('venera_source_manage', 'Install a source from the configured '
-          'source list, update one installed source, or remove one.',
+          'source list (or, with builtin, from the app), update one installed '
+          'source, or remove one.',
           {'action': {'type': 'string', 'enum': ['install', 'update', 'remove']},
-           'sourceKey': _STR},
+           'sourceKey': _STR,
+           'builtin': {**_BOOL, 'description': 'Install the built-in copy.'}},
           ['action', 'sourceKey'], read_only=False),
     _tool('venera_explore', 'Explore (home) pages of a source. Without title, '
           'list the pages.',
@@ -560,13 +564,19 @@ def build_args(name, p):
         if p.get('available'):
             args = ['sources', 'available']
             _opt(args, 'query', p.get('query'))
+            if p.get('builtin'):
+                args.append('--builtin')
             return args
-        if p.get('query'):
-            raise ToolError('query applies with available')
+        if p.get('query') or p.get('builtin'):
+            raise ToolError('query and builtin apply with available')
         return ['sources', 'list']
     if name == 'venera_source_manage':
         if p['action'] not in ('install', 'update', 'remove'):
             raise ToolError('action must be install, update or remove')
+        if p.get('builtin'):
+            if p['action'] != 'install':
+                raise ToolError('builtin applies to install')
+            return ['sources', 'install', '--builtin', '--', p['sourceKey']]
         return ['sources', p['action'], '--', p['sourceKey']]
     if name == 'venera_explore':
         if not p.get('title'):

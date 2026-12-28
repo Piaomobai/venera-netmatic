@@ -20,8 +20,8 @@ For the command format, output structure, exit codes, and other general rules, s
 | `favorites delete-folder <name>` | Write | Deletes a folder and the favorites in it (downloaded files are kept); needs `--yes`, otherwise returns `confirmation_required` |
 | `favorites rename-folder <name> <newName>` | Write | Renames a folder |
 | `history remove <sourceKey> <comicId>` | Write | Removes one reading history entry |
-| `sources available` | Read | Reads the source list from the settings and marks what is installed, the installed version, and available updates; supports `--query/--offset/--limit` |
-| `sources install <sourceKey>` | Write | Installs a source from the list by key; the one-shot CLI also accepts `--url URL` for a specific script |
+| `sources available` | Read | Reads the source list from the settings and marks what is installed, the installed version, and available updates; `--builtin` lists the sources shipped with the app instead; supports `--query/--offset/--limit` |
+| `sources install <sourceKey>` | Write | Installs a source from the list by key, or a built-in one with `--builtin`; the one-shot CLI also accepts `--url URL` for a specific script |
 | `sources update <sourceKey>` | Write | Updates one installed source (to update all of them, use `updatescript all`) |
 | `sources remove <sourceKey>` | Write | Deletes the source script; favorites, history, and downloads are kept |
 | `explore list <sourceKey>` | Read | Explore (home) pages of a source and how they are paged |
@@ -77,6 +77,9 @@ sources available --query picacg
 sources install picacg
 sources update picacg
 sources remove picacg
+# Built-in sources, no list address needed
+sources available --builtin
+sources install copy_manga --builtin
 # One-shot CLI only: install the script at an address
 sources install --url https://example.com/my_source.js
 ```
@@ -85,7 +88,8 @@ sources install --url https://example.com/my_source.js
 - Installing works the same as adding a source in the app: the source is added to the explore, category, favorites, and search pages. If it is already installed, the result is `status: skipped`; use `sources update` instead.
 - When an update fails, the old script stays and the source does not disappear.
 - Remote libraries (Komga, Kavita, OPDS) have no script, so `sources update/remove` returns `unsupported` for them; manage them with the `libraries` commands.
-- To keep remote clients from installing arbitrary scripts, `service serve`, the HTTP gateway, and MCP accept only keys from the list. `--url` is limited to the one-shot CLI.
+- To keep remote clients from installing arbitrary scripts, `service serve`, the HTTP gateway, and MCP accept only keys from the list or the built-in sources. `--url` is limited to the one-shot CLI.
+- For how built-in sources are installed and updated, see [Built-in comic sources](comic_source_collection.en.md).
 - Installing, updating, and removing reload the sources. The worker waits for running queries to finish and holds new ones until it is done (the same as `updatescript all`).
 
 ## Explore pages

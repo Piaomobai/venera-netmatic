@@ -107,6 +107,9 @@ flutter:
     - assets/tags.json
     - assets/tags_tw.json
     - assets/opencc.txt
+    # The built-in comic sources, their origins and licences.
+    - comic_sources/
+    - comic_sources/licenses/
 # fonts:
 
 flutter_to_arch:

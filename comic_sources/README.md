@@ -2,7 +2,11 @@
 
 **简体中文** | [English](README.en.md)
 
-从上游 [venera-app/venera-configs](https://github.com/venera-app/venera-configs) 及各 fork 中挑出实测可用的脚本，原样收录（本项目修补过的另行标明）。脚本版权归原作者所有，来源见下表。用法见[使用说明](../doc/comic_source_collection.md)。
+这些漫画源内置于 Venera Netmatic：打开「漫画源」页，点「内置漫画源」，按需逐个添加。脚本来自上游 [venera-app/venera-configs](https://github.com/venera-app/venera-configs) 及各 fork，挑选实测可用的原样收录（本项目修补过的另行标明）。用法见[使用说明](../doc/comic_source_collection.md)。
+
+## 版权与删除
+
+脚本版权归原作者所有，每个脚本的来源仓库与提交见下表。本项目不主张这些脚本的任何权利。若侵权请联系删除：在 [GitHub Issues](https://github.com/Piaomobai/venera-netmatic/issues) 提出脚本名称即可，我们会移除。
 
 共 111 个。
 
@@ -10,7 +14,9 @@
 
 - **有开源许可证（4）**：hanabi、mh160、yaimer、yymanhua。可按许可证使用和再发布，须保留版权与许可声明，见 [licenses/](licenses/)。
 - **只有部分内容有许可证（6）**：cxc、goda、komiic、ManHuaGui、manhuagui、rawdevart。移植来源或内含的库按各自许可证署名，脚本其余部分没有许可证。
-- **没有许可证（101）**：其余全部，含上游 venera-configs。版权归作者，公开再发布须取得作者同意。公开分享时使用只指向原作者文件的 [index_links.json](index_links.json)。
+- **没有开源许可证（101）**：其余全部，含上游 venera-configs，版权归原作者。
+
+只指向原作者文件、不含脚本副本的列表：[index_links.json](index_links.json)。
 
 ## 可用（搜索或浏览、详情、页面、图片全部通过） (88)
 

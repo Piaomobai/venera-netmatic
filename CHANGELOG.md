@@ -4,6 +4,10 @@
 
 ## 未发布
 
+### 新增
+
+- **内置漫画源**　App 自带 111 个漫画源（其中 1 个添加时从作者处下载），在「漫画源」页点「内置漫画源」逐个添加；Headless、HTTP API、MCP、Docker 用 `--builtin`。见[内置漫画源](doc/comic_source_collection.md)与[来源与版权](comic_sources/README.md)。
+
 ### 修复
 
 - **SMB 闪退**　SMB 服务器停止回应时（例如手机带着连接离开家里的网络），App 直接闪退；现在按超时报错，重新连接后可以继续。

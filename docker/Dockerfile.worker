@@ -32,6 +32,7 @@ RUN flutter pub get
 COPY lib/ ./lib/
 COPY linux/ ./linux/
 COPY assets/ ./assets/
+COPY comic_sources/ ./comic_sources/
 COPY rust-toolchain.toml .metadata analysis_options.yaml ./
 # Regenerate Linux plugin registration after copying the native project. The
 # first pub get caches dependencies without depending on application sources.

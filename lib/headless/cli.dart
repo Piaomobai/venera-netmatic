@@ -145,6 +145,7 @@ class CliRequest {
     'keep-records',
     'no-copy',
     'unfavorited',
+    'builtin',
   };
   // Options that collect several source pages through the local tag filter.
   static const _scanOptions = {'filter', ...filterScanOptions};
@@ -166,8 +167,8 @@ class CliRequest {
     'sources logout': (1, 1, {}),
     'sources verify': (1, 1, {}),
     'sources reauth': (1, 1, {}),
-    'sources available': (0, 0, {'query', 'offset', 'limit'}),
-    'sources install': (0, 1, {'url'}),
+    'sources available': (0, 0, {'query', 'offset', 'limit', 'builtin'}),
+    'sources install': (0, 1, {'url', 'builtin'}),
     'sources update': (1, 1, {}),
     'sources remove': (1, 1, {}),
     'explore list': (1, 1, {}),

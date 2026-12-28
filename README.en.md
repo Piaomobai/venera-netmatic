@@ -43,7 +43,7 @@ Compared with upstream, the main changes in this repository are:
 See the [changelog](CHANGELOG.en.md) for changes in each version.
 
 - Read local comics;
-- Install or write comic sources in JavaScript;
+- Install or write comic sources in JavaScript; a set of sources is built in and can be added directly, see [Built-in comic sources](doc/comic_source_collection.en.md) and [origins and rights](comic_sources/README.en.md);
 - Read online comics and manage favorites;
 - Download comics;
 - Log in, view tags and comments, comment, and rate where the comic source supports it;
@@ -101,7 +101,7 @@ Android release builds produce unsigned APKs. Sign them with your own key (for e
 Every document has a Simplified Chinese and an English version; use the link at the top of each page to switch. The documents on comic source development, importing comics, Headless mode, and so on are mostly inherited from the original Venera project and community derivatives. If you find an error or want something added, please open an [issue](https://github.com/Piaomobai/venera-netmatic/issues).
 
 - [Comic source development](doc/comic_source.en.md)
-- [Comic source collection](doc/comic_source_collection.en.md) ([list and origins](comic_sources/README.en.md))
+- [Built-in comic sources](doc/comic_source_collection.en.md) ([origins and rights](comic_sources/README.en.md))
 - [Comic source JavaScript API](doc/js_api.en.md)
 - [Multi-device sync and recovery](doc/webdav_sync.en.md)
 - [Scheduled tasks](doc/scheduled_tasks.en.md)

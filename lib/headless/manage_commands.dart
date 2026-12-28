@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:venera_netmatic/foundation/appdata.dart';
+import 'package:venera_netmatic/foundation/comic_source/bundled.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/comic_type.dart';
 import 'package:venera_netmatic/foundation/favorites.dart';
@@ -136,7 +137,12 @@ extension HeadlessManageCommands on HeadlessCommands {
   }
 
   Future<CliResult> sourcesAvailable() async {
-    final list = await sourceList();
+    final builtin = request.options.containsKey('builtin');
+    final list = builtin ? await BundledSources.list() : await sourceList();
+    // Only sources installed from the app's copy are updated from it.
+    final shippedUpdates = builtin
+        ? await ComicSourcePage.bundledUpdates()
+        : const <String, String>{};
     control.check();
     final updates = <String, String>{};
     final items = <Map<String, dynamic>>[];
@@ -144,8 +150,9 @@ extension HeadlessManageCommands on HeadlessCommands {
       final key = entry['key'] as String;
       final version = entry['version']?.toString();
       final installed = ComicSource.find(key);
-      final update =
-          installed != null && newerVersion(version, installed.version);
+      final update = builtin
+          ? shippedUpdates.containsKey(key)
+          : installed != null && newerVersion(version, installed.version);
       if (update) updates[key] = version!;
       items.add({
         'key': key,
@@ -156,12 +163,16 @@ extension HeadlessManageCommands on HeadlessCommands {
         'installed': installed != null,
         if (installed != null) 'installedVersion': installed.version,
         'updateAvailable': update,
+        // False: the app only links to the author's file and downloads it.
+        if (builtin) 'shipped': BundledSources.isShipped(entry),
       });
     }
-    // Also clears updates that were installed or withdrawn since.
-    ComicSourceManager().updateAvailableUpdates(updates);
+    // Also clears updates that were installed or withdrawn since. The app's
+    // own list only knows about its own copies, so it leaves them alone.
+    if (!builtin) ComicSourceManager().updateAvailableUpdates(updates);
     return CliResult({
-      'listUrl': appdata.settings['comicSourceListUrl'],
+      'listUrl': builtin ? null : appdata.settings['comicSourceListUrl'],
+      if (builtin) 'builtin': true,
       'installedCount': items.where((e) => e['installed'] == true).length,
       'updateCount': updates.length,
       ...page(items),
@@ -182,6 +193,14 @@ extension HeadlessManageCommands on HeadlessCommands {
 
   Future<CliResult> sourcesInstall() async {
     final url = request.options['url'];
+    final builtin = request.options.containsKey('builtin');
+    if (builtin && url != null) {
+      throw const CliException(
+        'invalid_arguments',
+        '--builtin takes a source key, not --url.',
+        exitCode: 2,
+      );
+    }
     if ((url == null) == args.isEmpty) {
       throw const CliException(
         'invalid_arguments',
@@ -189,7 +208,9 @@ extension HeadlessManageCommands on HeadlessCommands {
         exitCode: 2,
       );
     }
-    String scriptUrl;
+    String scriptUrl = '';
+    // Set for a script taken from the app itself.
+    Map<String, dynamic>? shipped;
     if (url != null) {
       final uri = Uri.tryParse(url);
       if (uri == null ||
@@ -216,19 +237,25 @@ extension HeadlessManageCommands on HeadlessCommands {
           message: 'Already installed. Use sources update to update it.',
         );
       }
-      final entry = (await sourceList())
-          .where((e) => e['key'] == key)
-          .firstOrNull;
+      final entry = builtin
+          ? await BundledSources.find(key)
+          : (await sourceList()).where((e) => e['key'] == key).firstOrNull;
       if (entry == null) {
         throw CliException(
           'not_found',
-          'Source $key is not in the comic source list. Run sources available.',
+          builtin
+              ? 'Source $key is not built in. Run sources available --builtin.'
+              : 'Source $key is not in the comic source list. Run sources '
+                    'available, or sources available --builtin.',
         );
       }
-      final resolved = ComicSourcePage.resolveSourceUrl(
-        appdata.settings['comicSourceListUrl'] as String,
-        entry,
-      );
+      if (builtin && BundledSources.isShipped(entry)) shipped = entry;
+      final resolved = builtin
+          ? entry['url'] as String? ?? ''
+          : ComicSourcePage.resolveSourceUrl(
+              appdata.settings['comicSourceListUrl'] as String,
+              entry,
+            );
       if (resolved == null) {
         throw CliException(
           'invalid_source',
@@ -240,7 +267,11 @@ extension HeadlessManageCommands on HeadlessCommands {
     control.check();
     ComicSource installed;
     try {
-      installed = await network(ComicSourcePage.installFromUrl(scriptUrl));
+      installed = await network(
+        shipped != null
+            ? ComicSourcePage.installBundled(shipped)
+            : ComicSourcePage.installFromUrl(scriptUrl),
+      );
     } on TimeoutException {
       rethrow;
     } catch (e) {

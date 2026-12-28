@@ -148,11 +148,19 @@ def write_readme(path, rows, counts, lang):
     zh = lang == 'zh'
     out = ['# ' + ('漫画源合集' if zh else 'Comic source collection'), '',
            '**简体中文** | [English](README.en.md)' if zh else '[简体中文](README.md) | **English**', '',
-           ('从上游 [venera-app/venera-configs](https://github.com/venera-app/venera-configs) 及各 fork 中挑出实测可用的脚本，原样收录（本项目修补过的另行标明）。'
-            '脚本版权归原作者所有，来源见下表。用法见[使用说明](../doc/comic_source_collection.md)。') if zh else
-           ('Scripts from upstream [venera-app/venera-configs](https://github.com/venera-app/venera-configs) and its forks that passed a live test, '
-            'copied unchanged (the ones patched by this project are marked). Each script belongs to its authors; sources are listed below. '
+           ('这些漫画源内置于 Venera Netmatic：打开「漫画源」页，点「内置漫画源」，按需逐个添加。'
+            '脚本来自上游 [venera-app/venera-configs](https://github.com/venera-app/venera-configs) 及各 fork，挑选实测可用的原样收录（本项目修补过的另行标明）。'
+            '用法见[使用说明](../doc/comic_source_collection.md)。') if zh else
+           ('These comic sources are built into Venera Netmatic: open Comic Source, choose Built-in sources and add the ones you want. '
+            'The scripts come from upstream [venera-app/venera-configs](https://github.com/venera-app/venera-configs) and its forks; '
+            'those that passed a live test are copied unchanged (the ones patched by this project are marked). '
             'See [usage](../doc/comic_source_collection.en.md).'), '',
+           '## ' + ('版权与删除' if zh else 'Rights and removal'), '',
+           ('脚本版权归原作者所有，每个脚本的来源仓库与提交见下表。本项目不主张这些脚本的任何权利。'
+            '若侵权请联系删除：在 [GitHub Issues](https://github.com/Piaomobai/venera-netmatic/issues) 提出脚本名称即可，我们会移除。') if zh else
+           ('Each script belongs to its authors; the repository and commit it came from are listed below. This project claims no rights in them. '
+            'If a script infringes your rights, ask for its removal in [GitHub Issues](https://github.com/Piaomobai/venera-netmatic/issues), '
+            'naming the script, and it will be taken out.'), '',
            ('共 %d 个。' if zh else '%d sources.') % len(rows)]
     licensed = [r for r in rows if r['licence']]
     part = [r for r in rows if r['part'] and not r['licence']]
@@ -165,9 +173,12 @@ def write_readme(path, rows, counts, lang):
             ('- **只有部分内容有许可证（%d）**：%s。移植来源或内含的库按各自许可证署名，脚本其余部分没有许可证。' if zh else
              '- **Licensed parts only (%d)**: %s. The ported or bundled code is credited under its licence; the rest of each script has none.')
             % (len(part), names(part)),
-            ('- **没有许可证（%d）**：其余全部，含上游 venera-configs。版权归作者，公开再发布须取得作者同意。公开分享时使用只指向原作者文件的 [index_links.json](index_links.json)。' if zh else
-             '- **No licence (%d)**: all the others, including upstream venera-configs. The authors keep all rights; redistributing copies needs their permission. To share publicly, use [index_links.json](index_links.json), which only points at the authors\' own files.')
-            % none]
+            ('- **没有开源许可证（%d）**：其余全部，含上游 venera-configs，版权归原作者。' if zh else
+             '- **No open-source licence (%d)**: all the others, including upstream venera-configs. Their authors keep all rights.')
+            % none,
+            '',
+            ('只指向原作者文件、不含脚本副本的列表：[index_links.json](index_links.json)。' if zh else
+             'A list that only points at the authors\' own files, with no copies: [index_links.json](index_links.json).')]
     for group, title_zh, title_en in GROUPS:
         if not counts[group]:
             continue

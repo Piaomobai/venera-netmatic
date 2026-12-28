@@ -14,9 +14,11 @@ const commandSummaries = <String, String>{
   'sources verify': 'Check the current session remotely.',
   'sources reauth': 'Log in again with the saved password.',
   'sources available':
-      'Sources in the configured source list, with installed and update state.',
+      'Sources in the configured source list (--builtin: those shipped with '
+      'the app), with installed and update state.',
   'sources install':
-      'Install a source from the source list by key (--url only in the local CLI).',
+      'Install a source from the source list by key, or with --builtin from '
+      'the app (--url only in the local CLI).',
   'sources update': 'Update one installed source script.',
   'sources remove':
       'Remove a source script; favorites, history and downloads are kept.',
@@ -389,6 +391,7 @@ const optionHelp = <String, (String, String)>{
   'timeout': ('integer', 'Execution limit in seconds.'),
   'queue-timeout': ('integer', 'Queue limit in seconds (service only).'),
   'url': ('string', 'Source script URL (local CLI only).'),
+  'builtin': ('flag', 'Use the sources shipped with the app, not the list.'),
   'chapter': (
     'string',
     'Chapter ID from comic chapters. Pages and images default to the first; comments use chapter comments; image-favorites remove takes all chapters.',

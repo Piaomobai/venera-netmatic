@@ -2,7 +2,11 @@
 
 [简体中文](README.md) | **English**
 
-Scripts from upstream [venera-app/venera-configs](https://github.com/venera-app/venera-configs) and its forks that passed a live test, copied unchanged (the ones patched by this project are marked). Each script belongs to its authors; sources are listed below. See [usage](../doc/comic_source_collection.en.md).
+These comic sources are built into Venera Netmatic: open Comic Source, choose Built-in sources and add the ones you want. The scripts come from upstream [venera-app/venera-configs](https://github.com/venera-app/venera-configs) and its forks; those that passed a live test are copied unchanged (the ones patched by this project are marked). See [usage](../doc/comic_source_collection.en.md).
+
+## Rights and removal
+
+Each script belongs to its authors; the repository and commit it came from are listed below. This project claims no rights in them. If a script infringes your rights, ask for its removal in [GitHub Issues](https://github.com/Piaomobai/venera-netmatic/issues), naming the script, and it will be taken out.
 
 111 sources.
 
@@ -10,7 +14,9 @@ Scripts from upstream [venera-app/venera-configs](https://github.com/venera-app/
 
 - **Open-source licence (4)**: hanabi, mh160, yaimer, yymanhua. May be used and redistributed under it, keeping the copyright and licence notice; see [licenses/](licenses/).
 - **Licensed parts only (6)**: cxc, goda, komiic, ManHuaGui, manhuagui, rawdevart. The ported or bundled code is credited under its licence; the rest of each script has none.
-- **No licence (101)**: all the others, including upstream venera-configs. The authors keep all rights; redistributing copies needs their permission. To share publicly, use [index_links.json](index_links.json), which only points at the authors' own files.
+- **No open-source licence (101)**: all the others, including upstream venera-configs. Their authors keep all rights.
+
+A list that only points at the authors' own files, with no copies: [index_links.json](index_links.json).
 
 ## Working (search or browse, details, pages and images) (88)
 

@@ -20,8 +20,8 @@
 | `favorites delete-folder <name>` | 写 | 删除收藏夹及其中的收藏记录（不删除已下载文件）；需要 `--yes`，否则返回 `confirmation_required` |
 | `favorites rename-folder <name> <newName>` | 写 | 重命名收藏夹 |
 | `history remove <sourceKey> <comicId>` | 写 | 删除一条阅读历史 |
-| `sources available` | 读 | 读取设置中的漫画源列表，标出已安装、已安装版本和可更新；支持 `--query/--offset/--limit` |
-| `sources install <sourceKey>` | 写 | 从漫画源列表按 key 安装；单次 CLI 另可用 `--url URL` 安装指定脚本 |
+| `sources available` | 读 | 读取设置中的漫画源列表，标出已安装、已安装版本和可更新；`--builtin` 改为列出 App 内置漫画源；支持 `--query/--offset/--limit` |
+| `sources install <sourceKey>` | 写 | 从漫画源列表按 key 安装；`--builtin` 安装内置漫画源；单次 CLI 另可用 `--url URL` 安装指定脚本 |
 | `sources update <sourceKey>` | 写 | 更新一个已安装的漫画源（全部更新仍用 `updatescript all`） |
 | `sources remove <sourceKey>` | 写 | 删除漫画源脚本；收藏、历史和已下载文件保留 |
 | `explore list <sourceKey>` | 读 | 漫画源的探索（首页）页面及分页方式 |
@@ -77,6 +77,9 @@ sources available --query 哔咔
 sources install picacg
 sources update picacg
 sources remove picacg
+# App 内置漫画源，不需要列表地址
+sources available --builtin
+sources install copy_manga --builtin
 # 仅单次 CLI：安装指定地址的脚本
 sources install --url https://example.com/my_source.js
 ```
@@ -85,7 +88,8 @@ sources install --url https://example.com/my_source.js
 - 安装后与在 App 中添加漫画源相同，会把该源加入探索、分类、收藏和搜索页面。已安装时返回 `status: skipped`，请改用 `sources update`。
 - 更新失败时保留旧版脚本，不会让该源消失。
 - 远程书库（Komga、Kavita、OPDS）没有脚本，`sources update/remove` 返回 `unsupported`，请用 `libraries` 命令管理。
-- 为避免远程客户端安装任意脚本，`service serve`、HTTP 网关和 MCP 只接受列表中的 key，`--url` 仅限单次 CLI。
+- 为避免远程客户端安装任意脚本，`service serve`、HTTP 网关和 MCP 只接受列表或内置漫画源中的 key，`--url` 仅限单次 CLI。
+- 内置漫画源的安装与更新规则见[内置漫画源](comic_source_collection.md)。
 - 安装、更新、删除会重新加载漫画源，执行时 worker 会暂停接收新的查询，等已有查询结束后再进行（与 `updatescript all` 相同）。
 
 ## 探索页

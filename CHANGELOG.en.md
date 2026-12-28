@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+### Added
+
+- **Built-in comic sources**: the app ships 111 comic sources (one of them is downloaded from its author when added). Open Comic Source, choose Built-in sources and add the ones you want; Headless, the HTTP API, MCP and Docker use `--builtin`. See [Built-in comic sources](doc/comic_source_collection.en.md) and [origins and rights](comic_sources/README.en.md).
+
 ### Fixes
 
 - **SMB crash**: the app crashed when an SMB server stopped responding, for example when a phone left the home network while connected. It now reports a timeout, and works again after reconnecting.

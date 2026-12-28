@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher_string.dart';
 import 'package:venera_netmatic/components/components.dart';
 import 'package:venera_netmatic/foundation/app.dart';
 import 'package:venera_netmatic/foundation/appdata.dart';
+import 'package:venera_netmatic/foundation/comic_source/bundled.dart';
 import 'package:venera_netmatic/foundation/comic_source/comic_source.dart';
 import 'package:venera_netmatic/foundation/log.dart';
 import 'package:venera_netmatic/network/app_dio.dart';
@@ -25,7 +26,8 @@ class ComicSourcePage extends StatelessWidget {
     ComicSource source, [
     bool showLoading = true,
   ]) async {
-    if (!source.url.isURL) {
+    final bundled = await _bundledUpdate(source);
+    if (bundled == null && !source.url.isURL) {
       if (showLoading) {
         App.rootContext.showMessage(message: "Invalid url config".tl);
         return;
@@ -35,7 +37,7 @@ class ComicSourcePage extends StatelessWidget {
     }
     bool cancel = false;
     LoadingDialogController? controller;
-    if (showLoading) {
+    if (showLoading && bundled == null) {
       controller = showLoadingDialog(
         App.rootContext,
         onCancel: () => cancel = true,
@@ -46,17 +48,23 @@ class ComicSourcePage extends StatelessWidget {
     // update must leave the installed version usable.
     String script;
     try {
-      var res = await AppDio().get<String>(
-        source.url,
-        options: Options(
-          responseType: ResponseType.plain,
-          headers: {"cache-time": "no"},
-        ),
-      );
-      if (res.data == null || (res.statusCode ?? 0) >= 400) {
-        throw Exception("Failed to download ${source.url}: ${res.statusCode}");
+      if (bundled != null) {
+        script = bundled;
+      } else {
+        var res = await AppDio().get<String>(
+          source.url,
+          options: Options(
+            responseType: ResponseType.plain,
+            headers: {"cache-time": "no"},
+          ),
+        );
+        if (res.data == null || (res.statusCode ?? 0) >= 400) {
+          throw Exception(
+            "Failed to download ${source.url}: ${res.statusCode}",
+          );
+        }
+        script = res.data!;
       }
-      script = res.data!;
     } catch (e) {
       if (cancel) return;
       controller?.close();
@@ -84,6 +92,72 @@ class ComicSourcePage extends StatelessWidget {
         throw error;
       }
     }
+  }
+
+  /// The script that updates [source] when it was installed from the app's own
+  /// copy, or null to download it from its `url` as usual. See
+  /// [BundledSources.updateFrom].
+  static Future<String?> _bundledUpdate(ComicSource source) async {
+    final file = File(source.filePath);
+    if (!await file.exists()) return null;
+    final installed = await file.readAsString();
+    if (!BundledSources.isMarked(installed)) return null;
+    final entry = await BundledSources.find(source.key);
+    if (entry == null || !BundledSources.isShipped(entry)) return null;
+    final shipped = entry['version'] as String;
+    String? listed;
+    try {
+      listed =
+          (await fetchSourceList()).firstWhereOrNull(
+                (e) => e['key'] == source.key,
+              )?['version']
+              as String?;
+    } catch (e) {
+      // Offline, or no usable list: the app's copy is all there is.
+      Log.warning("Update comic source", e.toString());
+    }
+    return switch (BundledSources.updateFrom(
+      installed: source.version,
+      shipped: shipped,
+      listed: listed,
+    )) {
+      BundledUpdate.download => null,
+      BundledUpdate.keep => installed,
+      BundledUpdate.shipped => await BundledSources.script(entry),
+    };
+  }
+
+  /// Newer versions the app itself ships for sources installed from it.
+  static Future<Map<String, String>> bundledUpdates() async {
+    final updates = <String, String>{};
+    try {
+      for (final source in ComicSource.all()) {
+        final entry = await BundledSources.find(source.key);
+        if (entry == null || !BundledSources.isShipped(entry)) continue;
+        final version = entry['version'] as String;
+        if (!compareSemVer(version, source.version)) continue;
+        final file = File(source.filePath);
+        if (await file.exists() &&
+            BundledSources.isMarked(await file.readAsString())) {
+          updates[source.key] = version;
+        }
+      }
+    } catch (e, s) {
+      Log.error("Check comic source update", "$e\n$s");
+    }
+    return updates;
+  }
+
+  /// Installs an entry of the list shipped with the app: its own copy, or the
+  /// author's file when the app only links to it.
+  static Future<ComicSource> installBundled(Map<String, dynamic> entry) async {
+    if (!BundledSources.isShipped(entry)) {
+      return installFromUrl(entry['url'] as String);
+    }
+    return installFromScript(
+      await BundledSources.script(entry),
+      entry['fileName'] as String,
+    );
   }
 
   /// Replaces [source] with a downloaded [script]. When the script is rejected
@@ -116,6 +190,14 @@ class ComicSourcePage extends StatelessWidget {
     if (ComicSource.all().isEmpty) {
       return 0;
     }
+    final bundled = await bundledUpdates();
+    // Without the source list, what the app ships is still worth reporting.
+    int withoutList() {
+      if (bundled.isEmpty) return -1;
+      ComicSourceManager().updateAvailableUpdates(bundled);
+      return bundled.length;
+    }
+
     final Map<String, String> versions;
     try {
       var res = await AppDio().get<String>(
@@ -123,7 +205,7 @@ class ComicSourcePage extends StatelessWidget {
         options: Options(responseType: ResponseType.plain),
       );
       if (res.statusCode != 200) {
-        return -1;
+        return withoutList();
       }
       versions = {
         for (final entry in parseSourceList(res.data!))
@@ -131,12 +213,15 @@ class ComicSourcePage extends StatelessWidget {
       };
     } catch (e, s) {
       Log.error("Check comic source update", "$e\n$s");
-      return -1;
+      return withoutList();
     }
-    var updates = <String, String>{};
+    var updates = <String, String>{...bundled};
     for (var source in ComicSource.all()) {
       final version = versions[source.key];
-      if (version != null && compareSemVer(version, source.version)) {
+      final shipped = updates[source.key];
+      if (version != null &&
+          compareSemVer(version, source.version) &&
+          (shipped == null || compareSemVer(version, shipped))) {
         updates[source.key] = version;
       }
     }
@@ -458,6 +543,16 @@ class _BodyState extends State<_Body> {
                   },
                 ),
                 FilledButton.tonalIcon(
+                  icon: const Icon(Icons.inventory_2_outlined),
+                  label: Text("Built-in sources".tl),
+                  onPressed: () {
+                    showPopUpWidget(
+                      App.rootContext,
+                      _BundledSourceList(handleAddSource),
+                    );
+                  },
+                ),
+                FilledButton.tonalIcon(
                   icon: Icon(Icons.file_open_outlined),
                   label: Text("Use a config file".tl),
                   onPressed: _selectFile,
@@ -721,6 +816,134 @@ class _ComicSourceListState extends State<_ComicSourceList> {
         return ListTile(
           title: Text(json![index]["name"]),
           subtitle: Text(description),
+          trailing: action,
+        );
+      },
+    );
+  }
+}
+
+/// The sources shipped with the app. Each is added by hand; installed ones are
+/// only marked, never replaced.
+class _BundledSourceList extends StatefulWidget {
+  const _BundledSourceList(this.onAddUrl);
+
+  /// For the entries that only link to their author's file.
+  final Future<void> Function(String) onAddUrl;
+
+  @override
+  State<_BundledSourceList> createState() => _BundledSourceListState();
+}
+
+class _BundledSourceListState extends State<_BundledSourceList> {
+  List<Map<String, dynamic>>? entries;
+  String query = '';
+  String? adding;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  void load() async {
+    List<Map<String, dynamic>> list;
+    try {
+      list = await BundledSources.list();
+    } catch (e, s) {
+      Log.error("Built-in sources", "$e\n$s");
+      list = const [];
+    }
+    if (mounted) setState(() => entries = list);
+  }
+
+  Future<void> add(Map<String, dynamic> entry) async {
+    setState(() => adding = entry['key'] as String);
+    try {
+      if (BundledSources.isShipped(entry)) {
+        await ComicSourcePage.installBundled(entry);
+        App.forceRebuild();
+      } else {
+        await widget.onAddUrl(entry['url'] as String);
+      }
+    } catch (e, s) {
+      Log.error("Add comic source", "$e\n$s");
+      if (mounted) context.showMessage(message: e.toString());
+    }
+    if (mounted) setState(() => adding = null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopUpWidgetScaffold(
+      title: "Built-in sources".tl,
+      body: entries == null
+          ? Center(
+              child: const CircularProgressIndicator(
+                strokeWidth: 2,
+              ).fixWidth(24).fixHeight(24),
+            )
+          : buildList(entries!),
+    );
+  }
+
+  Widget buildList(List<Map<String, dynamic>> all) {
+    final installed = ComicSource.all().map((e) => e.key).toSet();
+    final words = query.trim().toLowerCase();
+    final shown = [
+      for (final entry in all)
+        if (words.isEmpty ||
+            '${entry['name']} ${entry['key']} ${entry['description']}'
+                .toLowerCase()
+                .contains(words))
+          entry,
+    ];
+    return ListView.builder(
+      itemCount: shown.length + 1,
+      itemBuilder: (context, index) {
+        if (index == 0) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                decoration: InputDecoration(
+                  hintText: "Search".tl,
+                  prefixIcon: const Icon(Icons.search),
+                  border: const UnderlineInputBorder(),
+                ),
+                onChanged: (value) => setState(() => query = value),
+              ).paddingHorizontal(16),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: () => launchUrlString(sourceOriginsUrl()),
+                  child: Text("Source origins".tl),
+                ),
+              ).paddingHorizontal(8),
+            ],
+          );
+        }
+        final entry = shown[index - 1];
+        final key = entry['key'] as String;
+        final Widget action = installed.contains(key)
+            ? const Icon(Icons.check, size: 20).paddingRight(8)
+            : Button.filled(
+                isLoading: adding == key,
+                onPressed: () {
+                  if (adding == null) add(entry);
+                },
+                child: Text("Add".tl),
+              ).fixHeight(32);
+        return ListTile(
+          title: Text(entry['name'] as String),
+          subtitle: Text(
+            [
+              '${entry['version']} · $key',
+              '${entry['description']}',
+              if (!BundledSources.isShipped(entry))
+                "Downloaded from its author".tl,
+            ].join('\n'),
+          ),
           trailing: action,
         );
       },
