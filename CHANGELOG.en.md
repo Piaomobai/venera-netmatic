@@ -2,11 +2,27 @@
 
 [简体中文](CHANGELOG.md) | **English**
 
-## Unreleased
+## 2.8.11+38 — 2026-12-31
 
 ### Added
 
 - **Built-in comic sources**: the app ships 111 comic sources (one of them is downloaded from its author when added). Open Comic Source, choose Built-in sources and add the ones you want; Headless, the HTTP API, MCP and Docker use `--builtin`. See [Built-in comic sources](doc/comic_source_collection.en.md) and [origins and rights](comic_sources/README.en.md).
+- Headless commands `data status` and `data dismiss`; see [Damaged data and recovery](doc/data_recovery.en.md).
+- **Headless management commands**, available in the CLI, HTTP API, MCP, and Docker; see [Headless management commands](doc/headless_manage.en.md):
+  - Favorites: `favorites add/remove/move/find` and `favorites create-folder/delete-folder/rename-folder` change the same local favorites as the app.
+  - Reading history: `history remove`.
+  - Comic sources: `sources available` shows the source list with installed and update state; `sources install/update/remove` work by key. The HTTP API and MCP accept only keys from the list; `--url` is limited to the one-shot CLI.
+  - Explore pages: `explore list/get`.
+  - Comic pages: `comic pages` lists a chapter's images, and `comic image` returns one page, resized when too large; downloaded chapters are read from local files. The MCP tool `venera_comic_image` returns the picture itself, so AI models with vision can look at it.
+  - Follow updates: `updates status` sums up comics with new chapters, never checked, due, or without their source; `updates mark-read` clears update marks; the `updatesubscribe` result now has `failures`, the comics that could not be checked.
+- **Result notifications**: when a scheduled task fails or finishes, or follow updates find new chapters, a message can go to ntfy, Telegram, Bark, or a generic webhook. Set it at the top right of the scheduled task page on every platform, or with `notify get/set/test/clear` in Headless and Docker (the HTTP API and MCP take the address in `secrets`); the setting is not synced over WebDAV. See [Result notifications](doc/task_notify.en.md).
+- **AI and API clients can log in**: comic source login, and adding a Komga, Kavita, or OPDS library that needs a password, work through the MCP `venera_command` tool or `/v1/commands`, with the password in `secrets`.
+- **Login page**: when an AI needs to log in to a comic source, the gateway returns a one-time web link valid for 10 minutes. The account and password, or the cookies, are typed in the browser and never pass through the AI. MCP clients with URL mode elicitation ask directly whether to open it. See [Typing the password on a web page](doc/headless_auth.en.md#typing-the-password-on-a-web-page-when-an-ai-asks-to-log-in).
+- **Read-only tokens**: the MCP tool list includes download queue queries and query commands, and `help` lists only the commands the token may use.
+- **help**: over the resident service, `help` no longer lists the credential options that only a one-shot CLI accepts, and says which commands take `secrets`.
+- **Headless account features**: scripts, the HTTP API and MCP can read and change account content on comic source websites: network favorites and their folders (`network-favorites`), comic and chapter comments (`comments`), comic likes and ratings (`comic like` / `unlike` / `rate`). `sources list` shows what each source supports. See [Headless account features](doc/headless_account.en.md). Write commands are never retried automatically; an unclear result returns `outcome_unknown`, so a comment is not posted twice.
+- **Manage NAS and settings with AI**: Headless can add, change, and remove NAS connections, configure WebDAV sync, and read and write app and comic source settings. See [Headless settings commands](doc/headless_settings.en.md).
+- **Headless local library and downloads**: scripts, the HTTP API and MCP can check disk space, delete, import and export (CBZ, PDF, EPUB) local comics, pause a single download and reorder the queue, clear reading history, manage image favorites, and sync one comic to NAS (`nas upload <connectionId> <source> <comicId>`). Commands that delete need `--yes`. See [Headless local library and downloads](doc/headless_library.en.md).
 
 ### Fixes
 
@@ -42,11 +58,6 @@
 - **Website unreachable at start-up**: When a comic source's start-up request failed, built-in values were used until a restart (for example JM's list of domains). It is now tried again the next time the source is used after 5 minutes.
 - **Status codes**: When a source script only reports a status code, such as CopyManga's 210, the website's own words are added.
 - **Headless**: An unreachable comic source is reported with its host and reason, and `comic image` shrinks pictures wider or taller than 8000 pixels.
-
-## 2.8.11
-
-### Fixes
-
 - **Restore local downloads**: restoring after the local library list was damaged numbered the comics anew in folder order, so favorites and history opened other comics and downloads became local comics; Headless `library restore` did the same. Comics now keep their id and source.
 - **Reading history**: after returning from the reader, the history list could still show an earlier page.
 - **Import**: a comic in the EhViewer downloads whose folder is gone now counts as a failed import.
@@ -76,25 +87,6 @@
 - **Export**: exporting app data left a temporary file in the cache, and the loading dialog stayed open when the export failed.
 - **Reader and interface**: long-press zoom, menu actions that finish after their page is closed, and covers that fail to load no longer leave unhandled exceptions.
 - **Comic details page**: the like button told the comic source to unlike when liking, and the reverse. JM and Picacg in the known source list are not affected.
-
-### New
-
-- Headless commands `data status` and `data dismiss`; see [Damaged data and recovery](doc/data_recovery.en.md).
-- **Headless management commands**, available in the CLI, HTTP API, MCP, and Docker; see [Headless management commands](doc/headless_manage.en.md):
-  - Favorites: `favorites add/remove/move/find` and `favorites create-folder/delete-folder/rename-folder` change the same local favorites as the app.
-  - Reading history: `history remove`.
-  - Comic sources: `sources available` shows the source list with installed and update state; `sources install/update/remove` work by key. The HTTP API and MCP accept only keys from the list; `--url` is limited to the one-shot CLI.
-  - Explore pages: `explore list/get`.
-  - Comic pages: `comic pages` lists a chapter's images, and `comic image` returns one page, resized when too large; downloaded chapters are read from local files. The MCP tool `venera_comic_image` returns the picture itself, so AI models with vision can look at it.
-  - Follow updates: `updates status` sums up comics with new chapters, never checked, due, or without their source; `updates mark-read` clears update marks; the `updatesubscribe` result now has `failures`, the comics that could not be checked.
-- **Result notifications**: when a scheduled task fails or finishes, or follow updates find new chapters, a message can go to ntfy, Telegram, Bark, or a generic webhook. Set it at the top right of the scheduled task page on every platform, or with `notify get/set/test/clear` in Headless and Docker (the HTTP API and MCP take the address in `secrets`); the setting is not synced over WebDAV. See [Result notifications](doc/task_notify.en.md).
-- **AI and API clients can log in**: comic source login, and adding a Komga, Kavita, or OPDS library that needs a password, work through the MCP `venera_command` tool or `/v1/commands`, with the password in `secrets`.
-- **Login page**: when an AI needs to log in to a comic source, the gateway returns a one-time web link valid for 10 minutes. The account and password, or the cookies, are typed in the browser and never pass through the AI. MCP clients with URL mode elicitation ask directly whether to open it. See [Typing the password on a web page](doc/headless_auth.en.md#typing-the-password-on-a-web-page-when-an-ai-asks-to-log-in).
-- **Read-only tokens**: the MCP tool list includes download queue queries and query commands, and `help` lists only the commands the token may use.
-- **help**: over the resident service, `help` no longer lists the credential options that only a one-shot CLI accepts, and says which commands take `secrets`.
-- **Headless account features**: scripts, the HTTP API and MCP can read and change account content on comic source websites: network favorites and their folders (`network-favorites`), comic and chapter comments (`comments`), comic likes and ratings (`comic like` / `unlike` / `rate`). `sources list` shows what each source supports. See [Headless account features](doc/headless_account.en.md). Write commands are never retried automatically; an unclear result returns `outcome_unknown`, so a comment is not posted twice.
-- **Manage NAS and settings with AI**: Headless can add, change, and remove NAS connections, configure WebDAV sync, and read and write app and comic source settings. See [Headless settings commands](doc/headless_settings.en.md).
-- **Headless local library and downloads**: scripts, the HTTP API and MCP can check disk space, delete, import and export (CBZ, PDF, EPUB) local comics, pause a single download and reorder the queue, clear reading history, manage image favorites, and sync one comic to NAS (`nas upload <connectionId> <source> <comicId>`). Commands that delete need `--yes`. See [Headless local library and downloads](doc/headless_library.en.md).
 
 ## 2.8.10+37 — 2026-12-25
 

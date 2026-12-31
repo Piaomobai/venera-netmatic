@@ -2,11 +2,27 @@
 
 **简体中文** | [English](CHANGELOG.en.md)
 
-## 未发布
+## 2.8.11+38 — 2026-12-31
 
 ### 新增
 
 - **内置漫画源**　App 自带 111 个漫画源（其中 1 个添加时从作者处下载），在「漫画源」页点「内置漫画源」逐个添加；Headless、HTTP API、MCP、Docker 用 `--builtin`。见[内置漫画源](doc/comic_source_collection.md)与[来源与版权](comic_sources/README.md)。
+- Headless 命令 `data status` 和 `data dismiss`，见[数据损坏与恢复](doc/data_recovery.md)。
+- **Headless 管理命令**　CLI、HTTP API、MCP 与 Docker 均可使用，见 [Headless 管理命令](doc/headless_manage.md)：
+  - 收藏：`favorites add/remove/move/find` 与 `favorites create-folder/delete-folder/rename-folder`，写入与 App 相同的本地收藏。
+  - 阅读历史：`history remove`。
+  - 漫画源：`sources available` 列出漫画源列表及安装、更新状态；`sources install/update/remove` 按 key 安装、更新、删除。HTTP API 和 MCP 只接受列表中的 key，`--url` 仅限单次 CLI。
+  - 探索页：`explore list/get`。
+  - 漫画页面：`comic pages` 列出章节图片，`comic image` 返回一页图片，过大时自动缩小；已下载的章节读取本地文件。MCP 工具 `venera_comic_image` 直接返回图片，支持看图的 AI 可以查看。
+  - 追更：`updates status` 汇总有新章节、从未检查、待检查与漫画源缺失的作品；`updates mark-read` 清除更新标记；`updatesubscribe` 的结果新增检查失败明细 `failures`。
+- **任务结果推送**　定时任务失败或完成、追更发现新章节时推送到 ntfy、Telegram、Bark 或通用 Webhook。各平台在定时任务页右上角设置，Headless 与 Docker 使用 `notify get/set/test/clear`，HTTP API 和 MCP 把地址放在 `secrets` 里；设置不随 WebDAV 同步。见[任务结果推送](doc/task_notify.md)。
+- **AI 和 API 可以登录**　漫画源登录、添加需要密码的 Komga、Kavita、OPDS 书库，可以通过 MCP 的 `venera_command` 或 `/v1/commands` 完成，密码放在 `secrets` 里。
+- **登录网页**　AI 要登录漫画源时，网关给出一次性、10 分钟有效的网页链接，账号密码或 Cookie 在浏览器里输入，不经过 AI。支持网址式 elicitation 的 MCP 客户端会直接询问是否打开。见[在网页上输入密码](doc/headless_auth.md#在网页上输入密码ai-请求登录)。
+- **只读 token**　MCP 工具列表包含下载队列查询和查询类命令，`help` 只列出可用的命令。
+- **help**　常驻服务的 `help` 不再列出只有一次性 CLI 能用的凭据选项，并说明哪些命令需要 `secrets`。
+- **Headless 账号互动**　脚本、HTTP API 和 MCP 可以读写漫画源网站上的账号内容：网络收藏与收藏夹（`network-favorites`）、漫画和章节评论（`comments`）、漫画点赞与评分（`comic like` / `unlike` / `rate`）。`sources list` 列出每个源支持哪些功能。用法见 [Headless 账号互动](doc/headless_account.md)。写入命令不自动重试；结果不明时返回 `outcome_unknown`，避免重复发表评论。
+- **用 AI 管理 NAS 和设置**　Headless 可以添加、修改、删除 NAS，设置 WebDAV 同步，读写 App 设置和漫画源设置，见 [Headless 设置命令](doc/headless_settings.md)。
+- **Headless 本地书库与下载**　脚本、HTTP API 和 MCP 可以查看占用空间，删除、导入、导出（CBZ、PDF、EPUB）本地漫画，暂停单本下载、调整下载顺序，清空阅读历史，管理图片收藏，以及只同步一本漫画到 NAS（`nas upload <连接ID> <源> <漫画ID>`）。删除类命令需要 `--yes`。用法见 [Headless 本地书库与下载](doc/headless_library.md)。
 
 ### 修复
 
@@ -42,11 +58,6 @@
 - **启动时连不上网站**　漫画源启动时的请求失败后一直用内置的旧值（例如禁漫的域名清单），要重启才重试；现在 5 分钟后下次使用时再试一次。
 - **状态码的说明**　漫画源脚本只报状态码时（例如拷贝漫画的 210），附上网站给的说明。
 - **Headless**　连不上漫画源时写明主机和原因；看图时宽或高超过 8000 像素的图片等比缩小。
-
-## 2.8.11
-
-### 修复
-
 - **恢复本地下载**　本地书库记录损坏后恢复时，漫画按文件夹顺序重新编号，收藏和历史打开别的漫画，下载的漫画变成本地漫画；Headless 的 `library restore` 相同。现在漫画保留原来的编号和来源。
 - **阅读历史**　从阅读器返回后，历史列表有时还显示之前的页码。
 - **导入**　EhViewer 下载中文件夹已经不存在的漫画，现在计入导入失败的数量。
@@ -76,25 +87,6 @@
 - **导出**　导出应用数据后缓存里留下暂存档；导出失败时加载窗口不会关闭。
 - **阅读器与界面**　长按缩放、离开页面后的菜单操作和封面载入失败不再留下未处理的异常。
 - **漫画详情页**　点赞按钮把点赞和取消点赞传反给漫画源。已知漫画源列表中的禁漫和哔咔不受影响。
-
-### 新增
-
-- Headless 命令 `data status` 和 `data dismiss`，见[数据损坏与恢复](doc/data_recovery.md)。
-- **Headless 管理命令**　CLI、HTTP API、MCP 与 Docker 均可使用，见 [Headless 管理命令](doc/headless_manage.md)：
-  - 收藏：`favorites add/remove/move/find` 与 `favorites create-folder/delete-folder/rename-folder`，写入与 App 相同的本地收藏。
-  - 阅读历史：`history remove`。
-  - 漫画源：`sources available` 列出漫画源列表及安装、更新状态；`sources install/update/remove` 按 key 安装、更新、删除。HTTP API 和 MCP 只接受列表中的 key，`--url` 仅限单次 CLI。
-  - 探索页：`explore list/get`。
-  - 漫画页面：`comic pages` 列出章节图片，`comic image` 返回一页图片，过大时自动缩小；已下载的章节读取本地文件。MCP 工具 `venera_comic_image` 直接返回图片，支持看图的 AI 可以查看。
-  - 追更：`updates status` 汇总有新章节、从未检查、待检查与漫画源缺失的作品；`updates mark-read` 清除更新标记；`updatesubscribe` 的结果新增检查失败明细 `failures`。
-- **任务结果推送**　定时任务失败或完成、追更发现新章节时推送到 ntfy、Telegram、Bark 或通用 Webhook。各平台在定时任务页右上角设置，Headless 与 Docker 使用 `notify get/set/test/clear`，HTTP API 和 MCP 把地址放在 `secrets` 里；设置不随 WebDAV 同步。见[任务结果推送](doc/task_notify.md)。
-- **AI 和 API 可以登录**　漫画源登录、添加需要密码的 Komga、Kavita、OPDS 书库，可以通过 MCP 的 `venera_command` 或 `/v1/commands` 完成，密码放在 `secrets` 里。
-- **登录网页**　AI 要登录漫画源时，网关给出一次性、10 分钟有效的网页链接，账号密码或 Cookie 在浏览器里输入，不经过 AI。支持网址式 elicitation 的 MCP 客户端会直接询问是否打开。见[在网页上输入密码](doc/headless_auth.md#在网页上输入密码ai-请求登录)。
-- **只读 token**　MCP 工具列表包含下载队列查询和查询类命令，`help` 只列出可用的命令。
-- **help**　常驻服务的 `help` 不再列出只有一次性 CLI 能用的凭据选项，并说明哪些命令需要 `secrets`。
-- **Headless 账号互动**　脚本、HTTP API 和 MCP 可以读写漫画源网站上的账号内容：网络收藏与收藏夹（`network-favorites`）、漫画和章节评论（`comments`）、漫画点赞与评分（`comic like` / `unlike` / `rate`）。`sources list` 列出每个源支持哪些功能。用法见 [Headless 账号互动](doc/headless_account.md)。写入命令不自动重试；结果不明时返回 `outcome_unknown`，避免重复发表评论。
-- **用 AI 管理 NAS 和设置**　Headless 可以添加、修改、删除 NAS，设置 WebDAV 同步，读写 App 设置和漫画源设置，见 [Headless 设置命令](doc/headless_settings.md)。
-- **Headless 本地书库与下载**　脚本、HTTP API 和 MCP 可以查看占用空间，删除、导入、导出（CBZ、PDF、EPUB）本地漫画，暂停单本下载、调整下载顺序，清空阅读历史，管理图片收藏，以及只同步一本漫画到 NAS（`nas upload <连接ID> <源> <漫画ID>`）。删除类命令需要 `--yes`。用法见 [Headless 本地书库与下载](doc/headless_library.md)。
 
 ## 2.8.10+37 — 2026-12-25
 
